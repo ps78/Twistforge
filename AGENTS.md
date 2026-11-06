@@ -13,7 +13,7 @@ Do not settle one silently. Record the outcome in [docs/decisions.md](docs/decis
 
 ## The rules that matter most
 
-- **The compiled puzzle is the contract.** The engine (C#) turns a puzzle definition into pieces,
+- **The compiled puzzle is the contract.** The engine (Rust) turns a puzzle definition into pieces,
   stickers, orbits and moves. Everything else consumes that and never re-derives geometry.
 - **No per-puzzle code paths outside the solvers.** A puzzle family is a *generator* of a
   definition. Specialised solvers are accelerators whose output the generic checker confirms.
@@ -25,13 +25,24 @@ Do not settle one silently. Record the outcome in [docs/decisions.md](docs/decis
 
 ## Conventions
 
-- C# / .NET 10, nullable enabled, async throughout, XML doc comments on public members that explain
-  *why* as well as *what*. The build stays at zero warnings.
-- Front end: React + TypeScript + Vite in a pnpm workspace under `ui/`.
+- **Engine (`engine/`)**: Rust, stable toolchain. `cargo fmt` clean and `cargo clippy` with
+  warnings denied. `///` doc comments on every public item that explain *why* as well as *what*
+  (`#![warn(missing_docs)]`). Keep it plain: index-based arenas instead of reference graphs, owned
+  data and no lifetimes at public boundaries. Speed-critical code has a `criterion` benchmark.
+- **The bridges stay narrow**: JSON in and out, the same format through `wasm/` and through the
+  solver service (`service/`). Long solves are jobs (start, progress events, cancel). Do not leak
+  internal Rust types into either API.
+- **The solver service is internal only.** No published port, no auth of its own. Only the host
+  reaches it, over the Docker network. Never expose it directly.
+- **Host (`server/`)**: C# / .NET 10, nullable enabled, async throughout, XML doc comments on public
+  members that explain *why*. The build stays at zero warnings.
+- **Front end (`ui/`)**: React + TypeScript + Vite in a pnpm workspace.
 - Keep docs and tests current with every change, unasked: the README of the folder you touched,
   and an entry in `docs/decisions.md` for every decision.
 - `docs/decisions.md` is append-only: newest entry at the bottom, dated, with the reason.
 - Commit or push only when asked. Split unrelated work into separate commits.
-- The owner's other projects, `../MultiSudoku` and `../SabaiThai`, use the same stack and have
-  already solved much of the infrastructure (WASM build, PWA, Pi deployment, one-time-code login,
-  camera capture). Port from them instead of designing from scratch.
+- **Everything is written from scratch.** Do not copy code from any earlier project.
+  `../PermutationPuzzleSolver`, `../PermutationPuzzle` and `../RubiksCube-TwophaseSolver` (GPL) are
+  earlier solver attempts. `../MultiSudoku` and `../SabaiThai` share the host, front-end and
+  deployment shape. All of them may be *read* for ideas, measurements and test data (see
+  design.md, "The owner's earlier work"), never pasted from.

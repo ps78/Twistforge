@@ -133,7 +133,7 @@ see [risks](#risks).
 │     ├── Renderer (Three.js, main thread)     ◀── compiled puzzle (JSON)                   │
 │     ├── Puzzle runtime (TS: apply moves,          ▲                                       │
 │     │   notation, undo; tiny, no search)          │                                       │
-│     ├── Engine worker ── engine as WASM: compile, scramble, efficient solve, 2×2 optimal  │
+│     ├── Engine worker ── Rust → WASM: compile, scramble, efficient solve, 2×2 optimal     │
 │     ├── Scan worker ──── frame analysis, colour classification                            │
 │     └── Geometry worker ─ CSG (manifold-3d): piece meshes, bevels, shape mods, STL export │
 │                                                                                           │
@@ -141,8 +141,14 @@ see [risks](#risks).
                                             │ HTTPS, same origin, /api
 ┌───────────────────────────────────────────▼───────────────────────────────────────────────┐
 │  ASP.NET Core host: serves the PWA + /api                                                 │
-│     ├── Optimal solver service (native engine, pruning tables memory-mapped from disk)    │
-│     └── Designs (saved puzzles, studio projects): PostgreSQL, later                       │
+│     ├── Designs (saved puzzles, studio projects), login: PostgreSQL, later                │
+│     └── /api/solve/* ── forwards optimal solves to the solver service                     │
+└───────────────────────────────────────────┬───────────────────────────────────────────────┘
+                                            │ HTTP/JSON, internal Docker network only
+┌───────────────────────────────────────────▼───────────────────────────────────────────────┐
+│  Rust solver service (axum): the engine, native, multithreaded                            │
+│     ├── Optimal solves as jobs: start, stream progress, cancel, collect                   │
+│     └── Pruning tables memory-mapped from a volume, built by the CLI                      │
 └───────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -151,9 +157,45 @@ The front end never re-derives geometry or permutations. It only applies the per
 given, which is a few lines of TypeScript and keeps animation and undo free of interop calls. The
 engine is the single source of truth for what a puzzle *is*.
 
-**One engine, two places.** The engine is written once (see
-[technology stack](#technology-stack)). It is built natively for the server and the CLI, and as
-WebAssembly for the browser. MultiSudoku already proves this pattern with its `src/Wasm`.
+**One engine, two places.** The engine and all solvers are written once, in **Rust**, as a Cargo
+workspace. It is built three ways from the same code:
+
+- **WebAssembly for the browser** (`wasm32-unknown-unknown` via `wasm-bindgen`), run in a worker.
+  It uses WASM SIMD, and threads where the page is cross-origin isolated (`wasm-bindgen-rayon`; the
+  host sends the COOP/COEP headers). A single-threaded fallback keeps it working everywhere.
+- **A solver service of its own**: a small Rust HTTP service (`axum` on `tokio`, searches on a
+  `rayon` thread pool, tables memory-mapped with `memmap2`) in its own container. It is built
+  multi-arch (x64 and arm64 for the Pi) in its own Docker image.
+- **A native CLI** for generating pruning tables, benchmarks and batch solving.
+
+Why Rust rather than C#: the solvers are the part where speed is the product, and much of the
+solving happens in the browser. MultiSudoku measured its C# engine in WebAssembly at about 11.5×
+slower than native when interpreted and 2–3.5× with AOT, at 2–3.4 MB over the wire, and
+single-threaded. Rust typically runs within about 1.2–2× of native in WASM,
+ships in a few hundred KB, can use threads, and is at least as fast as C# natively. The cost is a
+second backend language. C# keeps everything around the engine (see
+[technology stack](#technology-stack)).
+
+**Why a separate service.** An optimal 3×3 solve holds gigabytes of tables, can saturate every
+core for a minute, and is exactly the kind of work that should not share a process with the web
+host. As its own container it has its own memory limit and can be restarted, scaled or moved to a
+bigger machine without touching the host. It also needs no C ABI or bindings, and no native library
+built for each platform the host runs on. HTTP is the only seam.
+
+**The service API is small and job-shaped**, and its JSON is the same compiled-puzzle and state
+format the browser uses:
+
+- `POST /solve`: puzzle id + state + solver kind → a job id;
+- `GET /jobs/{id}/events`: a server-sent event stream of progress (search depth, nodes, elapsed),
+  then the solution;
+- `DELETE /jobs/{id}`: cancel;
+- `GET /health`: liveness, plus which tables are loaded.
+
+**Only the host talks to it.** The service sits on the internal Docker network with no published
+port. The browser calls `/api/solve/*` on the host, which forwards to it (a reverse-proxy route, or a
+thin endpoint where auth or rate limits apply). The page stays same-origin, and auth and rate limits
+live in one place. The service itself trusts its caller and does no auth, which is safe only because
+nothing else can reach it.
 
 ## Components
 
@@ -213,6 +255,21 @@ Optimal solutions (in HTM, with QTM as an option) for the puzzles where that is 
   memory-mapped by the server, and the solve runs multithreaded there. Target: a typical random
   state in **seconds**, the rare 20-movers in a minute or so, on a desktop-class machine. Whether
   this target holds on modest hardware (a Raspberry Pi) is the first thing to measure.
+
+  **The target is far from what plain Korf delivered before.** The owner's earlier C# solver (see
+  [earlier work](#the-owners-earlier-work)) used about 5.4 GB of Korf-style tables. It took
+  **42 s for a 15-move scramble and 9 min 18 s for a 16-move one**, and random states are 17–18. Three
+  things have to close that gap together:
+  - **Node throughput.** The old search allocated a new immutable state per child and branched
+    through `IEnumerable`, at about a million nodes a second. An allocation-free Rust loop over
+    coordinate move tables should be one to two orders of magnitude faster.
+  - **Symmetry reduction.** Folding tables by the cube's 48 symmetries (and inversion) shrinks
+    them by up to ~48×, so far deeper tables fit in the same memory.
+  - **Better tables.** Kociemba-style coordinates and the H48 approach, instead of plain
+    corner/edge subsets.
+
+  The old solver and its tables are the **baseline to beat**: the same scrambles, timed side by
+  side.
 - **Everything else**: not offered. 4×4×4 optimal solving is not tractable. The UI says "efficient"
   or "optimal" explicitly, never just "solution".
 
@@ -298,43 +355,47 @@ the appearance changes.
 
 ## Technology stack
 
-Chosen to match the owner's other projects (SabaiThai, MultiSudoku), so their infrastructure and
-conventions port over.
+Chosen to match the owner's other projects (SabaiThai, MultiSudoku), so their conventions and
+deployment shape apply here too, as designs to follow. The code is written fresh. The exception is the engine, which is Rust because speed is the point there
+(see [architecture](#architecture)).
 
 | Layer | Choice | Why |
 | --- | --- | --- |
-| Engine + solvers | **C# / .NET 10**, built natively *and* to WebAssembly | Owner's main language. Native speed on the server for the optimal solver. MultiSudoku already ships the WASM build pattern. See open decision 1. |
+| Engine + solvers | **Rust** (stable), Cargo workspace, built to WASM *and* natively | Fastest option in both places, small WASM bundle, threads in the browser. |
+| Engine bridges | `wasm-bindgen` (browser worker); HTTP/JSON (solver service) | The same JSON either way. Solves are jobs with progress over server-sent events. |
+| Solver service | **Rust**: `axum` + `tokio`, `rayon`, `memmap2`; own container | Isolates heavy optimal solves (memory, CPU) from the web host. |
 | Front end | **React + TypeScript + Vite**, pnpm workspace, installable PWA | Same as the other projects. |
 | 3D | **Three.js** (possibly via react-three-fiber) | PBR, shadows and environment lighting off the shelf. MultiSudoku hand-writes WebGL, which is fine for cells but not for realistic plastic. |
 | CSG / meshes | **manifold-3d** (WASM) | Robust boolean operations for pieces, shape mods and printable STL output. |
 | Camera | `getUserMedia` + a worker, no ML at first | Classical colour work is enough for guided capture. |
-| Server | **ASP.NET Core** minimal APIs, serves the PWA same-origin | Hosts the optimal solver and, later, saved designs. |
+| Server | **ASP.NET Core** (.NET 10) minimal APIs, serves the PWA same-origin | Serves the app, forwards solves to the solver service, and later stores designs and handles login. |
 | Storage | IndexedDB on the device; **PostgreSQL** + EF Core on the server when designs need syncing | |
 | Hosting | Docker Compose; the Pi + Cloudflare Tunnel shape of the other projects, or a VPS | Depends on what the optimal 3×3 tables need, see open decision 3. |
-| CI | GitHub Actions: build, test, typecheck | |
+| CI | GitHub Actions: `cargo fmt/clippy/test`, the WASM build, `dotnet build/test`, `pnpm typecheck/test/build` | Three toolchains, one pipeline. |
 
 ## Repository layout
 
-Proposed, mirroring MultiSudoku:
+Proposed. One folder per toolchain:
 
 ```
 Twistforge/
 ├── AGENTS.md                 working notes for coding agents
 ├── README.md
-├── Directory.Build.props     shared C# settings (net10.0, nullable)
-├── Twistforge.sln
+├── Cargo.toml                Rust workspace root
 ├── docs/
 │   ├── design.md             this file
 │   └── decisions.md          append-only decision log
-├── src/
-│   ├── Engine/               model, geometry compiler, state, notation, group theory
-│   ├── Solvers/              generic commutator solver, specialised solvers, optimal (IDA* + tables)
-│   ├── Wasm/                 Engine + Solvers exported to JavaScript
-│   ├── Api.Host/             ASP.NET host: PWA, /api, optimal solve jobs
-│   └── Cli/                  table generation, benchmarks, batch solving
-├── tests/
-│   ├── Engine.Tests/
-│   └── Solvers.Tests/
+├── engine/                   Rust crates
+│   ├── core/                 model, geometry compiler, state, notation, group theory
+│   ├── solvers/              generic commutator solver, specialised solvers, optimal (IDA* + tables)
+│   ├── wasm/                 wasm-bindgen exports for the browser worker
+│   ├── service/              the solver service (axum), its Dockerfile
+│   └── cli/                  table generation, benchmarks, batch solving
+├── server/                   .NET
+│   ├── Twistforge.sln
+│   ├── Directory.Build.props shared C# settings (net10.0, nullable)
+│   ├── Api.Host/             ASP.NET host: PWA, /api, optimal solve jobs, engine bindings
+│   └── Api.Host.Tests/
 ├── ui/                       pnpm workspace
 │   ├── apps/twistforge/      the PWA: Play, Solve, Scan, Studio
 │   └── packages/
@@ -367,6 +428,12 @@ Further:
   varied lighting. That set grows with every misread found in use.
 - **Renderer**: drag → move mapping as a pure function, unit-tested per family. Visual checks by
   screenshot, not snapshot diffs.
+- **Speed is tested too**: `criterion` benchmarks for every solver on fixed scramble sets, run
+  natively and, for the browser-side solvers, in WASM. A slowdown is a regression like a wrong
+  answer.
+- **Every bridge is tested**: a smoke subset of the engine tests runs against the WASM build
+  (`wasm-bindgen-test`) and through the service's HTTP API, called via the host, so a broken seam fails CI rather
+  than the app.
 
 ## Milestones
 
@@ -374,7 +441,7 @@ Each one ships something usable.
 
 | # | Milestone | Delivers |
 | --- | --- | --- |
-| **M0** | Skeleton | Solution, pnpm workspace, CI, empty PWA served by the host. |
+| **M0** | Skeleton | Cargo workspace, .NET solution, pnpm workspace, CI. An empty PWA served by the host, and one engine call made through *each* bridge (WASM in a worker; browser → host → solver service), all three containers in Docker Compose, so the seams exist before there is anything to put through them. |
 | **M1** | Engine core: cubes | Geometry compiler, state, moves, notation for N×N×N. Group-order tests pass for 2…10. |
 | **M2** | Play a cube | Three.js renderer at the realism bar, drag-to-turn, animation, scramble, undo. 2×2 … 10×10. |
 | **M3** | Solve a cube | Generic commutator solver; 2×2 optimal; 3×3 two-phase; solution playback. Then N×N reduction. |
@@ -399,10 +466,18 @@ contract is stable.
   test do not apply, and some bandaged configurations are hard even for search. Plan: search-based
   solving within a time budget, with a clear "no solution found in time" outcome. Restrict the
   supported bandages if needed.
-- **WASM download size and speed.** A .NET WASM bundle costs megabytes and runs slower than native.
-  Mitigation: load it lazily in a worker, compile ahead of time, and fall back to the server where
-  the browser is too slow. Measure against a plain TypeScript engine before committing (open
-  decision 1).
+- **Three toolchains, two bridges, one more container.** Cargo, dotnet and pnpm all have to build,
+  the engine is reached through WASM and over HTTP, and the solver service is one more thing to
+  deploy and monitor. Mitigation: M0 proves both bridges and the three-container compose file before
+  any engine code exists, the service API stays small and job-shaped, and CI tests each seam.
+- **Rust is new to the owner.** Mitigation: keep the engine's Rust plain. Index-based arenas
+  instead of reference graphs, owned data at public boundaries, no lifetimes in public APIs,
+  `clippy` as the style guide. Solver code (flat arrays, tables, bit tricks) is the easy part of
+  Rust. The geometry compiler is where care is needed.
+- **Threads in the browser need cross-origin isolation** (COOP/COEP headers), which restricts
+  loading third-party resources into the page. Mitigation: the host sets the headers and the app
+  loads nothing cross-origin. The single-threaded build is the fallback where isolation is
+  unavailable.
 - **Big-puzzle rendering on phones.** Several hundred beveled pieces can exceed a mobile GPU budget.
   Mitigation: level of detail, merged geometry, measured budgets per device class.
 - **Camera colour accuracy.** Real lighting confuses red/orange and the two megaminx greens.
@@ -413,20 +488,24 @@ contract is stable.
 
 ## Open decisions
 
-1. **Engine language.** Recommended: C# built natively and to WASM. One engine, the owner's
-   language, native speed where the optimal solver needs it. Alternatives:
-   **TypeScript** (one language end to end, no interop, slower search) and **Rust → WASM** (fastest
-   in the browser, a new language). Decide after an M1 spike that runs the 2×2 BFS in each
-   candidate.
+*Decided since the first draft, see [decisions.md](decisions.md): the engine is Rust, it runs on
+the server as its own service, and all code is written from scratch.*
+
+1. **Proxy or endpoint for solves.** Whether the host forwards `/api/solve/*` to the service as a
+   plain reverse-proxy route or through a thin endpoint of its own. That depends on whether solves
+   need auth and per-user rate limits, which they will once the app is public (M5).
 2. **"Banded cubes"** is read as *bandaged cubes* (fused pieces). If it means something else, for
    example cubes with coloured bands as an appearance, that is a builder-studio feature instead.
 3. **Hosting.** The Pi + tunnel like the other projects, or a VPS. Depends on the optimal-solver
    measurements (M5).
-4. **Accounts.** Not needed until designs sync to a server. The one-time-code login from
-   MultiSudoku/SabaiThai would port over when it is.
-5. **License and public visibility** of the repository (it starts private).
-6. **Dependencies on prior art.** Reimplement, or depend on existing libraries (see below). Licenses
-   must be checked before any dependency is taken.
+4. **Accounts.** Not needed until designs sync to a server. The one-time-code login of
+   MultiSudoku/SabaiThai is the design to follow, rewritten here rather than copied.
+5. **License**: decided when the repository goes public. Until then it stays private and
+   unlicensed.
+6. **Third-party libraries.** "From scratch" covers puzzle and solver code. General-purpose
+   libraries (Three.js, manifold-3d, axum, serde, …) are used, not rewritten. Whether a
+   puzzle-specific library such as cubing.js is ever a dependency is decided case by case, and its
+   license is checked before it is.
 
 ## Prior art
 
@@ -442,3 +521,36 @@ Worth studying before each component. Inclusion here is not a decision to depend
 - **WCA regulations**: notation and scramble conventions.
 - Puzzle-modding practice (shape mods, ghost cubes, 3D-printed designs) for the studio and
   printing.
+
+### The owner's earlier work
+
+Three earlier attempts at the solver half of this project are on disk. **Twistforge is written from
+scratch, and no code from them is reused.** They are C#, hard-wired to the 2×2 and 3×3, and
+unfinished. They are read for their measurements, for the techniques they used, and for test data.
+
+- **`../PermutationPuzzleSolver`** (C#, 2023, `ps78/PermutationPuzzleSolver`): IDA* with pattern
+  databases. The most useful of the three.
+  - **2×2×2 optimal in under 1 ms** from a full corner table (3.67 M states, 1.8 MB at 4 bits per
+    entry). This proves the approach for the M3 2×2 solver.
+  - **Optimal 3×3×3**, Korf-style. Its tables: corners (88 M states, 44 MB), 6-, 7- and 8-edge
+    subsets (21 MB, 255 MB, 2.5 GB each), edge permutation (239 MB), and mixed edge-corner tables.
+    The timings above are its own measurements.
+  - **Techniques worth implementing again**: move pruning (no face twice in a row, opposite faces in a fixed
+    order, which cuts the branching factor from 18 to about 13.5); 4-bit packed tables
+    (`HalfByteArray`); linear-time permutation ranking (`PermutationIndexer`); building tables
+    larger than 2³¹ entries depth-first (`BigEnumerable`); the maximum over several tables as the
+    heuristic; and a 64-bit packed 3×3 state.
+  - **Test data**: the ~5 GB of generated tables in `PatternDatabases/`. The Rust tables use
+    different indexing, but the *distribution* of distances in each table (how many states at
+    depth 0, 1, 2, …) must match exactly. That makes a strong correctness check for the new table
+    builder, at no cost.
+- **`../PermutationPuzzle`** (C#, 2020, `ps78/PermutationPuzzle`): the start of a port of
+  Kociemba's two-phase solver. It has his coordinates (corner/edge orientation and permutation,
+  UD-slice, sorted UD-slice), move tables, the 48 cube symmetries generated from four basic ones,
+  and generic `Permutation`/`OrientedPermutation`/`PermutationGroup` types. It is the shape of the
+  M3 two-phase solver and of the symmetry machinery that the optimal solver needs.
+- **`../RubiksCube-TwophaseSolver`** (`ps78/RubiksCube-TwophaseSolver`): a fork of Kociemba's own
+  Python two-phase solver. It is complete, about 80 MB of tables, and includes **webcam facelet
+  recognition** (`computer_vision.py`, with tunable detection parameters), which is a reference for
+  M6. It is **GPL-3.0**, which does not matter as long as nothing is copied from it, and nothing
+  is.
