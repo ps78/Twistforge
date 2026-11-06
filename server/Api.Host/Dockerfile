@@ -30,6 +30,8 @@ WORKDIR /src/ui
 COPY ui/package.json ui/pnpm-lock.yaml ui/pnpm-workspace.yaml ui/tsconfig.base.json ./
 COPY ui/apps/twistforge/package.json apps/twistforge/
 COPY ui/packages/engine/package.json packages/engine/
+COPY ui/packages/render/package.json packages/render/
+COPY ui/packages/runtime/package.json packages/runtime/
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 COPY ui .

@@ -63,7 +63,9 @@ function Start-Docker {
         [System.IO.File]::WriteAllText($envFile, "POSTGRES_PASSWORD=$password`n")
     }
 
-    $arguments = @('compose', 'up', '-d', '--wait')
+    # --progress plain: the output is piped to Out-Host below, so it is not a console, and Compose's
+    # interactive renderer then fails with "failed to get console: The handle is invalid."
+    $arguments = @('compose', '--progress', 'plain', 'up', '-d', '--wait')
     if (-not $NoBuild) {
         $arguments += '--build'
         Write-Step 'Building the images and starting the stack (the first build takes several minutes)'

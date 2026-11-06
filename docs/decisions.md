@@ -310,3 +310,18 @@ big cubes is not built; see the last points.
   next piece of work, before M4, unless the owner says otherwise.
 - **Not verified:** a real phone. The Compose smoke test has a solve step now, but Docker was not
   run for this milestone; the step was run against the local host instead.
+
+---
+
+## 2026-11-06 — Docker build fix: every UI workspace package in the dependency layer
+
+- **The host Dockerfile copies each workspace package's `package.json` before `pnpm install`**
+  (so the install layer caches), and M2 added `packages/render` and `packages/runtime` without
+  adding them there. pnpm then installed only 3 of the 5 projects, `three` was missing, and
+  `docker compose up --build` (so `start.ps1`) failed at `vite build`. Both are listed now. **A new
+  UI package needs a `COPY` line there too.**
+- **`start.ps1` runs Compose with `--progress plain`.** Its output is piped to `Out-Host`, so it is
+  not a console, and Compose's interactive renderer can fail with "failed to get console: The
+  handle is invalid." Plain progress works piped or not.
+- This is the Docker run the M3 entry said was missing: the stack builds and reports healthy.
+
