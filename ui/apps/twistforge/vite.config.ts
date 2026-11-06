@@ -47,5 +47,8 @@ export default defineConfig({
     outDir: "../../../server/Api.Host/wwwroot",
     emptyOutDir: true,
     target: "es2023",
+    // Three.js alone is most of the app's ~830 kB (about 225 kB gzipped), and the Play page,
+    // which needs it, is the first page. The app shell is precached, so this is paid once.
+    chunkSizeWarningLimit: 1000,
   },
 });

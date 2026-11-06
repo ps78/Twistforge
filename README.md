@@ -12,10 +12,11 @@ of a list of special cases:
 - **Build** new variants in a studio: reshape the outer surface, project images onto it, and,
   optionally, design new mechanisms and export printable pieces.
 
-**Status:** milestones M0 (the skeleton) and M1 (the engine core for cubes) are built: the
-three toolchains, both engine bridges, Docker Compose and CI, and an engine that compiles any
-N×N×N from 2 to 10 from its geometry, applies and names its moves, and counts its states exactly
-as published. There is nothing to play yet: that is M2. Read [docs/design.md](docs/design.md) for the design and
+**Status:** milestones M0 (the skeleton), M1 (the engine core for cubes) and M2 (play a cube) are
+built: the three toolchains, both engine bridges, Docker Compose and CI; an engine that compiles
+any N×N×N from 2 to 10 from its geometry, applies and names its moves, and counts its states
+exactly as published; and a Play page where any of those cubes can be turned in 3D by dragging,
+by keys or by typed notation, scrambled, undone and reset. Solving is M3. Read [docs/design.md](docs/design.md) for the design and
 the milestones, and [docs/decisions.md](docs/decisions.md) for what has been decided and why.
 
 ## Run it

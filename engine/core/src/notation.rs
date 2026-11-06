@@ -287,6 +287,76 @@ pub fn parse(puzzle: &CompiledPuzzle, text: &str) -> Result<Vec<Move>, NotationE
     Ok(moves)
 }
 
+/// The canonical name of a turn given by its layers (from the tip) and amount: how a turn that
+/// was not typed (a drag, a scramble) gets written down. `None` for a turn that does nothing or
+/// does not exist.
+///
+/// Every layer of the axis is a rotation (`x`), every inner layer a slice (`M`), and anything else
+/// a face turn counted from whichever end of the axis it touches, else from the nearer end, the
+/// tip winning ties: `R`, `Rw`, `3Rw`, `2L`, `2-3Rw`. A puzzle whose table lacks a rotation or
+/// slice letter for the axis gets the face-turn form instead.
+pub fn name_turn(puzzle: &CompiledPuzzle, turn: &Turn) -> Option<Move> {
+    let axis = puzzle.axes.get(turn.axis)?;
+    let n = axis.layer_count();
+    let (low, high) = (*turn.layers.start(), *turn.layers.end());
+    if low > high || high >= n || turn.amount % axis.order == 0 {
+        return None;
+    }
+    let tip_amount = turn.amount % axis.order;
+    let entry = |kind: MoveKind, from: &[NamedTurn]| -> Option<(MoveKind, NamedTurn)> {
+        from.iter()
+            .find(|t| t.axis == turn.axis)
+            .map(|t| (kind, t.clone()))
+    };
+    let table = &puzzle.notation;
+    let special = if low == 0 && high == n - 1 {
+        entry(MoveKind::Rotation, &table.rotations)
+    } else if n >= 3 && low == 1 && high == n - 2 {
+        entry(MoveKind::Slice, &table.slices)
+    } else {
+        None
+    };
+    let (kind, names, first, last) = match special {
+        Some((kind, names)) => {
+            let (first, last) = if kind == MoveKind::Rotation {
+                (1, n)
+            } else {
+                (2, n - 1)
+            };
+            (kind, names, first, last)
+        }
+        None => {
+            // Each face letter of the axis, with the layers counted from its end.
+            let counted = |t: &NamedTurn| {
+                if t.from_tip {
+                    (low + 1, high + 1)
+                } else {
+                    (n - high, n - low)
+                }
+            };
+            let (names, (first, last)) = table
+                .faces
+                .iter()
+                .filter(|t| t.axis == turn.axis)
+                .map(|t| (t.clone(), counted(t)))
+                .min_by_key(|(t, (first, _))| (*first, !t.from_tip))?;
+            (MoveKind::Face, names, first, last)
+        }
+    };
+    let amount = if names.from_tip {
+        tip_amount
+    } else {
+        axis.order - tip_amount
+    };
+    Some(Move {
+        kind,
+        letter: names.letter,
+        first: first as u32,
+        last: last as u32,
+        amount,
+    })
+}
+
 /// Prints a move sequence, moves separated by single spaces.
 pub fn format(puzzle: &CompiledPuzzle, moves: &[Move]) -> String {
     moves
@@ -440,6 +510,77 @@ mod tests {
         apply(&p, &mut faces, &parse(&p, "R L' x'").unwrap());
         assert_eq!(m, faces);
         assert!(!solved.is_solved(&m, &p, &a));
+    }
+
+    #[test]
+    fn every_turn_has_a_name_that_reads_back_as_itself() {
+        for n in 2..=7 {
+            let p = puzzle(n);
+            let n = n as usize;
+            for axis in 0..p.axes.len() {
+                for low in 0..n {
+                    for high in low..n {
+                        for amount in 1..4 {
+                            let turn = Turn {
+                                axis,
+                                layers: low..=high,
+                                amount,
+                            };
+                            let named = name_turn(&p, &turn).unwrap();
+                            assert_eq!(named.turn(&p), turn);
+                            let text = named.format(&p);
+                            let read = parse(&p, &text).unwrap();
+                            assert_eq!(read.len(), 1, "{text}");
+                            assert_eq!(read[0].turn(&p), turn, "{text}");
+                        }
+                    }
+                }
+            }
+        }
+        let p = puzzle(5);
+        let name = |axis, layers, amount| {
+            name_turn(
+                &p,
+                &Turn {
+                    axis,
+                    layers,
+                    amount,
+                },
+            )
+            .unwrap()
+            .format(&p)
+        };
+        assert_eq!(name(0, 0..=0, 1), "R");
+        assert_eq!(name(0, 4..=4, 1), "L'");
+        assert_eq!(name(0, 3..=4, 2), "Lw2");
+        assert_eq!(name(0, 1..=1, 3), "2R'");
+        assert_eq!(name(0, 3..=3, 1), "2L'");
+        assert_eq!(name(0, 2..=2, 1), "3R");
+        assert_eq!(name(0, 1..=3, 1), "M'");
+        assert_eq!(name(1, 0..=4, 1), "y");
+        assert_eq!(name(2, 1..=2, 1), "2-3Fw");
+        assert!(
+            name_turn(
+                &p,
+                &Turn {
+                    axis: 0,
+                    layers: 0..=0,
+                    amount: 4
+                }
+            )
+            .is_none()
+        );
+        assert!(
+            name_turn(
+                &p,
+                &Turn {
+                    axis: 3,
+                    layers: 0..=0,
+                    amount: 1
+                }
+            )
+            .is_none()
+        );
     }
 
     #[test]

@@ -1,0 +1,571 @@
+// The 3D view of one puzzle: meshes from the compiled cells, image-based light and soft shadows,
+// a queue of animated turns, and drag to turn.
+//
+// The view keeps its own copy of the state (through @twistforge/runtime) because it must know,
+// the moment a turn starts, which pieces that layer holds. Each piece's mesh carries the rotation
+// that took it from home to where it is now, so a turn is a rotation of some meshes and nothing
+// is rebuilt. Rendering happens only when something changed.
+
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import type { CompiledPuzzle, Turn } from "@twistforge/engine";
+import { applyTurn, piecesInLayers, positions, solvedState, type PuzzleState } from "@twistforge/runtime";
+import { cellWidth, merge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
+import { chooseCandidate, dragAngle, dragCandidates, snapSteps, type DragCandidate, type Screen } from "./pick";
+import { length, type Vec3 } from "./vec";
+
+/** What the page hears from the view. */
+export interface PuzzleViewOptions {
+  /** A drag turned a layer. The view has applied it already; the page only records it. */
+  onTurn?: (turn: Turn) => void;
+}
+
+/** What the renderer drew last frame, for the draw-call budget. */
+export interface ViewStats {
+  pieces: number;
+  drawCalls: number;
+  triangles: number;
+  /** Main-thread milliseconds per rendered frame (a running average): the CPU side only. */
+  renderMs: number;
+}
+
+/** A quarter turn takes this long at speed 1. */
+const QUARTER_TURN_MS = 190;
+
+/** A drag becomes a turn once it has moved this far, in CSS pixels. */
+const DRAG_THRESHOLD = 7;
+
+interface Animation {
+  axis: number;
+  pieces: number[];
+  /** Radians clockwise from the tip. */
+  from: number;
+  to: number;
+  start: number;
+  duration: number;
+  easing: (t: number) => number;
+  /** The turn to record when it ends, if it turns anything. */
+  commit?: Turn;
+  /** Whether a drag made it, so the page is told. */
+  dragged: boolean;
+}
+
+interface Drag {
+  pointer: number;
+  start: Screen;
+  piece: number;
+  point: Vec3;
+  normal: Vec3;
+  chosen?: { candidate: DragCandidate; pieces: number[]; angle: number };
+}
+
+/** A Three.js geometry from mesh data, with a colour per vertex if given. */
+function geometryOf(data: MeshData, colours?: number[]): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(data.positions, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(data.normals, 3));
+  if (colours) geometry.setAttribute("color", new THREE.Float32BufferAttribute(colours, 3));
+  geometry.setIndex(data.indices);
+  return geometry;
+}
+
+/** A soft round shadow: dark in the middle, fading to nothing at the rim. */
+function contactShadow(): THREE.Texture {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext("2d")!;
+  const gradient = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  gradient.addColorStop(0, "rgba(0,0,0,0.5)");
+  gradient.addColorStop(0.45, "rgba(0,0,0,0.28)");
+  gradient.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gradient;
+  g.fillRect(0, 0, size, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+const easeOut = (t: number) => 1 - (1 - t) ** 3;
+
+export class PuzzleView {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
+  private readonly controls: OrbitControls;
+  private readonly root = new THREE.Group();
+  private readonly ground: THREE.Mesh;
+  private readonly light = new THREE.DirectionalLight(0xffffff, 1.7);
+  private readonly body = new THREE.MeshPhysicalMaterial({
+    color: 0x131417,
+    roughness: 0.42,
+    metalness: 0,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.35,
+  });
+  private readonly sticker = new THREE.MeshPhysicalMaterial({
+    vertexColors: true,
+    roughness: 0.3,
+    metalness: 0,
+    clearcoat: 1,
+    clearcoatRoughness: 0.06,
+  });
+  private readonly resize: ResizeObserver;
+  private readonly raycaster = new THREE.Raycaster();
+  private frame = 0;
+  private dirty = true;
+
+  private puzzle: CompiledPuzzle | undefined;
+  private state: PuzzleState = { orbits: [] };
+  /** Bodies and stickers, one batch each: four draw calls (shadows included) for any puzzle. */
+  private batches: THREE.BatchedMesh[] = [];
+  /** Per batch, the instance that draws each piece (-1 for none). */
+  private instances: number[][] = [];
+  /** Per batch, the piece each instance draws. */
+  private pieceOf: number[][] = [];
+  /** Each piece's rotation from home, between turns. */
+  private resting: THREE.Quaternion[] = [];
+  private readonly matrix = new THREE.Matrix4();
+  private axes: THREE.Vector3[] = [];
+  private queue: { turn: Turn; duration?: number }[] = [];
+  private current: Animation | undefined;
+  private drag: Drag | undefined;
+  private speed = 1;
+  private lastStats: ViewStats = { pieces: 0, drawCalls: 0, triangles: 0, renderMs: 0 };
+  private renderMs = 0;
+
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly options: PuzzleViewOptions = {},
+  ) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    this.renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 2));
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    const canvas = this.renderer.domElement;
+    canvas.style.touchAction = "none";
+    canvas.style.display = "block";
+    container.appendChild(canvas);
+
+    // Image-based light from a procedural room: no file to fetch, nothing cross-origin.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.85;
+    pmrem.dispose();
+
+    this.light.castShadow = true;
+    this.light.shadow.mapSize.set(2048, 2048);
+    this.light.shadow.radius = 4;
+    this.scene.add(this.light, this.light.target);
+    // The light's shadows fall on the pieces themselves (into the gaps, across a turning layer).
+    // Under the puzzle a soft contact shadow does better than a cast one, which seen at a
+    // grazing angle reads as a dark plinth.
+    this.ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: contactShadow(), transparent: true, depthWrite: false, toneMapped: false }),
+    );
+    this.ground.rotation.x = -Math.PI / 2;
+    this.ground.renderOrder = -1;
+    this.scene.add(this.ground, this.root);
+
+    // Registered before the controls, so a drag that starts on a piece can switch them off
+    // before they see the event.
+    canvas.addEventListener("pointerdown", this.onPointerDown);
+    canvas.addEventListener("pointermove", this.onPointerMove);
+    canvas.addEventListener("pointerup", this.onPointerUp);
+    canvas.addEventListener("pointercancel", this.onPointerUp);
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.enablePan = false;
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.12;
+    this.controls.rotateSpeed = 0.8;
+    this.controls.addEventListener("change", () => (this.dirty = true));
+
+    this.resize = new ResizeObserver(() => this.fit());
+    this.resize.observe(container);
+    this.fit();
+    this.frame = requestAnimationFrame(this.tick);
+  }
+
+  /** Shows a puzzle, solved, and frames the camera on it. */
+  setPuzzle(puzzle: CompiledPuzzle): void {
+    this.queue = [];
+    this.current = undefined;
+    this.endDrag();
+    this.clearMeshes();
+    this.puzzle = puzzle;
+    this.axes = puzzle.axes.map((a) => new THREE.Vector3(...a.direction));
+    const size = Math.min(...puzzle.pieces.map((p) => cellWidth(p.cell)));
+    const style = styleFor(size, puzzle.pieces.length);
+    const colours = puzzle.faces.map((f) => new THREE.Color(f.colour));
+    let radius = 0;
+    const bodies: THREE.BufferGeometry[] = [];
+    const tiles: (THREE.BufferGeometry | null)[] = [];
+    for (const piece of puzzle.pieces) {
+      for (const f of piece.cell) for (const v of f.vertices) radius = Math.max(radius, length(v));
+      bodies.push(geometryOf(roundedCell(piece.cell, style)));
+      let tile: MeshData = { positions: [], normals: [], indices: [] };
+      const colour: number[] = [];
+      for (const face of piece.cell) {
+        if (face.sticker === undefined) continue;
+        const one = stickerTile(face, style);
+        const c = colours[puzzle.stickers[face.sticker]!.face]!;
+        for (let i = 0; i < one.positions.length / 3; i++) colour.push(c.r, c.g, c.b);
+        tile = merge(tile, one);
+      }
+      tiles.push(tile.indices.length > 0 ? geometryOf(tile, colour) : null);
+      this.resting.push(new THREE.Quaternion());
+    }
+    const sets: [(THREE.BufferGeometry | null)[], THREE.Material][] = [
+      [bodies, this.body],
+      [tiles, this.sticker],
+    ];
+    for (const [list, material] of sets) {
+      const present = list.filter((g): g is THREE.BufferGeometry => g !== null);
+      const vertices = present.reduce((n, g) => n + g.getAttribute("position").count, 0);
+      const indices = present.reduce((n, g) => n + g.getIndex()!.count, 0);
+      const batch = new THREE.BatchedMesh(Math.max(present.length, 1), Math.max(vertices, 1), Math.max(indices, 1), material);
+      // Pieces only rotate about the centre, so the batch's own bounds always hold, and
+      // opaque pieces need no sorting.
+      batch.sortObjects = false;
+      batch.perObjectFrustumCulled = false;
+      batch.castShadow = true;
+      batch.receiveShadow = true;
+      const instances: number[] = [];
+      const pieceOf: number[] = [];
+      list.forEach((g, piece) => {
+        if (!g) {
+          instances.push(-1);
+          return;
+        }
+        const id = batch.addInstance(batch.addGeometry(g));
+        instances.push(id);
+        pieceOf[id] = piece;
+        g.dispose();
+      });
+      this.root.add(batch);
+      this.batches.push(batch);
+      this.instances.push(instances);
+      this.pieceOf.push(pieceOf);
+    }
+    this.state = solvedState(puzzle);
+
+    // Light and shadow sized to the puzzle; the ground just below its lowest reach.
+    this.ground.position.y = -radius * 1.2;
+    this.ground.scale.setScalar(radius * 3.2);
+    this.light.position.set(radius * 2.2, radius * 4, radius * 2.8);
+    const shadow = this.light.shadow.camera;
+    shadow.left = shadow.bottom = -radius * 1.6;
+    shadow.right = shadow.top = radius * 1.6;
+    shadow.near = 0.1;
+    shadow.far = radius * 12;
+    shadow.updateProjectionMatrix();
+    this.light.shadow.normalBias = style.gap;
+    this.frameCamera(radius);
+    this.dirty = true;
+  }
+
+  /** Puts every piece home at once, dropping queued turns and any drag in progress. */
+  reset(): void {
+    this.queue = [];
+    this.current = undefined;
+    this.endDrag();
+    if (!this.puzzle) return;
+    this.state = solvedState(this.puzzle);
+    this.resting.forEach((q, piece) => this.place(piece, q.identity()));
+    this.dirty = true;
+  }
+
+  /** Queues an animated turn. `duration` overrides the speed setting for this one. */
+  play(turn: Turn, duration?: number): void {
+    this.queue.push({ turn, duration });
+  }
+
+  /** Queues turns to play within about `totalMs` (a scramble). */
+  playAll(turns: readonly Turn[], totalMs: number): void {
+    const each = Math.max(totalMs / Math.max(turns.length, 1), 16);
+    for (const turn of turns) this.play(turn, each);
+  }
+
+  /** Applies turns at once, after finishing whatever is queued. */
+  jump(turns: readonly Turn[]): void {
+    this.flush();
+    for (const turn of turns) this.settle(turn, this.turnAngle(turn), this.layerPieces(turn));
+    this.dirty = true;
+  }
+
+  /** Whether turns are playing or waiting. */
+  get busy(): boolean {
+    return this.current !== undefined || this.queue.length > 0;
+  }
+
+  /** Animation speed: 1 is normal, 2 twice as fast. */
+  setSpeed(speed: number): void {
+    this.speed = Math.max(speed, 0.05);
+  }
+
+  /** What the last frame cost. */
+  stats(): ViewStats {
+    return this.lastStats;
+  }
+
+  /** Stops rendering and frees everything the view made. */
+  dispose(): void {
+    cancelAnimationFrame(this.frame);
+    this.resize.disconnect();
+    this.controls.dispose();
+    this.clearMeshes();
+    this.body.dispose();
+    this.sticker.dispose();
+    this.ground.geometry.dispose();
+    const ground = this.ground.material as THREE.MeshBasicMaterial;
+    ground.map?.dispose();
+    ground.dispose();
+    this.scene.environment?.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+
+  // --- Turns ----------------------------------------------------------------------------------
+
+  private turnAngle(turn: Turn): number {
+    return (turn.amount * 2 * Math.PI) / this.puzzle!.axes[turn.axis]!.order;
+  }
+
+  /** The pieces a turn moves, read from the state before it. */
+  private layerPieces(turn: Turn): number[] {
+    return piecesInLayers(this.puzzle!, this.state, turn.axis, turn.layers);
+  }
+
+  /** The shortest way round: three quarter turns animate as one back. */
+  private shortest(turn: Turn): number {
+    const order = this.puzzle!.axes[turn.axis]!.order;
+    const steps = turn.amount % order;
+    return (((steps > order / 2 ? steps - order : steps) * 2 * Math.PI) / order);
+  }
+
+  private rotation(axis: number, angle: number): THREE.Quaternion {
+    return new THREE.Quaternion().setFromAxisAngle(this.axes[axis]!, -angle);
+  }
+
+  /** Ends a turn: the pieces rest at their new rotation and the state moves on. */
+  private settle(turn: Turn | undefined, angle: number, pieces: number[], axis = turn?.axis ?? 0): void {
+    const r = this.rotation(axis, angle);
+    for (const piece of pieces) this.place(piece, this.resting[piece]!.premultiply(r).normalize());
+    if (turn && this.puzzle) applyTurn(this.puzzle, this.state, turn);
+  }
+
+  private flush(): void {
+    if (this.current) this.finish(this.current);
+    for (const { turn } of this.queue) this.settle(turn, this.turnAngle(turn), this.layerPieces(turn));
+    this.queue = [];
+  }
+
+  private finish(animation: Animation): void {
+    this.current = undefined;
+    this.settle(animation.commit, animation.to, animation.pieces, animation.axis);
+    if (animation.commit && animation.dragged) this.options.onTurn?.(animation.commit);
+    this.dirty = true;
+  }
+
+  private startNext(now: number): void {
+    const next = this.queue.shift();
+    if (!next || !this.puzzle) return;
+    const quarters = Math.abs(this.shortest(next.turn)) / (Math.PI / 2);
+    const normal = (QUARTER_TURN_MS * Math.sqrt(Math.max(quarters, 1))) / this.speed;
+    // A queue that builds up (keys pressed fast) plays faster rather than lagging behind.
+    const hurry = Math.max(1, this.queue.length / 2);
+    this.current = {
+      axis: next.turn.axis,
+      pieces: this.layerPieces(next.turn),
+      from: 0,
+      to: this.shortest(next.turn),
+      start: now,
+      duration: next.duration ?? normal / hurry,
+      easing: easeInOut,
+      commit: next.turn,
+      dragged: false,
+    };
+  }
+
+  private showAngle(axis: number, pieces: number[], angle: number): void {
+    const r = this.rotation(axis, angle);
+    const q = new THREE.Quaternion();
+    for (const piece of pieces) this.place(piece, q.copy(this.resting[piece]!).premultiply(r));
+    this.dirty = true;
+  }
+
+  /** Draws a piece at a rotation from home. */
+  private place(piece: number, rotation: THREE.Quaternion): void {
+    this.matrix.makeRotationFromQuaternion(rotation);
+    this.batches.forEach((batch, b) => {
+      const id = this.instances[b]![piece]!;
+      if (id >= 0) batch.setMatrixAt(id, this.matrix);
+    });
+  }
+
+  private readonly tick = (now: number) => {
+    this.frame = requestAnimationFrame(this.tick);
+    if (!this.current && !this.drag) this.startNext(now);
+    const a = this.current;
+    if (a) {
+      const t = a.duration <= 0 ? 1 : Math.min((now - a.start) / a.duration, 1);
+      if (t >= 1) {
+        this.finish(a);
+        if (!this.drag) this.startNext(now);
+      } else {
+        this.showAngle(a.axis, a.pieces, a.from + (a.to - a.from) * a.easing(t));
+      }
+    }
+    if (this.controls.update()) this.dirty = true;
+    if (this.dirty) {
+      this.dirty = false;
+      const started = performance.now();
+      this.renderer.render(this.scene, this.camera);
+      const info = this.renderer.info.render;
+      // A running average, so the number shown is steady enough to read.
+      this.renderMs = this.renderMs * 0.9 + (performance.now() - started) * 0.1;
+      this.lastStats = {
+        pieces: this.resting.length,
+        drawCalls: info.calls,
+        triangles: info.triangles,
+        renderMs: this.renderMs,
+      };
+    }
+  };
+
+  // --- Drag to turn ---------------------------------------------------------------------------
+
+  private screenOf(event: PointerEvent): Screen {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return [event.clientX - rect.left, event.clientY - rect.top];
+  }
+
+  private project = (p: Vec3): Screen => {
+    const v = new THREE.Vector3(...p).project(this.camera);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return [((v.x + 1) / 2) * rect.width, ((1 - v.y) / 2) * rect.height];
+  };
+
+  private readonly onPointerDown = (event: PointerEvent) => {
+    if (!this.puzzle || this.drag || this.busy || (event.pointerType === "mouse" && event.button !== 0)) return;
+    const [x, y] = this.screenOf(event);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.raycaster.setFromCamera(new THREE.Vector2((x / rect.width) * 2 - 1, 1 - (y / rect.height) * 2), this.camera);
+    const hit = this.raycaster.intersectObjects(this.batches, false)[0];
+    const b = this.batches.indexOf(hit?.object as THREE.BatchedMesh);
+    if (!hit?.face || hit.batchId === undefined || b < 0) return;
+    // The face normal is in the piece's own frame; its instance rotation turns it to where
+    // the piece is now.
+    this.batches[b]!.getMatrixAt(hit.batchId, this.matrix);
+    const normal = hit.face.normal.clone().transformDirection(this.matrix);
+    this.drag = {
+      pointer: event.pointerId,
+      start: [x, y],
+      piece: this.pieceOf[b]![hit.batchId]!,
+      point: [hit.point.x, hit.point.y, hit.point.z],
+      normal: [normal.x, normal.y, normal.z],
+    };
+    this.controls.enabled = false;
+    this.renderer.domElement.setPointerCapture(event.pointerId);
+  };
+
+  private readonly onPointerMove = (event: PointerEvent) => {
+    const drag = this.drag;
+    if (!drag || event.pointerId !== drag.pointer || !this.puzzle) return;
+    const [x, y] = this.screenOf(event);
+    const moved: Screen = [x - drag.start[0], y - drag.start[1]];
+    if (!drag.chosen) {
+      if (Math.hypot(moved[0], moved[1]) < DRAG_THRESHOLD) return;
+      const at = positions(this.puzzle, this.state);
+      const layerOf = (axis: number) => this.puzzle!.pieces[at[drag.piece]!]!.layers[axis]!;
+      const candidate = chooseCandidate(dragCandidates(this.puzzle, drag.point, drag.normal, layerOf, this.project), moved);
+      if (!candidate) return;
+      const pieces = piecesInLayers(this.puzzle, this.state, candidate.axis, [candidate.layer, candidate.layer]);
+      drag.chosen = { candidate, pieces, angle: 0 };
+    }
+    drag.chosen.angle = dragAngle(drag.chosen.candidate, moved);
+    this.showAngle(drag.chosen.candidate.axis, drag.chosen.pieces, drag.chosen.angle);
+  };
+
+  private readonly onPointerUp = (event: PointerEvent) => {
+    const drag = this.drag;
+    if (!drag || event.pointerId !== drag.pointer) return;
+    this.endDrag();
+    if (!drag.chosen || !this.puzzle) return;
+    const { candidate, pieces, angle } = drag.chosen;
+    const order = this.puzzle.axes[candidate.axis]!.order;
+    const steps = snapSteps(angle, order);
+    const to = (steps * 2 * Math.PI) / order;
+    const amount = ((steps % order) + order) % order;
+    this.current = {
+      axis: candidate.axis,
+      pieces,
+      from: angle,
+      to,
+      start: performance.now(),
+      duration: Math.min(260, 60 + (Math.abs(to - angle) / (Math.PI / 2)) * QUARTER_TURN_MS) / this.speed,
+      easing: easeOut,
+      commit: amount === 0 ? undefined : { axis: candidate.axis, layers: [candidate.layer, candidate.layer], amount },
+      dragged: true,
+    };
+  };
+
+  private endDrag(): void {
+    if (this.drag && this.renderer.domElement.hasPointerCapture(this.drag.pointer)) {
+      this.renderer.domElement.releasePointerCapture(this.drag.pointer);
+    }
+    this.drag = undefined;
+    this.controls.enabled = true;
+  }
+
+  // --- Camera ---------------------------------------------------------------------------------
+
+  private frameRadius = 2;
+
+  private frameCamera(radius: number): void {
+    this.frameRadius = radius;
+    const direction = new THREE.Vector3(0.95, 0.8, 1.5).normalize();
+    this.camera.position.copy(direction.multiplyScalar(this.fitDistance(radius)));
+    this.camera.lookAt(0, 0, 0);
+    this.controls.target.set(0, 0, 0);
+    this.controls.minDistance = radius * 1.6;
+    this.controls.maxDistance = radius * 8;
+    this.controls.update();
+  }
+
+  private fitDistance(radius: number): number {
+    const vertical = THREE.MathUtils.degToRad(this.camera.fov) / 2;
+    const horizontal = Math.atan(Math.tan(vertical) * this.camera.aspect);
+    return (radius / Math.sin(Math.min(vertical, horizontal))) * 1.2;
+  }
+
+  private fit(): void {
+    const { clientWidth: w, clientHeight: h } = this.container;
+    if (w === 0 || h === 0) return;
+    this.renderer.setSize(w, h, false);
+    this.renderer.domElement.style.width = `${w}px`;
+    this.renderer.domElement.style.height = `${h}px`;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    // Keep the puzzle in frame when the window changes shape, at the distance the user chose
+    // or further.
+    const needed = this.fitDistance(this.frameRadius);
+    if (this.camera.position.length() < needed) this.camera.position.setLength(needed);
+    this.dirty = true;
+  }
+
+  private clearMeshes(): void {
+    for (const batch of this.batches) {
+      batch.dispose();
+      this.root.remove(batch);
+    }
+    this.batches = [];
+    this.instances = [];
+    this.pieceOf = [];
+    this.resting = [];
+  }
+}

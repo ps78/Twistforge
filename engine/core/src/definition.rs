@@ -19,6 +19,9 @@ pub struct PuzzleDefinition {
     pub axes: Vec<AxisDefinition>,
     /// How moves are written.
     pub notation: NotationTable,
+    /// How many random moves a scramble takes. The family knows how long it takes to mix its
+    /// puzzles (WCA lengths for cubes); the scrambler does not, so it is part of the definition.
+    pub scramble_length: u32,
 }
 
 /// One face of the outer solid, and the colour its stickers have when solved.

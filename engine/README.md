@@ -61,15 +61,17 @@ echo '{"kind":"algorithm","puzzle":{"family":"cube","size":3},"moves":"R U R'"'"
 
 ## What is in `core/`
 
-Read [docs/m1-plan.md](../docs/m1-plan.md) for how the pieces fit together.
+Read [docs/m1-plan.md](../docs/m1-plan.md) for how the pieces fit together, and
+[docs/m2-plan.md](../docs/m2-plan.md) for what M2 added for the renderer.
 
 | Module | What it does |
 | --- | --- |
 | `definition.rs`, `cube.rs` | A puzzle definition (solid, axes, cuts, move names) and the N×N×N generator. |
 | `geometry.rs` | Vectors, planes, polygon clipping, rotations, with the tolerances in one place. |
-| `compile.rs` | Definition → compiled puzzle: stickers, pieces, orbits, layer moves, rotations. |
+| `compile.rs` | Definition → compiled puzzle: stickers, pieces (with their cells), orbits, layer moves, rotations. |
 | `appearance.rs`, `state.rs` | What the puzzle looks like; states, applying moves, "solved" by look. |
-| `notation.rs` | WCA/SiGN parse, print, invert, simplify, metrics. |
+| `notation.rs` | WCA/SiGN parse, print, invert, simplify, metrics, and the canonical name of any turn. |
+| `scramble.rs` | Random-move scrambles, seeded by the caller, their length from the definition. |
 | `group.rs`, `count.rs`, `bigint.rs`, `rng.rs` | Schreier–Sims, state counts, big integers, seeded randomness. |
 | `enumerate.rs`, `perm.rs` | The M0 brute-force enumeration and its permutation type. |
 
@@ -78,14 +80,21 @@ published number of states) and `core/tests/move_algebra.rs`.
 
 ## The protocol
 
-A request is tagged by `kind`. There are four:
+A request is tagged by `kind`. There are five:
 
 | `kind` | Request | Result |
 | --- | --- | --- |
 | `enumerate` | `generators`, `maxStates?` | `order`, `distances`, `complete` (M0's bridge check) |
-| `compile` | `puzzle` | the compiled puzzle: `faces`, `stickers`, `pieces`, `orbits`, `axes`, `moves`, `referencePiece`, `notation` |
+| `compile` | `puzzle` | the compiled puzzle: `faces`, `stickers`, `pieces` (each with its `cell`, the convex solid the renderer meshes), `orbits`, `axes`, `moves`, `referencePiece`, `notation`, `scrambleLength` |
 | `countStates` | `puzzle`, `visibleSpins?`, `seed?` | `order` and `distinct`, as decimal strings |
-| `algorithm` | `puzzle`, `moves` | `moves`, `simplified`, `inverse`, `metrics`, `simplifiedMetrics`, `solved`, `state` |
+| `algorithm` | `puzzle`, `moves?`, `turns?` | `moves`, `simplified`, `inverse`, `metrics`, `simplifiedMetrics`, `solved`, `state`, `turns` (every move as a turn with its name) |
+| `scramble` | `puzzle`, `seed`, `length?` | `moves` and the same as `turns` |
+
+A turn is `{"axis":0,"layers":[0,1],"amount":3}`: `amount` steps clockwise seen from the axis tip,
+of the layers counted from the tip. The `algorithm` job applies `turns` after the text `moves`, so
+a front end that only handles turns (a drag, a history) gets them named in the puzzle's notation.
+The last puzzle compiled is cached per thread, so a stream of small requests for one puzzle does
+not recompile it each time.
 
 A puzzle is named by family: `{"family":"cube","size":3}`, sizes 2 to 10.
 

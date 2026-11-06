@@ -1,0 +1,280 @@
+// Piece meshes from the engine's cells, as plain arrays (the view hands them to Three.js).
+//
+// A body is the cell shrunk by the gap plus a rounding radius, then grown by a ball of that
+// radius: flat faces, a cylindrical strip along each edge, a spherical patch at each vertex. That
+// is exact for any convex cell, so every family gets its pieces from this one function. Strips
+// and patches use the same normalised interpolation between face normals, so they meet without
+// cracks.
+//
+// A sticker is its polygon inset by a margin and rounded by the same shrink-and-grow trick in its
+// plane, then extruded into a thin tile with a small bevel, standing proud of the body.
+
+import type { CellFace } from "@twistforge/engine";
+import {
+  add,
+  areaVector,
+  clip,
+  cross,
+  dot,
+  length,
+  mean,
+  normalize,
+  polytope,
+  scale,
+  sub,
+  type Plane,
+  type Vec3,
+} from "./vec";
+
+/** Triangles with a position and a normal per vertex. */
+export interface MeshData {
+  positions: number[];
+  normals: number[];
+  indices: number[];
+}
+
+/** Sizes, in the puzzle's units. [`styleFor`] scales them to the puzzle. */
+export interface PieceStyle {
+  /** Half the gap between neighbouring pieces. */
+  gap: number;
+  /** The rounding radius of a body's edges. */
+  radius: number;
+  /** Segments across a rounded edge. */
+  segments: number;
+  /** The distance from a sticker's edge to the cell's edge. */
+  inset: number;
+  /** A sticker's corner radius. */
+  corner: number;
+  /** How far a sticker stands proud of the body. */
+  thickness: number;
+  /** The bevel on a sticker's top edge. */
+  bevel: number;
+  /** Segments per rounded sticker corner. */
+  cornerSegments: number;
+}
+
+/**
+ * A style scaled to the smallest piece: a 10×10×10 looks like a small 3×3×3, not like a 3×3×3
+ * with hairline gaps. `size` is the smallest cell's width.
+ */
+export function styleFor(size: number, pieceCount: number): PieceStyle {
+  const radius = 0.065 * size;
+  const gap = 0.018 * size;
+  return {
+    gap,
+    radius,
+    segments: pieceCount > 300 ? 3 : 4,
+    inset: gap + radius + 0.02 * size,
+    corner: 0.1 * size,
+    thickness: 0.014 * size,
+    bevel: 0.007 * size,
+    cornerSegments: pieceCount > 300 ? 3 : 5,
+  };
+}
+
+/** The width of a cell: twice the distance from its centre to its nearest face. */
+export function cellWidth(cell: readonly CellFace[]): number {
+  const centre = mean(cell.flatMap((f) => f.vertices));
+  return 2 * Math.min(...cell.map((f) => f.offset - dot(f.normal, centre)));
+}
+
+class Builder {
+  readonly data: MeshData = { positions: [], normals: [], indices: [] };
+
+  vertex(p: Vec3, n: Vec3): number {
+    this.data.positions.push(p[0], p[1], p[2]);
+    this.data.normals.push(n[0], n[1], n[2]);
+    return this.data.positions.length / 3 - 1;
+  }
+
+  /** A triangle wound so that it faces the way its vertex normals point. */
+  triangle(a: number, b: number, c: number): void {
+    const p = (i: number): Vec3 => [this.data.positions[3 * i]!, this.data.positions[3 * i + 1]!, this.data.positions[3 * i + 2]!];
+    const n = (i: number): Vec3 => [this.data.normals[3 * i]!, this.data.normals[3 * i + 1]!, this.data.normals[3 * i + 2]!];
+    const facing = cross(sub(p(b), p(a)), sub(p(c), p(a)));
+    if (length(facing) < 1e-14) return;
+    if (dot(facing, add(add(n(a), n(b)), n(c))) < 0) this.data.indices.push(a, c, b);
+    else this.data.indices.push(a, b, c);
+  }
+
+  /** A spherical triangle of directions around `centre`, subdivided `s` times per side. */
+  sphericalTriangle(centre: Vec3, radius: number, a: Vec3, b: Vec3, c: Vec3, s: number): void {
+    const index: number[][] = [];
+    for (let i = 0; i <= s; i++) {
+      index.push([]);
+      for (let j = 0; j <= s - i; j++) {
+        const d = normalize(add(add(scale(a, s - i - j), scale(b, i)), scale(c, j)));
+        index[i]!.push(this.vertex(add(centre, scale(d, radius)), d));
+      }
+    }
+    for (let i = 0; i < s; i++) {
+      for (let j = 0; j < s - i; j++) {
+        this.triangle(index[i]![j]!, index[i + 1]![j]!, index[i]![j + 1]!);
+        if (i + j < s - 1) this.triangle(index[i + 1]![j]!, index[i + 1]![j + 1]!, index[i]![j + 1]!);
+      }
+    }
+  }
+}
+
+/**
+ * A rounded body for a convex cell. Falls back to a sharp-edged (but still gapped) body when the
+ * rounding would swallow the cell.
+ */
+export function roundedCell(cell: readonly CellFace[], style: PieceStyle): MeshData {
+  let radius = style.radius;
+  let faces = polytope(cell.map((f) => ({ normal: f.normal, offset: f.offset - style.gap - radius })));
+  if (faces.length < 4) {
+    radius = 0;
+    faces = polytope(cell.map((f) => ({ normal: f.normal, offset: f.offset - style.gap })));
+  }
+  const s = radius > 0 ? style.segments : 0;
+  const out = new Builder();
+
+  // Corners shared by faces, so edges and vertices can be found.
+  const corners: Vec3[] = [];
+  const cornerOf = (p: Vec3) => {
+    const found = corners.findIndex((q) => length(sub(p, q)) < 1e-6);
+    if (found >= 0) return found;
+    corners.push(p);
+    return corners.length - 1;
+  };
+  const rings = faces.map((f) => f.polygon.map(cornerOf));
+  const normals = faces.map((f) => f.plane.normal);
+
+  // Flat faces, pushed out by the radius.
+  faces.forEach((f, i) => {
+    const n = normals[i]!;
+    const ids = f.polygon.map((p) => out.vertex(add(p, scale(n, radius)), n));
+    for (let k = 1; k + 1 < ids.length; k++) out.triangle(ids[0]!, ids[k]!, ids[k + 1]!);
+  });
+  if (s === 0) return out.data;
+
+  // Each directed edge a → b belongs to one face; its twin b → a to the neighbour.
+  const faceOfEdge = new Map<string, number>();
+  rings.forEach((ring, f) => ring.forEach((a, k) => faceOfEdge.set(`${a},${ring[(k + 1) % ring.length]}`, f)));
+
+  // Edge strips.
+  rings.forEach((ring, f) =>
+    ring.forEach((a, k) => {
+      const b = ring[(k + 1) % ring.length]!;
+      const g = faceOfEdge.get(`${b},${a}`);
+      if (g === undefined || g < f) return;
+      const pa = corners[a]!;
+      const pb = corners[b]!;
+      let previous: [number, number] | undefined;
+      for (let t = 0; t <= s; t++) {
+        const d = normalize(add(scale(normals[f]!, s - t), scale(normals[g]!, t)));
+        const pair: [number, number] = [out.vertex(add(pa, scale(d, radius)), d), out.vertex(add(pb, scale(d, radius)), d)];
+        if (previous) {
+          out.triangle(previous[0], previous[1], pair[1]);
+          out.triangle(previous[0], pair[1], pair[0]);
+        }
+        previous = pair;
+      }
+    }),
+  );
+
+  // Vertex patches: the faces around each corner in order, found by walking across edges.
+  corners.forEach((corner, v) => {
+    const around: number[] = [];
+    let f = rings.findIndex((ring) => ring.includes(v));
+    while (f >= 0 && !around.includes(f)) {
+      around.push(f);
+      const ring = rings[f]!;
+      const next = ring[(ring.indexOf(v) + 1) % ring.length]!;
+      f = faceOfEdge.get(`${next},${v}`) ?? -1;
+    }
+    const dirs = around.map((g) => normals[g]!);
+    if (dirs.length === 3) {
+      out.sphericalTriangle(corner, radius, dirs[0]!, dirs[1]!, dirs[2]!, s);
+    } else if (dirs.length > 3) {
+      const centre = normalize(dirs.reduce<Vec3>((acc, d) => add(acc, d), [0, 0, 0]));
+      dirs.forEach((d, k) => out.sphericalTriangle(corner, radius, centre, d, dirs[(k + 1) % dirs.length]!, s));
+    }
+  });
+  return out.data;
+}
+
+/**
+ * A sticker tile on a cell face that is a sticker. `face.offset` is the solid's surface; the
+ * body's face lies `gap` below it, and the tile stands `thickness` above that.
+ */
+export function stickerTile(face: CellFace, style: PieceStyle): MeshData {
+  const out = new Builder();
+  const n = face.normal;
+  const origin = mean(face.vertices);
+  const u = normalize(sub(face.vertices[0]!, origin));
+  const w = cross(n, u);
+  const flat = face.vertices.map((p): Vec3 => [dot(sub(p, origin), u), dot(sub(p, origin), w), 0]);
+
+  // Shrink by inset + corner radius: clip by each edge moved inwards.
+  let core: Vec3[] = flat;
+  const margin = style.inset + style.corner;
+  flat.forEach((p, i) => {
+    const q = flat[(i + 1) % flat.length]!;
+    const outward = normalize([q[1] - p[1], p[0] - q[0], 0]);
+    core = clip(core, { normal: outward, offset: dot(outward, p) - margin } satisfies Plane);
+  });
+  if (core.length < 3 || length(areaVector(core)) < 1e-12) return out.data;
+
+  // A rounded outline at radius r: an arc at each corner of the core, from the outward normal
+  // of the edge before to that of the edge after. Every radius gives the same number of points,
+  // so the rings of the tile line up.
+  const k = style.cornerSegments;
+  const directions: Vec3[] = [];
+  core.forEach((p, i) => {
+    const before = core[(i + core.length - 1) % core.length]!;
+    const after = core[(i + 1) % core.length]!;
+    const a0 = Math.atan2(-(p[0] - before[0]), p[1] - before[1]);
+    let a1 = Math.atan2(-(after[0] - p[0]), after[1] - p[1]);
+    if (a1 < a0) a1 += 2 * Math.PI;
+    for (let t = 0; t <= k; t++) {
+      const a = a0 + ((a1 - a0) * t) / k;
+      directions.push([Math.cos(a), Math.sin(a), 0]);
+    }
+  });
+  const cornerOfPoint = core.flatMap((p) => Array.from({ length: k + 1 }, () => p));
+  const ring = (r: number, height: number) =>
+    directions.map((d, i) => {
+      const flatPoint = add(cornerOfPoint[i]!, scale(d, r));
+      return add(add(origin, add(scale(u, flatPoint[0]), scale(w, flatPoint[1]))), scale(n, height));
+    });
+  const inPlane = directions.map((d) => normalize(add(scale(u, d[0]), scale(w, d[1]))));
+
+  const top = -style.gap + style.thickness;
+  const bottom = -style.gap - style.thickness;
+  const lower = ring(style.corner, bottom);
+  const upper = ring(style.corner, top - style.bevel);
+  const crest = ring(Math.max(style.corner - style.bevel, 0), top);
+
+  const band = (from: Vec3[], to: Vec3[], normalFrom: (i: number) => Vec3, normalTo: (i: number) => Vec3) => {
+    const a = from.map((p, i) => out.vertex(p, normalFrom(i)));
+    const b = to.map((p, i) => out.vertex(p, normalTo(i)));
+    for (let i = 0; i < a.length; i++) {
+      const j = (i + 1) % a.length;
+      out.triangle(a[i]!, a[j]!, b[j]!);
+      out.triangle(a[i]!, b[j]!, b[i]!);
+    }
+  };
+  band(lower, upper, (i) => inPlane[i]!, (i) => inPlane[i]!);
+  band(
+    upper,
+    crest,
+    (i) => normalize(add(scale(inPlane[i]!, 0.8), scale(n, 0.6))),
+    (i) => normalize(add(scale(inPlane[i]!, 0.3), scale(n, 0.95))),
+  );
+  const centre = out.vertex(add(origin, scale(n, top)), n);
+  const cap = crest.map((p) => out.vertex(p, n));
+  cap.forEach((c, i) => out.triangle(centre, c, cap[(i + 1) % cap.length]!));
+  return out.data;
+}
+
+/** Appends `b` to `a`. */
+export function merge(a: MeshData, b: MeshData): MeshData {
+  const base = a.positions.length / 3;
+  return {
+    positions: [...a.positions, ...b.positions],
+    normals: [...a.normals, ...b.normals],
+    indices: [...a.indices, ...b.indices.map((i) => i + base)],
+  };
+}

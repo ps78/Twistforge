@@ -38,16 +38,44 @@ export interface CountStatesRequest {
   seed?: number;
 }
 
-/** Read a move sequence; print it back, simplify, invert, count and apply it. */
+/**
+ * Read a move sequence; print it back, simplify, invert, count and apply it. The sequence is
+ * `moves` (text) followed by `turns`; either may be left out.
+ */
 export interface AlgorithmRequest {
   kind: "algorithm";
   puzzle: PuzzleSpec;
   /** In the puzzle's notation, such as `R U R' U'` (at most 100 000 characters). */
-  moves: string;
+  moves?: string;
+  /** Moves as turns, applied after `moves` (at most 100 000). */
+  turns?: Turn[];
+}
+
+/** Make a random-move scramble. */
+export interface ScrambleRequest {
+  kind: "scramble";
+  puzzle: PuzzleSpec;
+  /** The engine has no entropy of its own: the same seed gives the same scramble. Below 2⁵³. */
+  seed: number;
+  /** Moves; defaults to the puzzle's `scrambleLength` (at most 10 000). */
+  length?: number;
 }
 
 /** A unit of long-running engine work. Every solver will be one of these. */
-export type JobRequest = EnumerateRequest | CompileRequest | CountStatesRequest | AlgorithmRequest;
+export type JobRequest = EnumerateRequest | CompileRequest | CountStatesRequest | AlgorithmRequest | ScrambleRequest;
+
+/** A turn as the engine applies it: `amount` steps clockwise seen from the axis tip, of layers `layers[0]..=layers[1]` counted from the tip. */
+export interface Turn {
+  axis: number;
+  layers: [number, number];
+  /** `1 .. order - 1`. */
+  amount: number;
+}
+
+/** A turn with its name in the puzzle's notation, such as `Rw'`. */
+export interface NamedMove extends Turn {
+  text: string;
+}
 
 /** The answer to an enumeration. */
 export interface EnumerateResult {
@@ -84,6 +112,8 @@ export interface CompiledPuzzle {
     /** The layer on each axis, counted from the tip. */
     layers: number[];
     orbit: number;
+    /** The convex cell the piece occupies: what the renderer meshes. */
+    cell: CellFace[];
   }[];
   orbits: {
     /** Positions, by piece id. */
@@ -109,6 +139,18 @@ export interface CompiledPuzzle {
     slices: NamedTurn[];
     rotations: NamedTurn[];
   };
+  /** Moves in a scramble of this puzzle. */
+  scrambleLength: number;
+}
+
+/** One face of a piece's cell: the plane `normal · p = offset` and its outline in it. */
+export interface CellFace {
+  normal: Vec3;
+  offset: number;
+  /** Counter-clockwise seen from outside the cell. */
+  vertices: Vec3[];
+  /** The sticker it is, when on the surface; absent for a cut. */
+  sticker?: number;
 }
 
 /** One step of one layer. */
@@ -159,10 +201,20 @@ export interface AlgorithmResult {
   solved: boolean;
   /** Per orbit: the piece (index in the orbit) and orientation at each position. */
   state: { pieces: number[]; orientations: number[] }[];
+  /** Every move as written (text, then turns), with its name. */
+  turns: NamedMove[];
+}
+
+/** A scramble. */
+export interface ScrambleResult {
+  kind: "scramble";
+  /** In the puzzle's notation. */
+  moves: string;
+  turns: NamedMove[];
 }
 
 /** What a finished job produced. */
-export type JobResult = EnumerateResult | CompiledPuzzle | CountStatesResult | AlgorithmResult;
+export type JobResult = EnumerateResult | CompiledPuzzle | CountStatesResult | AlgorithmResult | ScrambleResult;
 
 /** A progress report while a job runs. */
 export interface JobProgress {

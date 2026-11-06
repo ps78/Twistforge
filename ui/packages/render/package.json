@@ -1,0 +1,24 @@
+{
+  "name": "@twistforge/render",
+  "private": true,
+  "type": "module",
+  "description": "The Three.js renderer: piece meshes from the compiled cells, the scene, turn animation, drag to turn.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@twistforge/engine": "workspace:*",
+    "@twistforge/runtime": "workspace:*",
+    "three": "0.186.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/three": "0.186.0",
+    "typescript": "7.0.2",
+    "vitest": "5.1.0"
+  }
+}

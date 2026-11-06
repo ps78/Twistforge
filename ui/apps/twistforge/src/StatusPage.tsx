@@ -1,5 +1,6 @@
-// The bridge-check page: proves that the engine answers through both bridges, and that the answers
-// agree. Since M1 it also counts cube states, the compiler's oracle, in the browser and on the server.
+// The status page: what is running where, and the bridge check, which proves that the engine
+// answers through both bridges and that the answers agree. Since M1 it also counts cube states,
+// the compiler's oracle, in the browser and on the server.
 
 import { useEffect, useRef, useState } from "react";
 import {
@@ -21,7 +22,7 @@ interface Health {
   database: string;
 }
 
-export function App() {
+export function StatusPage() {
   const [browserInfo, setBrowserInfo] = useState<EngineInfo | string>("loading…");
   const [health, setHealth] = useState<Health | string>("loading…");
   const [sampleId, setSampleId] = useState<string>(DEFAULT_SAMPLE.id);
@@ -39,15 +40,7 @@ export function App() {
   const both = browserJob.status === "done" && serverJob.status === "done";
 
   return (
-    <main>
-      <header>
-        <img src="/icon.svg" alt="" width={40} height={40} />
-        <div>
-          <h1>Twistforge</h1>
-          <p className="tagline">Forge any twisty puzzle, then scramble it, solve it, turn it.</p>
-        </div>
-      </header>
-
+    <main className="status">
       <section className="card">
         <h2>Status</h2>
         <dl>

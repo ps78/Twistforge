@@ -9,7 +9,9 @@
 //! the [`compile::CompiledPuzzle`] everything else consumes; [`state::State`] and
 //! [`notation`] apply and name moves; [`appearance`] decides what "solved" means; and
 //! [`count::count_states`] checks the whole chain against the published state counts with
-//! Schreier–Sims ([`group`]). The M0 enumeration ([`enumerate`]) stays as a brute-force reference.
+//! Schreier–Sims ([`group`]). Since M2 the compiled puzzle also carries each piece's cell, which
+//! the renderer meshes, and [`scramble`] makes random-move scrambles. The M0 enumeration
+//! ([`enumerate`]) stays as a brute-force reference.
 //!
 //! The JSON that crosses a bridge is defined in [`protocol`] and nowhere else, so the WASM
 //! exports and the solver service speak exactly the same format.
@@ -27,6 +29,7 @@ pub mod notation;
 pub mod perm;
 pub mod protocol;
 pub mod rng;
+pub mod scramble;
 pub mod state;
 
 /// The engine's name and version, as reported by every bridge.

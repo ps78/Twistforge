@@ -32,6 +32,18 @@ const FACES: [(&str, [f64; 3], &str); 6] = [
     ("L", [-1.0, 0.0, 0.0], "#ff5800"),
 ];
 
+/// Random moves per scramble: the WCA lengths where WCA scrambles with random moves (40 for
+/// the 4×4×4 up to 100 for the 7×7×7, 20 more per layer), continued the same way to 10×10×10.
+/// WCA scrambles the 2×2×2 and 3×3×3 from random states, which needs a solver (M3); until then
+/// 15 and 25 random moves mix them well.
+fn scramble_length(n: u32) -> u32 {
+    match n {
+        2 => 15,
+        3 => 25,
+        _ => 20 * (n - 2),
+    }
+}
+
 /// The N×N×N cube, for `n` in [`MIN_CUBE_SIZE`]`..=`[`MAX_CUBE_SIZE`].
 ///
 /// Axes: `x` points to `R`, `y` to `U`, `z` to `F`, so `R`, `U` and `F` are the positive turns of
@@ -87,5 +99,6 @@ pub fn cube(n: u32) -> Result<PuzzleDefinition, String> {
         faces,
         axes,
         notation,
+        scramble_length: scramble_length(n),
     })
 }

@@ -61,6 +61,8 @@ export function describeResult(result: JobResult): string {
       return `${result.name}: ${result.pieces.length} pieces, ${result.stickers.length} stickers, ${result.moves.length} layer moves`;
     case "algorithm":
       return `${result.simplified || "nothing"} (${result.simplifiedMetrics.htm} HTM)${result.solved ? " · solved" : ""}`;
+    case "scramble":
+      return `${result.turns.length} moves: ${result.moves}`;
   }
 }
 

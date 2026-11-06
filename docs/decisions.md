@@ -203,3 +203,51 @@ from 2×2×2 to 10×10×10, and the 3×3×3 count runs through both bridges in C
   build ran from the Build Tools' `vcvars64.bat`; the Community install still lacks the x64
   libraries.
 - **Not in M1**: scrambles and the TypeScript runtime (M2), and any family but cubes (M4).
+
+## 2026-11-06 — M2: play a cube
+
+Built: piece cells, turn naming and random-move scrambles in the engine; the `@twistforge/runtime`
+and `@twistforge/render` packages; the Play page. [m2-plan.md](m2-plan.md) is the plan and the
+record, with the measurements.
+
+- **The engine sends each piece's cell** (its convex solid, face by face, each face a sticker or a
+  cut) in the compiled puzzle. Why: the renderer needs solids, and cutting the puzzle is the
+  compiler's job. The front end only rounds and insets what it is given. Compiling got about three
+  times slower (4.9 ms for a 10×10×10), which is paid once per puzzle.
+- **Meshes are analytic for now, not manifold-3d.** A body is the cell shrunk and then grown by a
+  ball (exact for any convex cell, so every family in scope); a sticker is its polygon inset and
+  rounded the same way in its plane. This overturns, for M2, the design's CSG step for pieces.
+  manifold-3d comes in with the builder (M7), when shells stop being convex. Why: no WASM
+  dependency and no worker for what is a few lines of geometry, and the meshes are testable as
+  plain numbers.
+- **Notation stays in the engine.** The design had the TypeScript runtime parse and print moves;
+  instead, text goes to the engine and comes back as turns with names, and a drag's turn is named
+  the same way (`algorithm` takes `turns` after `moves`). Why: a second SiGN parser would drift
+  from the first, and the engine already answers in well under a millisecond. The runtime applies
+  compiled moves and keeps undo/redo, nothing more.
+- **"Solved" is asked of the engine after every move**, sending the turns since solved, so it stays
+  defined by appearance in one place. The TypeScript state exists only so the view knows at once
+  which pieces a layer holds; its tests require the engine's state after random turns.
+- **Quick requests share one long-lived engine worker** (compile, read, name, scramble, solved),
+  answered in order. Long jobs keep a worker each, so Cancel can still terminate them. The engine
+  caches the last compiled puzzle per thread, so these requests do not recompile.
+- **Scrambles are random moves for every size**, WCA-style: no two moves in a row on one axis,
+  outer blocks of up to half the layers, the length from the definition (`scrambleLength`: 15 for
+  the 2×2×2, 25 for the 3×3×3, then 20 per layer from 40 to 160). Random-state scrambles wait for
+  the M3 solvers. The seed comes from the browser's `crypto`, since the engine has no entropy.
+- **Drag to turn**: the candidate axes are those not nearly parallel to the touched surface
+  (|cos| ≤ 0.8), and the one whose screen motion best matches the drag wins; the layer follows the
+  finger and snaps to the nearest step, a flick past a quarter of a step counting as one. No
+  per-puzzle code.
+- **Two batched meshes** (bodies, stickers) instead of a mesh per piece: a 10×10×10 went from 1 953
+  draw calls to 5. Each piece keeps a quaternion from home, renormalised after every turn.
+- **Lighting**: a procedural `RoomEnvironment` for image-based light (nothing to fetch, nothing
+  cross-origin), one shadow-casting light for the shadows between pieces, and a soft contact shadow
+  under the puzzle, because a cast shadow on a ground plane read as a dark plinth. Tone mapping is
+  Khronos PBR Neutral, which keeps sticker colours true. Three.js 0.186 has dropped
+  `PCFSoftShadowMap`, so shadows use `PCFShadowMap`.
+- **Not done, on purpose:** ambient occlusion and level of detail. The budget measured on the
+  desktop leaves no reason yet; a phone is the first place to look.
+- **Versions:** Three.js 0.186.0 (0.187 was a week old), `@types/node` 24 for the tests that load
+  the WASM in Node.
+- **Not verified:** a real phone (touch, GPU time), and installing the PWA.

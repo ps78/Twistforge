@@ -1,6 +1,6 @@
 # Twistforge — high-level design
 
-**Status: 2026-11-06. M0 (skeleton) and M1 (engine core: cubes) are built.** This is the map for the whole project, not a
+**Status: 2026-11-06. M0 (skeleton), M1 (engine core: cubes) and M2 (play a cube) are built.** This is the map for the whole project, not a
 specification of any one part. Every milestone below gets its own `docs/<area>-plan.md` once it is
 about to start. Decisions taken along the way go into [decisions.md](decisions.md).
 
@@ -132,7 +132,7 @@ see [risks](#risks).
 │     │                                                                                     │
 │     ├── Renderer (Three.js, main thread)     ◀── compiled puzzle (JSON)                   │
 │     ├── Puzzle runtime (TS: apply moves,          ▲                                       │
-│     │   notation, undo; tiny, no search)          │                                       │
+│     │   undo; tiny, no notation, no search)       │                                       │
 │     ├── Engine worker ── Rust → WASM: compile, scramble, efficient solve, 2×2 optimal     │
 │     ├── Scan worker ──── frame analysis, colour classification                            │
 │     └── Geometry worker ─ CSG (manifold-3d): piece meshes, bevels, shape mods, STL export │
@@ -388,7 +388,7 @@ Twistforge/
 ├── docs/
 │   ├── design.md             this file
 │   ├── decisions.md          append-only decision log
-│   └── m1-plan.md            one plan per milestone, from M1 on
+│   └── m1-plan.md, m2-plan.md  one plan per milestone, from M1 on
 ├── engine/                   Rust crates
 │   ├── core/                 model, geometry compiler, state, notation, group theory; the JSON protocol
 │   ├── solvers/              (later) generic commutator solver, specialised solvers, optimal (IDA* + tables)
@@ -404,8 +404,8 @@ Twistforge/
 │   ├── apps/twistforge/      the PWA: Play, Solve, Scan, Studio; the engine worker
 │   └── packages/
 │       ├── engine/           the WASM build (pkg/, generated) + the protocol's TS types
-│       ├── runtime/          (later) compiled-puzzle types, apply moves, notation (TS side)
-│       ├── render/           (later) Three.js renderer, animation, drag → move
+│       ├── runtime/          states, apply compiled moves, undo/redo (TS side; notation stays in the engine)
+│       ├── render/           Three.js renderer, piece meshes from the engine's cells, animation, drag → move
 │       ├── geometry/         (later) manifold-3d meshing, bevels, shape mods, export
 │       └── scan/             (later) camera capture, colour classification
 └── tools/                    experiments and one-off scripts; smoke/ tests the running stack
@@ -448,7 +448,7 @@ Each one ships something usable.
 | --- | --- | --- |
 | **M0** | Skeleton | Cargo workspace, .NET solution, pnpm workspace, CI. An empty PWA served by the host, and one engine call made through *each* bridge (WASM in a worker; browser → host → solver service), all three containers in Docker Compose, so the seams exist before there is anything to put through them. **Done 2026-11-06.** |
 | **M1** | Engine core: cubes | Geometry compiler, state, moves, notation for N×N×N. Group-order tests pass for 2…10. **Done 2026-11-06**, see [m1-plan.md](m1-plan.md). |
-| **M2** | Play a cube | Three.js renderer at the realism bar, drag-to-turn, animation, scramble, undo. 2×2 … 10×10. |
+| **M2** | Play a cube | Three.js renderer at the realism bar, drag-to-turn, animation, scramble, undo. 2×2 … 10×10. **Done 2026-11-06**, see [m2-plan.md](m2-plan.md). |
 | **M3** | Solve a cube | Generic commutator solver; 2×2 optimal; 3×3 two-phase; solution playback. Then N×N reduction. |
 | **M4** | All families | Cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes in engine, renderer and solvers. |
 | **M5** | Optimal 3×3 | Table generation (CLI), server solve jobs with progress and cancel; measure on target hardware. |

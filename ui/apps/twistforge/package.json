@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@twistforge/engine": "workspace:*",
+    "@twistforge/render": "workspace:*",
+    "@twistforge/runtime": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "workbox-window": "7.4.1"

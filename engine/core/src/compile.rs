@@ -72,6 +72,8 @@ pub struct CompiledPuzzle {
     pub reference_piece: usize,
     /// How moves are written.
     pub notation: NotationTable,
+    /// How many random moves a scramble takes (from the definition).
+    pub scramble_length: u32,
 }
 
 /// A face of the outer solid.
@@ -115,6 +117,20 @@ pub struct Piece {
     pub orbit: usize,
     /// Its index within the orbit's piece list.
     pub index_in_orbit: usize,
+    /// The convex cell of the solid it occupies, face by face. This is what the renderer turns
+    /// into a mesh, so that no geometry is derived outside the engine.
+    pub cell: Vec<CellFace>,
+}
+
+/// One face of a piece's cell: part of the solid's surface (a sticker) or of a cut.
+#[derive(Clone, PartialEq, Debug)]
+pub struct CellFace {
+    /// Its plane, normal pointing out of the cell.
+    pub plane: Plane,
+    /// Its outline, counter-clockwise seen from outside the cell.
+    pub polygon: Polygon,
+    /// The sticker it is, when it lies on the solid's surface.
+    pub sticker: Option<usize>,
 }
 
 /// An orbit: the positions a piece can reach.
@@ -322,11 +338,13 @@ pub fn compile(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileE
         } else if orbits[orbit].stickers_per_piece != list.len() {
             return error("an orbit holds pieces with different numbers of stickers");
         }
+        let cell = piece_cell(definition, &axes, &piece_layers[id], &list, &stickers)?;
         pieces.push(Piece {
             stickers: list,
             layers: piece_layers[id].clone(),
             orbit,
             index_in_orbit,
+            cell,
         });
     }
 
@@ -383,6 +401,7 @@ pub fn compile(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileE
         rotations: Vec::new(),
         reference_piece,
         notation: definition.notation.clone(),
+        scramble_length: definition.scramble_length,
     };
     puzzle.rotations = whole_rotations(&puzzle);
     Ok(puzzle)
@@ -433,6 +452,78 @@ fn face_polygons(definition: &PuzzleDefinition) -> Result<Vec<Polygon>, CompileE
     Ok(polygons)
 }
 
+/// The planes that bound the slab of `layer` on `axis`: below the cut above it and above the cut
+/// below it. The outer layers have only one; the solid's faces close them.
+fn slab_planes(axis: &Axis, layer: usize) -> impl Iterator<Item = Plane> {
+    let above = (layer > 0).then(|| Plane {
+        normal: axis.direction,
+        offset: axis.cuts[layer - 1],
+    });
+    let below = (layer < axis.cuts.len()).then(|| Plane {
+        normal: -axis.direction,
+        offset: -axis.cuts[layer],
+    });
+    above.into_iter().chain(below)
+}
+
+/// A piece's cell: the solid intersected with its slab on every axis. Each bounding plane's face
+/// is a big square clipped by all the other planes, as for the solid itself; planes that do not
+/// touch the cell leave nothing and are dropped. A face on one of the solid's faces is the piece's
+/// sticker there.
+fn piece_cell(
+    definition: &PuzzleDefinition,
+    axes: &[Axis],
+    layers: &[usize],
+    piece_stickers: &[usize],
+    stickers: &[Sticker],
+) -> Result<Vec<CellFace>, CompileError> {
+    let mut planes: Vec<(Plane, Option<usize>)> = definition
+        .faces
+        .iter()
+        .enumerate()
+        .map(|(face, f)| (f.plane, Some(face)))
+        .collect();
+    for (axis, &layer) in axes.iter().zip(layers) {
+        planes.extend(slab_planes(axis, layer).map(|p| (p, None)));
+    }
+    let mut cell = Vec::new();
+    for (i, &(plane, face)) in planes.iter().enumerate() {
+        let mut polygon = Polygon::square_in(&plane, FACE_SEED_HALF_SIZE);
+        for (j, (other, _)) in planes.iter().enumerate() {
+            if i != j {
+                polygon = polygon.clip(other);
+            }
+        }
+        if polygon.is_empty() {
+            continue;
+        }
+        let sticker = match face {
+            None => None,
+            Some(face) => Some(
+                piece_stickers
+                    .iter()
+                    .copied()
+                    .find(|&s| stickers[s].face == face)
+                    .ok_or_else(|| {
+                        CompileError(format!(
+                            "a piece touches face {} but has no sticker there",
+                            definition.faces[face].name
+                        ))
+                    })?,
+            ),
+        };
+        cell.push(CellFace {
+            plane,
+            polygon: polygon.deduplicated(),
+            sticker,
+        });
+    }
+    if cell.len() < 4 {
+        return error("a piece's cell is not a solid");
+    }
+    Ok(cell)
+}
+
 /// Cuts `polygon` into the slabs of `axes[axis..]`, calling `found` with each non-empty part and
 /// its layer on every axis.
 fn cut_face(
@@ -448,19 +539,7 @@ fn cut_face(
     }
     let a = &axes[axis];
     for layer in 0..a.layer_count() {
-        let mut part = polygon.clone();
-        if layer > 0 {
-            part = part.clip(&Plane {
-                normal: a.direction,
-                offset: a.cuts[layer - 1],
-            });
-        }
-        if layer < a.cuts.len() {
-            part = part.clip(&Plane {
-                normal: -a.direction,
-                offset: -a.cuts[layer],
-            });
-        }
+        let part = slab_planes(a, layer).fold(polygon.clone(), |part, plane| part.clip(&plane));
         if part.is_empty() {
             continue;
         }
@@ -725,6 +804,38 @@ mod tests {
             .filter(|o| o.stickers_per_piece == 1 && o.pieces.len() == 24)
             .count();
         assert_eq!((corners, edges, centres_24), (1, 3, 6));
+    }
+
+    #[test]
+    fn every_cell_is_a_closed_box_whose_outer_faces_are_its_stickers() {
+        for n in [2, 3, 5] {
+            let p = compiled(n);
+            let side = 2.0 / f64::from(n);
+            for (id, piece) in p.pieces.iter().enumerate() {
+                assert_eq!(piece.cell.len(), 6, "a cube's cells are boxes");
+                // A closed surface has vector areas that sum to nothing.
+                let total = piece
+                    .cell
+                    .iter()
+                    .fold(Vec3::default(), |acc, f| acc + f.polygon.vector_area());
+                assert!(total.length() < 1e-9, "cell of piece {id} is open");
+                for face in &piece.cell {
+                    assert!((face.polygon.area() - side * side).abs() < 1e-9);
+                    let outward = face.polygon.vector_area().normalized();
+                    assert!(outward.close_to(face.plane.normal), "faces wind outwards");
+                }
+                let mut on_surface: Vec<usize> =
+                    piece.cell.iter().filter_map(|f| f.sticker).collect();
+                on_surface.sort_unstable();
+                let mut own = piece.stickers.clone();
+                own.sort_unstable();
+                assert_eq!(on_surface, own, "piece {id}");
+                for face in piece.cell.iter().filter(|f| f.sticker.is_some()) {
+                    let sticker = &p.stickers[face.sticker.unwrap()];
+                    assert!(face.polygon.centroid().close_to(sticker.centroid));
+                }
+            }
+        }
     }
 
     #[test]

@@ -1,0 +1,39 @@
+// The app shell: a slim header and two pages, chosen by the URL hash so a link (and the PWA's
+// offline shell) always lands on the right one without a router.
+
+import { useEffect, useState } from "react";
+import { PlayPage } from "./play/PlayPage";
+import { StatusPage } from "./StatusPage";
+
+type Page = "play" | "status";
+
+const pageOf = (hash: string): Page => (hash === "#/status" ? "status" : "play");
+
+export function App() {
+  const [page, setPage] = useState<Page>(() => pageOf(location.hash));
+  useEffect(() => {
+    const onHash = () => setPage(pageOf(location.hash));
+    addEventListener("hashchange", onHash);
+    return () => removeEventListener("hashchange", onHash);
+  }, []);
+
+  return (
+    <div className="app">
+      <header className="bar">
+        <a className="brand" href="#/">
+          <img src="/icon.svg" alt="" width={28} height={28} />
+          <span>Twistforge</span>
+        </a>
+        <nav>
+          <a href="#/" aria-current={page === "play" ? "page" : undefined}>
+            Play
+          </a>
+          <a href="#/status" aria-current={page === "status" ? "page" : undefined}>
+            Status
+          </a>
+        </nav>
+      </header>
+      {page === "play" ? <PlayPage /> : <StatusPage />}
+    </div>
+  );
+}

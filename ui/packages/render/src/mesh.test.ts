@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import type { CompiledPuzzle } from "@twistforge/engine";
+import { compileSync } from "@twistforge/engine/node";
+import { cellWidth, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
+import { cross, dot, length, mean, sub, type Vec3 } from "./vec";
+
+const cube = (size: number): CompiledPuzzle => compileSync({ family: "cube", size });
+
+const point = (m: MeshData, i: number): Vec3 => [m.positions[3 * i]!, m.positions[3 * i + 1]!, m.positions[3 * i + 2]!];
+const normal = (m: MeshData, i: number): Vec3 => [m.normals[3 * i]!, m.normals[3 * i + 1]!, m.normals[3 * i + 2]!];
+
+/** The enclosed volume (divergence theorem): only right for a closed, outward-wound surface. */
+function volume(m: MeshData): number {
+  let v = 0;
+  for (let t = 0; t < m.indices.length; t += 3) {
+    const [a, b, c] = [point(m, m.indices[t]!), point(m, m.indices[t + 1]!), point(m, m.indices[t + 2]!)];
+    v += dot(a, cross(b, c)) / 6;
+  }
+  return v;
+}
+
+describe("piece bodies", () => {
+  it("are the cell shrunk by the gap with rounded edges: closed, outward, the right volume", () => {
+    for (const size of [2, 3, 10]) {
+      const p = cube(size);
+      const side = 2 / size;
+      expect(cellWidth(p.pieces[0]!.cell)).toBeCloseTo(side, 5);
+      const style = styleFor(side, p.pieces.length);
+      const body = roundedCell(p.pieces[0]!.cell, style);
+      // Steiner's formula for a box of side a grown by a ball of radius r. The tessellated
+      // curves lie inside the true ones, so the mesh comes out a little smaller.
+      const a = side - 2 * style.gap - 2 * style.radius;
+      const r = style.radius;
+      const exact = a ** 3 + 6 * a * a * r + 3 * Math.PI * a * r * r + (4 / 3) * Math.PI * r ** 3;
+      const v = volume(body);
+      expect(v / exact).toBeGreaterThan(0.985);
+      expect(v / exact).toBeLessThan(1 + 1e-9);
+
+      const centre = mean(p.pieces[0]!.cell.flatMap((f) => f.vertices));
+      for (let i = 0; i < body.positions.length / 3; i++) {
+        expect(length(normal(body, i))).toBeCloseTo(1, 9);
+        for (const f of p.pieces[0]!.cell) {
+          expect(dot(f.normal, point(body, i))).toBeLessThanOrEqual(f.offset - style.gap + 1e-9);
+        }
+      }
+      for (let t = 0; t < body.indices.length; t += 3) {
+        const [x, y, z] = [point(body, body.indices[t]!), point(body, body.indices[t + 1]!), point(body, body.indices[t + 2]!)];
+        const facing = cross(sub(y, x), sub(z, x));
+        expect(dot(facing, sub(mean([x, y, z]), centre))).toBeGreaterThan(0);
+      }
+    }
+  });
+});
+
+describe("sticker tiles", () => {
+  it("sit inside their sticker, on the body's flat face, standing proud of it", () => {
+    const p = cube(3);
+    const style = styleFor(2 / 3, p.pieces.length);
+    const face = p.pieces[0]!.cell.find((f) => f.sticker !== undefined)!;
+    const tile = stickerTile(face, style);
+    expect(tile.indices.length).toBeGreaterThan(0);
+    const edges = face.vertices.map((v, i) => [v, face.vertices[(i + 1) % face.vertices.length]!] as const);
+    let highest = -Infinity;
+    for (let i = 0; i < tile.positions.length / 3; i++) {
+      const q = point(tile, i);
+      const height = dot(face.normal, q) - face.offset;
+      highest = Math.max(highest, height);
+      expect(height).toBeGreaterThanOrEqual(-style.gap - style.thickness - 1e-9);
+      expect(height).toBeLessThanOrEqual(-style.gap + style.thickness + 1e-9);
+      // At least `inset` inside every edge of the sticker.
+      for (const [a, b] of edges) {
+        const inward = cross(face.normal, sub(b, a));
+        const distance = dot(sub(q, a), inward) / length(inward);
+        expect(distance).toBeGreaterThanOrEqual(style.inset - 1e-9);
+      }
+    }
+    expect(highest).toBeCloseTo(-style.gap + style.thickness, 9);
+    // The inset clears the body's rounded edge, so the tile lies on the flat part.
+    expect(style.inset).toBeGreaterThan(style.gap + style.radius);
+  });
+});
