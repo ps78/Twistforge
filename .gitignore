@@ -504,3 +504,6 @@ node_modules/
 !/ui/packages/*
 /ui/packages/engine/pkg/
 /server/Api.Host/wwwroot/
+
+# Local-mode logs from start.ps1 -Local
+/.run/

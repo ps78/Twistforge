@@ -123,3 +123,19 @@ milestone was small enough that this entry is its record.
   desktop app's browser pane refused to register it ("unknown error when fetching the script"),
   which points at the pane, not the app. To check in a real Chrome. The CI workflow has not run
   yet either: the repository has not been pushed with it.
+
+## 2026-11-06 — Start, stop and status scripts
+
+- **`start.ps1`, `stop.ps1`, `status.ps1` at the root**, sharing `tools/run/common.ps1`. Windows
+  PowerShell 5.1 compatible, since that is what every Windows machine has.
+- **Two modes, one set of scripts.** The default is the Compose stack, as in production. `-Local`
+  runs the solver and host natively for development, on their own ports (8091, 5180) so both modes
+  can run at once. `stop.ps1` stops both unless told otherwise, and `status.ps1` always reports both.
+- **Local processes are found by port, not by a PID file**, and stopped only if their executable
+  lies inside the repository. A PID file goes stale when a process dies or the machine restarts; a
+  port listener is the truth, and the path check keeps a stranger on the port from being killed.
+- **No `$ErrorActionPreference = 'Stop'`.** Windows PowerShell turns a native tool's stderr into
+  errors once output is piped, and Docker and cargo write their progress there, so `Stop` made a
+  successful build fatal. Every tool call checks `$LASTEXITCODE` instead.
+- **`start.ps1` creates `.env` on first use** with a random 48-hex-digit database password, since the
+  password only ever travels inside the Docker network. `.env.example` still documents the rest.

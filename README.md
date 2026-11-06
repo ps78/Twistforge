@@ -18,21 +18,38 @@ the milestones, and [docs/decisions.md](docs/decisions.md) for what has been dec
 
 ## Run it
 
-The whole stack in Docker (host, solver service, PostgreSQL):
+Three PowerShell scripts at the repository root start, stop and inspect everything. They run in
+Windows PowerShell 5.1 and in PowerShell 7, and are safe to re-run.
 
-```bash
-cp .env.example .env
+| Command | What it does |
+| --- | --- |
+| `.\start.ps1` | Builds the images and starts the whole stack in Docker Compose: host, solver service and PostgreSQL. The app is at http://localhost:8080. Starts Docker Desktop if needed, and creates `.env` with a random database password on first use. |
+| `.\start.ps1 -Local` | Builds and runs the solver (127.0.0.1:8091) and the host (http://localhost:5180) natively in the background, without a database. For development; needs the Rust, .NET and pnpm toolchains ([engine/README.md](engine/README.md)). Logs go to `.run\`. |
+| `.\status.ps1` | Shows the Compose containers and the local processes, and the host's health report for each: whether it reaches the solver (and its engine version) and the database. |
+| `.\stop.ps1` | Stops both: `docker compose down` (the database volume is kept) and the local processes. |
+
+Options:
+
+- `start.ps1`: `-NoBuild` starts what was built last time, `-Open` opens the browser.
+- `stop.ps1`: `-Docker` or `-Local` stops only that half, `-RemoveData` also deletes the database
+  volume.
+- `status.ps1`: `-Logs` adds the last lines of every log.
+
+The two modes use different ports, so they can run side by side. `stop.ps1` only stops this
+repository's own processes; anything else on port 5180 or 8091 is reported and left alone.
+
+```powershell
+.\start.ps1
 ```
 
-Set `POSTGRES_PASSWORD` in `.env`, then:
-
-```bash
-docker compose up -d --build
+```powershell
+.\status.ps1
 ```
 
-```bash
-tools/smoke/compose-smoke.sh
+```powershell
+.\stop.ps1
 ```
 
-The app is at http://localhost:8080. For development without Docker, see the READMEs of
-[engine/](engine/README.md), [server/](server/README.md) and [ui/](ui/README.md).
+To check a running Compose stack end to end, as CI does, run `tools/smoke/compose-smoke.sh` from Git
+Bash. For working on one part at a time (the Vite dev server, a single test suite), see the READMEs
+of [engine/](engine/README.md), [server/](server/README.md) and [ui/](ui/README.md).
