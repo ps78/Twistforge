@@ -30,6 +30,22 @@
         "dev"
       ],
       "port": 5173
+    },
+    {
+      "name": "ui-alt",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "ui",
+        "--filter",
+        "twistforge",
+        "exec",
+        "vite",
+        "--port",
+        "5174",
+        "--strictPort"
+      ],
+      "port": 5174
     }
   ]
 }
