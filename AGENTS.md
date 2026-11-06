@@ -7,12 +7,14 @@ conflict.
 
 ## State
 
-**M0 (skeleton), M1 (engine core: cubes) and M2 (play a cube) are built** (2026-11-06): the
-three toolchains, both bridges, Docker Compose and CI; then the geometry compiler, states,
-notation and Schreier–Sims for N×N×N, with the group-order tests passing for 2…10
-([docs/m1-plan.md](docs/m1-plan.md)); then the Three.js renderer, drag to turn, animation,
-scramble and undo for 2×2×2 … 10×10×10 ([docs/m2-plan.md](docs/m2-plan.md)). The next milestone
-is **M3 (solve a cube)**, see [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
+**M0 (skeleton), M1 (engine core: cubes), M2 (play a cube) and M3 (solve a cube) are built**
+(2026-11-06): the three toolchains, both bridges, Docker Compose and CI; then the geometry
+compiler, states, notation and Schreier–Sims for N×N×N, with the group-order tests passing for
+2…10 ([docs/m1-plan.md](docs/m1-plan.md)); then the Three.js renderer, drag to turn, animation,
+scramble and undo for 2×2×2 … 10×10×10 ([docs/m2-plan.md](docs/m2-plan.md)); then the commutator
+solver, the 2×2×2 optimal table, two-phase, staged big-cube solving and solution playback
+([docs/m3-plan.md](docs/m3-plan.md)). What is left of M3 is **true N×N reduction**; after it comes
+**M4 (all families)**, see [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
 Do not settle one silently. Record the outcome in [docs/decisions.md](docs/decisions.md).
 
 Each toolchain's folder README has its commands: [engine/](engine/README.md),
@@ -31,6 +33,8 @@ Each toolchain's folder README has its commands: [engine/](engine/README.md),
 - **Camera images never leave the device.**
 - **The group-order tests are the compiler's oracle.** A change to the geometry compiler is not
   done until they pass for every family.
+- **Every solver's answer is checked by look** (`solve/mod.rs`) before it is returned. A new
+  solver plugs in behind that check and falls back to the commutator solver, never around it.
 
 ## Conventions
 

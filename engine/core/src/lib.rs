@@ -30,6 +30,7 @@ pub mod perm;
 pub mod protocol;
 pub mod rng;
 pub mod scramble;
+pub mod solve;
 pub mod state;
 
 /// The engine's name and version, as reported by every bridge.

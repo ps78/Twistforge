@@ -4,7 +4,7 @@
 // final event. Code above them (the UI) sees only this, so a solve can move between the device
 // and the server without the page noticing.
 
-import type { FinalJobEvent, JobEvent, JobProgress, JobRequest, JobResult } from "./protocol";
+import type { FinalJobEvent, JobEvent, JobProgress, JobRequest, JobResult, SolveResult } from "./protocol";
 
 /** A job that has been started. */
 export interface JobHandle {
@@ -62,9 +62,19 @@ export function describeResult(result: JobResult): string {
     case "algorithm":
       return `${result.simplified || "nothing"} (${result.simplifiedMetrics.htm} HTM)${result.solved ? " · solved" : ""}`;
     case "scramble":
-      return `${result.turns.length} moves: ${result.moves}`;
+      return `${result.turns.length} moves${result.randomState ? " (random state)" : ""}: ${result.moves}`;
+    case "solve":
+      return `${result.metrics.htm} HTM, ${METHOD_NAMES[result.method]}${result.optimal ? " (optimal)" : ""}: ${result.moves || "already solved"}`;
   }
 }
+
+/** How each solver is named to a person. */
+export const METHOD_NAMES: Record<SolveResult["method"], string> = {
+  optimal: "optimal table",
+  twoPhase: "two-phase",
+  staged: "corners first, then commutators",
+  commutator: "commutators",
+};
 
 const SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹";
 

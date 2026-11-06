@@ -2,7 +2,8 @@
 //!
 //! - applying moves to a state: the inner loop of every solver;
 //! - compiling a puzzle: paid once per puzzle, but on the phone, before anything shows;
-//! - counting states: the compiler's oracle, run in CI for every size.
+//! - counting states: the compiler's oracle, run in CI for every size;
+//! - solving: building each solver's tables (once per puzzle) and solving fixed scrambles.
 //!
 //! Run with `cargo bench -p twistforge-core`.
 
@@ -19,6 +20,8 @@ use twistforge_core::count::count_states;
 use twistforge_core::cube::cube;
 use twistforge_core::group::DEFAULT_SEED;
 use twistforge_core::notation;
+use twistforge_core::scramble::scramble;
+use twistforge_core::solve::{Method, Solvers};
 use twistforge_core::state::State;
 
 fn apply_moves(c: &mut Criterion) {
@@ -62,5 +65,48 @@ fn count_cubes(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, apply_moves, compile_cubes, count_cubes);
+fn solve_cubes(c: &mut Criterion) {
+    let mut group = c.benchmark_group("solve");
+    group.sample_size(10);
+    for (n, method) in [
+        (2, Method::Optimal),
+        (3, Method::TwoPhase),
+        (3, Method::Commutator),
+        (4, Method::Staged),
+        (7, Method::Staged),
+    ] {
+        let puzzle = compile(&cube(n).unwrap()).unwrap();
+        let appearance = Appearance::plain(&puzzle);
+        let mut state = State::solved(&puzzle);
+        notation::apply(
+            &puzzle,
+            &mut state,
+            &scramble(&puzzle, 1, puzzle.scramble_length),
+        );
+        let solve = |solvers: &Solvers| {
+            solvers
+                .solve(&puzzle, &appearance, &state, method, &mut |_| {
+                    ControlFlow::Continue(())
+                })
+                .unwrap()
+        };
+        group.bench_function(format!("{n}x{n}x{n} {method:?}, tables and solve"), |b| {
+            b.iter(|| solve(&Solvers::new()));
+        });
+        let warm = Solvers::new();
+        solve(&warm);
+        group.bench_function(format!("{n}x{n}x{n} {method:?}, solve"), |b| {
+            b.iter(|| solve(black_box(&warm)));
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    apply_moves,
+    compile_cubes,
+    count_cubes,
+    solve_cubes
+);
 criterion_main!(benches);

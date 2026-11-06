@@ -1,15 +1,18 @@
 // The Play page: one cube in 3D, turned by dragging, by keys or by typed notation, with scramble,
-// undo, redo and reset.
+// undo, redo, reset, and a solver whose solution can be played move by move.
 //
 // Who knows what: the view animates and knows which pieces a layer holds; the engine reads and
-// names moves and says whether the puzzle looks solved; this page keeps the history. Every move is
-// a turn here, so a drag, a key and a typed sequence are recorded the same way.
+// names moves, says whether the puzzle looks solved, scrambles and solves; this page keeps the
+// history. Every move is a turn here, so a drag, a key, a typed sequence and a solution's moves are
+// recorded the same way, and the solution player's position is read off the history.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CompiledPuzzle, NamedMove, PuzzleSpec, Turn } from "@twistforge/engine";
+import type { CompiledPuzzle, JobProgress, NamedMove, PuzzleSpec, SolveResult, Turn } from "@twistforge/engine";
 import { PuzzleView, type ViewStats } from "@twistforge/render";
-import { emptyHistory, invertTurn, record, redo, undo, type History } from "@twistforge/runtime";
+import { emptyHistory, invertTurn, record, redo, solutionStep, undo, type History } from "@twistforge/runtime";
 import { engine } from "../engine/session";
+import { solver } from "../engine/solver";
+import { SolutionPanel, SolvingNote } from "./SolutionPanel";
 
 /** A move as the page records it: the turn, and its name once the engine has given one. */
 interface Entry {
@@ -48,6 +51,26 @@ function randomSeed(): number {
 
 const entry = (m: NamedMove): Entry => ({ turn: { axis: m.axis, layers: m.layers, amount: m.amount }, text: m.text });
 
+const sameEntry = (a: Entry, b: Entry) =>
+  a.turn.axis === b.turn.axis &&
+  a.turn.layers[0] === b.turn.layers[0] &&
+  a.turn.layers[1] === b.turn.layers[1] &&
+  a.turn.amount === b.turn.amount;
+
+/** A solution, and the moves it was made for. */
+interface Solved {
+  result: SolveResult;
+  entries: Entry[];
+  /** The scramble and the moves after it when the solve was asked for. */
+  scramble: Entry[];
+  base: readonly Entry[];
+}
+
+/** Moves animated one by one up to this many; more jump at once. */
+const ANIMATE_UP_TO = 60;
+/** A jump through a solution plays in about this long. */
+const JUMP_MS = 1200;
+
 export function PlayPage() {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<PuzzleView | null>(null);
@@ -60,11 +83,18 @@ export function PlayPage() {
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<ViewStats | null>(null);
+  const [solving, setSolving] = useState<{ progress?: JobProgress; cancel: () => void } | null>(null);
+  const [solution, setSolution] = useState<Solved | null>(null);
+  const [playing, setPlaying] = useState(false);
 
   const spec: PuzzleSpec = { family: "cube", size };
-  // Handlers registered once (keys, the view's callback) read the latest values from here.
-  const latest = useRef({ puzzle, history, spec });
-  latest.current = { puzzle, history, spec };
+  const step =
+    solution && solution.scramble === scramble
+      ? solutionStep(history.done, solution.base, solution.entries, sameEntry)
+      : null;
+  // Handlers registered once (keys, the view's callback, the player) read the latest values here.
+  const latest = useRef({ puzzle, history, spec, scramble, solution, step });
+  latest.current = { puzzle, history, spec, scramble, solution, step };
 
   // The view lives as long as the page.
   useEffect(() => {
@@ -86,6 +116,8 @@ export function PlayPage() {
   useEffect(() => {
     let current = true;
     setPuzzle(null);
+    setSolution(null);
+    setPlaying(false);
     engine.compile({ kind: "compile", puzzle: { family: "cube", size } }).then(
       (p) => {
         if (!current) return;
@@ -164,7 +196,8 @@ export function PlayPage() {
   const onScramble = useCallback(async () => {
     const { spec } = latest.current;
     try {
-      const result = await engine.result({ kind: "scramble", puzzle: spec, seed: randomSeed() }, "scramble");
+      // The solver worker: a random-state scramble solves a random state, with its tables.
+      const result = await solver.result({ kind: "scramble", puzzle: spec, seed: randomSeed() }, "scramble");
       if (latest.current.spec.size !== spec.size) return;
       const entries = result.turns.map(entry);
       view.current?.reset();
@@ -174,9 +207,11 @@ export function PlayPage() {
       );
       setScramble(entries);
       setHistory(emptyHistory());
+      setSolution(null);
+      setPlaying(false);
       setError(null);
     } catch (e) {
-      setError(String(e));
+      if (String(e) !== "Error: cancelled") setError(String(e));
     }
   }, []);
 
@@ -184,8 +219,85 @@ export function PlayPage() {
     view.current?.reset();
     setScramble([]);
     setHistory(emptyHistory());
+    setSolution(null);
+    setPlaying(false);
     setError(null);
   }, []);
+
+  const onSolve = useCallback(async () => {
+    const { spec, scramble, history } = latest.current;
+    const turns = [...scramble, ...history.done].map((e) => e.turn);
+    const asked = JSON.stringify(turns);
+    const job = solver.run({ kind: "solve", puzzle: spec, turns }, (progress) =>
+      setSolving((s) => s && { ...s, progress }),
+    );
+    setSolving({ cancel: job.cancel });
+    setSolution(null);
+    setPlaying(false);
+    setError(null);
+    const event = await job.done;
+    setSolving(null);
+    if (event.type === "cancelled") return;
+    if (event.type === "failed") {
+      setError(`Could not solve: ${event.message}`);
+      return;
+    }
+    if (event.result.kind !== "solve") return;
+    const now = latest.current;
+    const still = JSON.stringify([...now.scramble, ...now.history.done].map((e) => e.turn));
+    if (now.spec.size !== spec.size || still !== asked) {
+      setError("The puzzle changed while it was being solved. Solve again.");
+      return;
+    }
+    setSolution({
+      result: event.result,
+      entries: event.result.turns.map(entry),
+      scramble: now.scramble,
+      base: now.history.done,
+    });
+  }, []);
+
+  /** Moves through the solution to `target` moves made: forward plays its moves, back undoes. */
+  const goTo = useCallback((target: number) => {
+    const { puzzle, solution, step, history } = latest.current;
+    if (!puzzle || !solution || step === null) return;
+    const to = Math.max(0, Math.min(target, solution.entries.length));
+    const show = (turns: Turn[]) => {
+      if (turns.length === 1) view.current?.play(turns[0]!);
+      else if (turns.length <= ANIMATE_UP_TO) view.current?.playAll(turns, JUMP_MS);
+      else view.current?.jump(turns);
+    };
+    if (to > step) {
+      const ahead = solution.entries.slice(step, to);
+      show(ahead.map((e) => e.turn));
+      setHistory(ahead.reduce(record, history));
+    } else if (to < step) {
+      let h = history;
+      const back: Turn[] = [];
+      for (let i = step; i > to; i--) {
+        const undone = undo(h);
+        if (!undone) break;
+        h = undone[0];
+        back.push(invertTurn(puzzle, undone[1].turn));
+      }
+      show(back);
+      setHistory(h);
+    }
+  }, []);
+
+  // Playing: one move whenever the view has finished the last.
+  useEffect(() => {
+    if (!playing) return;
+    const timer = setInterval(() => {
+      const { solution, step } = latest.current;
+      if (!solution || step === null || step >= solution.entries.length) {
+        setPlaying(false);
+        return;
+      }
+      if (!view.current?.busy) goTo(step + 1);
+    }, 20);
+    return () => clearInterval(timer);
+  }, [playing, goTo]);
 
   // Keys: a move letter turns clockwise, with Shift anticlockwise; Ctrl+Z undoes, Ctrl+Y or
   // Ctrl+Shift+Z redoes. Typing in a field is left alone.
@@ -253,6 +365,9 @@ export function PlayPage() {
           <button className="primary" onClick={() => void onScramble()} disabled={!puzzle}>
             Scramble
           </button>
+          <button onClick={() => void onSolve()} disabled={!puzzle || solved || solving !== null}>
+            Solve
+          </button>
           <button onClick={onUndo} disabled={history.done.length === 0} title="Ctrl+Z">
             Undo
           </button>
@@ -285,6 +400,24 @@ export function PlayPage() {
           </button>
         </form>
         {error && <p className="error">{error}</p>}
+
+        {solving && <SolvingNote progress={solving.progress} onCancel={solving.cancel} />}
+        {solution && (
+          <SolutionPanel
+            result={solution.result}
+            step={step}
+            playing={playing}
+            onGoTo={(n) => {
+              setPlaying(false);
+              goTo(n);
+            }}
+            onTogglePlay={() => setPlaying((p) => !p)}
+            onClose={() => {
+              setSolution(null);
+              setPlaying(false);
+            }}
+          />
+        )}
 
         {scrambled && (
           <section>

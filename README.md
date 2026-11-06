@@ -12,12 +12,15 @@ of a list of special cases:
 - **Build** new variants in a studio: reshape the outer surface, project images onto it, and,
   optionally, design new mechanisms and export printable pieces.
 
-**Status:** milestones M0 (the skeleton), M1 (the engine core for cubes) and M2 (play a cube) are
-built: the three toolchains, both engine bridges, Docker Compose and CI; an engine that compiles
-any N×N×N from 2 to 10 from its geometry, applies and names its moves, and counts its states
-exactly as published; and a Play page where any of those cubes can be turned in 3D by dragging,
-by keys or by typed notation, scrambled, undone and reset. Solving is M3. Read [docs/design.md](docs/design.md) for the design and
-the milestones, and [docs/decisions.md](docs/decisions.md) for what has been decided and why.
+**Status:** milestones M0 (the skeleton), M1 (the engine core for cubes), M2 (play a cube) and M3
+(solve a cube) are built: the three toolchains, both engine bridges, Docker Compose and CI; an
+engine that compiles any N×N×N from 2 to 10 from its geometry, applies and names its moves, and
+counts its states exactly as published; a Play page where any of those cubes can be turned in 3D
+by dragging, by keys or by typed notation, scrambled, undone and reset; and solvers for all of
+them, played back move by move: the 2×2×2 optimally, the 3×3×3 by two-phase in about 20 moves,
+anything by commutators, and big cubes in stages. True reduction for big cubes (much shorter
+solutions) is the part of M3 still to come. Read [docs/design.md](docs/design.md) for the design
+and the milestones, and [docs/decisions.md](docs/decisions.md) for what has been decided and why.
 
 ## Run it
 

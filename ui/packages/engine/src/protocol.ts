@@ -51,18 +51,41 @@ export interface AlgorithmRequest {
   turns?: Turn[];
 }
 
-/** Make a random-move scramble. */
+/**
+ * Make a scramble. Without `length`, the 2×2×2 and 3×3×3 get a random-state scramble (a uniformly
+ * random state, solved, the solution inverted, as WCA does); everything else, and any request
+ * with a `length`, gets random moves.
+ */
 export interface ScrambleRequest {
   kind: "scramble";
   puzzle: PuzzleSpec;
   /** The engine has no entropy of its own: the same seed gives the same scramble. Below 2⁵³. */
   seed: number;
-  /** Moves; defaults to the puzzle's `scrambleLength` (at most 10 000). */
+  /** Random moves; defaults to a random state where there is one, else `scrambleLength` (at most 10 000). */
   length?: number;
 }
 
-/** A unit of long-running engine work. Every solver will be one of these. */
-export type JobRequest = EnumerateRequest | CompileRequest | CountStatesRequest | AlgorithmRequest | ScrambleRequest;
+/** A solver, by name. `auto` picks the best the puzzle has. */
+export type SolveMethod = "auto" | "optimal" | "twoPhase" | "staged" | "commutator";
+
+/** Solve the state that `moves` (text) and then `turns` reach from solved. */
+export interface SolveRequest {
+  kind: "solve";
+  puzzle: PuzzleSpec;
+  moves?: string;
+  turns?: Turn[];
+  /** Default `auto`. A named solver that does not apply to the puzzle fails. */
+  method?: SolveMethod;
+}
+
+/** A unit of long-running engine work. */
+export type JobRequest =
+  | EnumerateRequest
+  | CompileRequest
+  | CountStatesRequest
+  | AlgorithmRequest
+  | ScrambleRequest
+  | SolveRequest;
 
 /** A turn as the engine applies it: `amount` steps clockwise seen from the axis tip, of layers `layers[0]..=layers[1]` counted from the tip. */
 export interface Turn {
@@ -211,10 +234,31 @@ export interface ScrambleResult {
   /** In the puzzle's notation. */
   moves: string;
   turns: NamedMove[];
+  /** It leads to a uniformly random state (otherwise it is random moves). */
+  randomState: boolean;
+}
+
+/** A solution. */
+export interface SolveResult {
+  kind: "solve";
+  /** The solver that found it (never `auto`). */
+  method: Exclude<SolveMethod, "auto">;
+  /** As short as possible (HTM). Say "optimal" only when this is true, "efficient" otherwise. */
+  optimal: boolean;
+  /** Simplified, in the puzzle's notation. */
+  moves: string;
+  turns: NamedMove[];
+  metrics: Metrics;
 }
 
 /** What a finished job produced. */
-export type JobResult = EnumerateResult | CompiledPuzzle | CountStatesResult | AlgorithmResult | ScrambleResult;
+export type JobResult =
+  | EnumerateResult
+  | CompiledPuzzle
+  | CountStatesResult
+  | AlgorithmResult
+  | ScrambleResult
+  | SolveResult;
 
 /** A progress report while a job runs. */
 export interface JobProgress {

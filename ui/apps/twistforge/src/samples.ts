@@ -1,6 +1,7 @@
 // Sample jobs for the bridge check. The symmetric groups (M0) are brute-force enumerations, big
 // enough to show progress and to be worth cancelling. The cube counts (M1) run Schreier–Sims on
-// the compiled cube; both bridges must arrive at the published number of states.
+// the compiled cube; both bridges must arrive at the published number of states. The solves (M3)
+// search by node budget, not by time, so both bridges must find the very same solution.
 
 import type { EnumerateRequest, JobRequest } from "@twistforge/engine";
 
@@ -14,6 +15,11 @@ export function symmetricGroup(n: number): EnumerateRequest {
 /** Count the states of the n×n×n cube. */
 function cubeCount(size: number): JobRequest {
   return { kind: "countStates", puzzle: { family: "cube", size } };
+}
+
+/** Solve a fixed scramble of the n×n×n. */
+function cubeSolve(size: number, moves: string): JobRequest {
+  return { kind: "solve", puzzle: { family: "cube", size }, moves };
 }
 
 export interface Sample {
@@ -32,4 +38,19 @@ export const SAMPLES: readonly Sample[] = [
   { id: "cube3", label: "3×3×3 · count its states", request: cubeCount(3) },
   { id: "cube7", label: "7×7×7 · count its states", request: cubeCount(7) },
   { id: "cube10", label: "10×10×10 · count its states", request: cubeCount(10) },
+  {
+    id: "solve2",
+    label: "2×2×2 · solve optimally",
+    request: cubeSolve(2, "R U2 F' R2 U' F U2 R' F2 U"),
+  },
+  {
+    id: "solve3",
+    label: "3×3×3 · solve by two-phase",
+    request: cubeSolve(3, "D2 F' L2 U R2 B L' D' F2 R U2 L D B2 R' F U' L2 B D' R2 F2 U L'"),
+  },
+  {
+    id: "solve7",
+    label: "7×7×7 · solve in stages",
+    request: cubeSolve(7, "3Rw U2 2F' L 3Uw' B2 2R D' 3Fw2 R' 2U L2 3Bw D F' 2L2 U' 3Rw2 B 2D"),
+  },
 ];

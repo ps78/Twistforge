@@ -4,7 +4,7 @@ The Rust engine and everything built from it, as one Cargo workspace (root `Carg
 
 | Crate | Builds to | What it is |
 | --- | --- | --- |
-| `core/` (`twistforge-core`) | library | The engine: the geometry compiler, states, notation, Schreier–Sims, and `protocol.rs`, the JSON every bridge speaks. No web, no threads, no clock. |
+| `core/` (`twistforge-core`) | library | The engine: the geometry compiler, states, notation, Schreier–Sims, the solvers (`solve/`), and `protocol.rs`, the JSON every bridge speaks. No web, no threads, no clock. |
 | `wasm/` (`twistforge-wasm`) | `cdylib` → WASM | Two exports for the browser worker, `engineInfo()` and `runJob(json, onProgress)`, JSON strings in and out. |
 | `service/` (`twistforge-service`) | binary + Docker image | The solver service (axum): `GET /health`, `POST /solve`, `GET /jobs/{id}/events` (SSE), `DELETE /jobs/{id}`. Internal only: no auth, no published port. |
 | `cli/` (`twistforge`) | binary | `twistforge info`, `twistforge run <request.json \| ->`. Later: table generation and benchmarks. |
@@ -61,8 +61,9 @@ echo '{"kind":"algorithm","puzzle":{"family":"cube","size":3},"moves":"R U R'"'"
 
 ## What is in `core/`
 
-Read [docs/m1-plan.md](../docs/m1-plan.md) for how the pieces fit together, and
-[docs/m2-plan.md](../docs/m2-plan.md) for what M2 added for the renderer.
+Read [docs/m1-plan.md](../docs/m1-plan.md) for how the pieces fit together,
+[docs/m2-plan.md](../docs/m2-plan.md) for what M2 added for the renderer, and
+[docs/m3-plan.md](../docs/m3-plan.md) for the solvers.
 
 | Module | What it does |
 | --- | --- |
@@ -74,13 +75,24 @@ Read [docs/m1-plan.md](../docs/m1-plan.md) for how the pieces fit together, and
 | `scramble.rs` | Random-move scrambles, seeded by the caller, their length from the definition. |
 | `group.rs`, `count.rs`, `bigint.rs`, `rng.rs` | Schreier–Sims, state counts, big integers, seeded randomness. |
 | `enumerate.rs`, `perm.rs` | The M0 brute-force enumeration and its permutation type. |
+| `solve/mod.rs` | Which solver runs, big cubes in stages, the check that every answer looks solved, the fallback to commutators, random states. |
+| `solve/commutator.rs` | The generic solver: pure 3-cycles as commutators, closed under conjugation; the parity stage; orbit by orbit. |
+| `solve/table.rs` | Optimal solving from a complete distance table (the 2×2×2, an even cube's corners). |
+| `solve/twophase.rs` | Kociemba's two-phase, from the engine's own orbits (the 3×3×3, an odd cube's corners and middle edges). |
+| `solve/moves.rs`, `solve/coord.rs` | Precomputed turns, whole-puzzle rotations and renaming through them; permutation and combination ranks. |
 
 The tests that matter most are `core/tests/group_orders.rs` (every cube size against its
-published number of states) and `core/tests/move_algebra.rs`.
+published number of states), `core/tests/move_algebra.rs`, and `core/tests/solvers.rs` (every
+solver on every size, checked by look, with bounds on length). The biggest cubes there are
+`#[ignore]`d in debug builds; CI runs them in release:
+
+```bash
+cargo test --release -p twistforge-core --test solvers -- --include-ignored --nocapture
+```
 
 ## The protocol
 
-A request is tagged by `kind`. There are five:
+A request is tagged by `kind`. There are six:
 
 | `kind` | Request | Result |
 | --- | --- | --- |
@@ -88,13 +100,22 @@ A request is tagged by `kind`. There are five:
 | `compile` | `puzzle` | the compiled puzzle: `faces`, `stickers`, `pieces` (each with its `cell`, the convex solid the renderer meshes), `orbits`, `axes`, `moves`, `referencePiece`, `notation`, `scrambleLength` |
 | `countStates` | `puzzle`, `visibleSpins?`, `seed?` | `order` and `distinct`, as decimal strings |
 | `algorithm` | `puzzle`, `moves?`, `turns?` | `moves`, `simplified`, `inverse`, `metrics`, `simplifiedMetrics`, `solved`, `state`, `turns` (every move as a turn with its name) |
-| `scramble` | `puzzle`, `seed`, `length?` | `moves` and the same as `turns` |
+| `scramble` | `puzzle`, `seed`, `length?` | `moves`, the same as `turns`, and `randomState` |
+| `solve` | `puzzle`, `moves?`, `turns?`, `method?` | `method`, `optimal`, `moves`, `turns`, `metrics` |
 
 A turn is `{"axis":0,"layers":[0,1],"amount":3}`: `amount` steps clockwise seen from the axis tip,
 of the layers counted from the tip. The `algorithm` job applies `turns` after the text `moves`, so
 a front end that only handles turns (a drag, a history) gets them named in the puzzle's notation.
 The last puzzle compiled is cached per thread, so a stream of small requests for one puzzle does
 not recompile it each time.
+
+`solve` solves the state that `moves` then `turns` reach from solved. `method` is `auto` (the
+default: `optimal` for the 2×2×2, `twoPhase` for the 3×3×3, `staged` for bigger cubes), or one of
+those, or `commutator` (any puzzle). A named method that does not apply fails. Every answer is
+checked to look solved before it is sent, and `optimal` is true only when it is known to be as
+short as possible. `scramble` without a `length` scrambles the 2×2×2 and 3×3×3 from a uniformly
+random state (`randomState: true`), everything else by random moves. Solver tables are built the
+first time a puzzle is solved and kept for the life of the process.
 
 A puzzle is named by family: `{"family":"cube","size":3}`, sizes 2 to 10.
 

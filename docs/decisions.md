@@ -251,3 +251,62 @@ record, with the measurements.
 - **Versions:** Three.js 0.186.0 (0.187 was a week old), `@types/node` 24 for the tests that load
   the WASM in Node.
 - **Not verified:** a real phone (touch, GPU time), and installing the PWA.
+
+## 2026-11-06 — M3: solve a cube
+
+Built: the generic commutator solver, optimal distance tables, two-phase, staged solving for big
+cubes, random-state scrambles, the `solve` job, and the solution player.
+[m3-plan.md](m3-plan.md) is the plan and the record, with the measurements. True reduction for
+big cubes is not built; see the last points.
+
+- **The solvers live in `engine/core/src/solve/`, not in a crate of their own.** The design's
+  layout had `engine/solvers/`. But `protocol.rs`, in `core`, runs every job, so a separate crate
+  would need `core` to depend on it (a cycle) or the job runner to move out of `core`, against
+  AGENTS.md ("the wire format is defined once, in `core/src/protocol.rs`"). A module keeps one
+  entry point. Revisit if `core`'s build time starts to hurt.
+- **The generic solver uses every single-layer turn**, the reference corner's faces included. With
+  them left out, a 3×3×3 has no corner commutator of the searched form (`[R' D' R, U]` needs two
+  opposite faces). The state is turned as a whole so the reference corner is at home instead, which
+  keeps "solved" a single target. Only the stage that feeds the corner table holds it still.
+- **Commutators are `[x y x⁻¹, b]` of single-layer turns, kept only if they really are pure
+  3-cycles, then closed under conjugation.** That form covers every orbit of every cube, and
+  conjugation reaches every 3-cycle with every twist, so twists need no search of their own: two
+  3-cycles in opposite directions twist. Why not more forms: none was needed, and each costs
+  search time on the 10×10×10.
+- **Two-phase is built from the engine's orbits, not from a hand-written cube.** Its coordinates
+  and move tables come from applying the compiled turns, and the orientation convention the
+  compiler already has (`U D F B R L`, reference sticker on the lowest face) is Kociemba's. So the
+  same code solves the 3×3×3 and the corners and middle edges of every odd cube; all it is told is
+  which orbits and which axis are U–D, and that is checked when the tables are built.
+- **Two-phase stops on nodes, never on time**: at a solution of at most 20 moves once 200 000
+  nodes are searched, or at 2 000 000. The engine has no clock (M0), and a node budget makes the
+  answer the same through both bridges, which the bridge check now tests. 20.1 moves on average,
+  about 100 ms a solve in the browser.
+- **Optimal solving is a generic distance table over part of a puzzle**, not a 2×2×2 solver. The
+  same table solves the corners of every even cube, and will serve the Pyraminx and small
+  cuboids (M4).
+- **Big cubes are solved in stages**: a parity stage, the 3×3×3 part by the small-cube solvers with
+  outer layers, the rest by commutators. That is about a quarter shorter than commutators
+  throughout on a 4×4×4, and a few per cent on a 10×10×10, where the centres dominate.
+- **Every solution is checked by look before it is returned**, and a failing specialised solver
+  falls back to commutators. A solver asked for by name that does not apply fails rather than
+  answering by another method, so the UI never labels an answer wrongly.
+- **Solutions are renamed through the frame's rotation, never prefixed with one.** A solved puzzle
+  turned as a whole looks solved, so `x y` would only be noise.
+- **Random-state scrambles for the 2×2×2 and 3×3×3**, as WCA does, when no `length` is asked. The
+  2×2×2's are at least four moves from solved (WCA's rule), the 3×3×3's at least two.
+- **Solver tables are cached per puzzle in a process-wide map** behind a mutex, shared by the
+  service's threads. In the browser, solves and scrambles run in a **solver worker that lives
+  between jobs**, so the tables are built once per tab; Cancel still terminates it (the M0 rule),
+  and the next job rebuilds them (under a second). Quick requests keep their own worker, so a long
+  solve never delays "is it solved".
+- **The player's position is read off the history**, not kept beside it: playing records moves,
+  going back undoes them, and any other move makes the solution stale. Undo and redo work through
+  a solution for free, and the two can never disagree.
+- **A second dev-server entry** (`ui-alt`, port 5174) in `.claude/launch.json`, for when another
+  session already holds 5173.
+- **Open: true reduction** (centres, edge pairing, the 3×3×3 with parity algorithms), the last line
+  of M3 in the design. It would take a 4×4×4 from about 230 moves (HTM) to about 60. It is the
+  next piece of work, before M4, unless the owner says otherwise.
+- **Not verified:** a real phone. The Compose smoke test has a solve step now, but Docker was not
+  run for this milestone; the step was run against the local host instead.

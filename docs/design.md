@@ -1,6 +1,6 @@
 # Twistforge — high-level design
 
-**Status: 2026-11-06. M0 (skeleton), M1 (engine core: cubes) and M2 (play a cube) are built.** This is the map for the whole project, not a
+**Status: 2026-11-06. M0 (skeleton), M1 (engine core: cubes), M2 (play a cube) and M3 (solve a cube), except true N×N reduction, are built.** This is the map for the whole project, not a
 specification of any one part. Every milestone below gets its own `docs/<area>-plan.md` once it is
 about to start. Decisions taken along the way go into [decisions.md](decisions.md).
 
@@ -388,10 +388,11 @@ Twistforge/
 ├── docs/
 │   ├── design.md             this file
 │   ├── decisions.md          append-only decision log
-│   └── m1-plan.md, m2-plan.md  one plan per milestone, from M1 on
+│   └── m1-plan.md … m3-plan.md one plan per milestone, from M1 on
 ├── engine/                   Rust crates
-│   ├── core/                 model, geometry compiler, state, notation, group theory; the JSON protocol
-│   ├── solvers/              (later) generic commutator solver, specialised solvers, optimal (IDA* + tables)
+│   ├── core/                 model, geometry compiler, state, notation, group theory; the JSON protocol;
+│   │                         solve/: commutator solver, distance tables, two-phase (a module, not a crate:
+│   │                         decisions.md, M3)
 │   ├── wasm/                 wasm-bindgen exports for the browser worker
 │   ├── service/              the solver service (axum), its Dockerfile
 │   └── cli/                  table generation, benchmarks, batch solving
@@ -449,7 +450,7 @@ Each one ships something usable.
 | **M0** | Skeleton | Cargo workspace, .NET solution, pnpm workspace, CI. An empty PWA served by the host, and one engine call made through *each* bridge (WASM in a worker; browser → host → solver service), all three containers in Docker Compose, so the seams exist before there is anything to put through them. **Done 2026-11-06.** |
 | **M1** | Engine core: cubes | Geometry compiler, state, moves, notation for N×N×N. Group-order tests pass for 2…10. **Done 2026-11-06**, see [m1-plan.md](m1-plan.md). |
 | **M2** | Play a cube | Three.js renderer at the realism bar, drag-to-turn, animation, scramble, undo. 2×2 … 10×10. **Done 2026-11-06**, see [m2-plan.md](m2-plan.md). |
-| **M3** | Solve a cube | Generic commutator solver; 2×2 optimal; 3×3 two-phase; solution playback. Then N×N reduction. |
+| **M3** | Solve a cube | Generic commutator solver; 2×2 optimal; 3×3 two-phase; solution playback. Then N×N reduction. **Built 2026-11-06 except true reduction** (big cubes are solved in stages meanwhile), see [m3-plan.md](m3-plan.md). |
 | **M4** | All families | Cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes in engine, renderer and solvers. |
 | **M5** | Optimal 3×3 | Table generation (CLI), server solve jobs with progress and cancel; measure on target hardware. |
 | **M6** | Camera scan | Guided capture, colour classification, validation, correction UI — cubes first. |

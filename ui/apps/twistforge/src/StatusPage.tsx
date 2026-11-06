@@ -69,7 +69,8 @@ export function StatusPage() {
           The same request runs through both bridges: the WASM engine in a worker, and the browser → host → solver
           service. A symmetric group is enumerated breadth first, and both answers must agree down to how many elements
           lie at each depth. A cube's states are counted by Schreier–Sims on its compiled moves, and must match the
-          published figure.
+          published figure. A solve searches by a node budget rather than a clock, so both bridges must find the very
+          same solution.
         </p>
         <label className="sample">
           Job{" "}

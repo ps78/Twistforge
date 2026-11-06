@@ -342,3 +342,78 @@ button:disabled {
     border-top: 1px solid var(--border);
   }
 }
+
+/* The solver: progress while it runs, then the solution and its player. */
+.solving {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.solving p {
+  margin: 0;
+}
+
+.solution h3 .close {
+  margin-left: auto;
+  padding: 0 8px;
+  line-height: 1.4;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 1.2rem;
+}
+
+.solution .method {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.solution .method strong {
+  color: var(--text);
+}
+
+.player button {
+  min-width: 2.6em;
+  padding: 6px 0;
+}
+
+.player button.wide {
+  flex: 1;
+}
+
+.solution .scrub {
+  width: 100%;
+  margin: 6px 0;
+}
+
+.solution-moves span {
+  cursor: pointer;
+  padding: 0 1px;
+  border-radius: 3px;
+}
+
+.solution-moves span + span {
+  margin-left: 0.5ch;
+}
+
+.solution-moves span.made {
+  color: var(--muted);
+}
+
+.solution-moves span.next {
+  background: var(--accent);
+  color: #fff;
+}
+
+.solution > .count {
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+}
+
+.solution .hint {
+  margin: 0 0 6px;
+  color: var(--muted);
+}

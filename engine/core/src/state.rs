@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 
 use crate::appearance::Appearance;
-use crate::compile::{CompiledPuzzle, LayerMove};
+use crate::compile::{CompiledPuzzle, LayerMove, OrbitTransform};
 
 /// A puzzle state.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -26,6 +26,36 @@ pub struct OrbitState {
     /// at the position's sticker `j + orientation` (modulo the sticker count), or, for a
     /// one-sticker piece, it is spun by that many steps.
     pub orientations: Vec<u8>,
+}
+
+impl OrbitState {
+    /// The solved orbit of `n` pieces.
+    pub fn solved(n: usize) -> Self {
+        Self {
+            pieces: (0..n as u16).collect(),
+            orientations: vec![0; n],
+        }
+    }
+
+    /// Applies a transform in place, walking its cycles, with `k` orientations per piece. This is
+    /// the one place a move changes a state: layer moves and the solvers' composite turns both
+    /// come through here, so they cannot disagree.
+    pub fn apply(&mut self, transform: &OrbitTransform, k: u8) {
+        for cycle in &transform.cycles {
+            // Each piece moves one step along the cycle; the last wraps round to the first.
+            let last = *cycle.last().expect("cycles are not empty") as usize;
+            let carried = (self.pieces[last], self.orientations[last]);
+            let carried_twist = transform.twists[last];
+            for w in (1..cycle.len()).rev() {
+                let (from, to) = (cycle[w - 1] as usize, cycle[w] as usize);
+                self.pieces[to] = self.pieces[from];
+                self.orientations[to] = (self.orientations[from] + transform.twists[from]) % k;
+            }
+            let first = cycle[0] as usize;
+            self.pieces[first] = carried.0;
+            self.orientations[first] = (carried.1 + carried_twist) % k;
+        }
+    }
 }
 
 /// What a state looks like: the colour at every sticker position and the spin where it shows.
@@ -55,24 +85,8 @@ impl State {
     /// Applies one step of a layer.
     pub fn apply_layer(&mut self, puzzle: &CompiledPuzzle, layer_move: &LayerMove) {
         for &orbit in &layer_move.touched_orbits {
-            let transform = &layer_move.orbits[orbit];
             let k = puzzle.orbits[orbit].orientations as u8;
-            let state = &mut self.orbits[orbit];
-            for cycle in &transform.cycles {
-                // Each piece moves one step along the cycle; the last wraps round to the first.
-                let last = *cycle.last().expect("cycles are not empty") as usize;
-                let carried = (state.pieces[last], state.orientations[last]);
-                let carried_twist = transform.twists[last];
-                for w in (1..cycle.len()).rev() {
-                    let (from, to) = (cycle[w - 1] as usize, cycle[w] as usize);
-                    state.pieces[to] = state.pieces[from];
-                    state.orientations[to] =
-                        (state.orientations[from] + transform.twists[from]) % k;
-                }
-                let first = cycle[0] as usize;
-                state.pieces[first] = carried.0;
-                state.orientations[first] = (carried.1 + carried_twist) % k;
-            }
+            self.orbits[orbit].apply(&layer_move.orbits[orbit], k);
         }
     }
 

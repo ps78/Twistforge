@@ -60,3 +60,22 @@ fn returning_false_cancels() {
     let event = twistforge_wasm::run_job(S4, callback.as_ref().unchecked_ref());
     assert_eq!(event, r#"{"type":"cancelled"}"#);
 }
+
+#[wasm_bindgen_test]
+fn solves_small_cubes() {
+    let callback = Closure::<dyn FnMut(JsValue)>::new(|_| {});
+    let run = |request: &str| -> serde_json::Value {
+        serde_json::from_str(&twistforge_wasm::run_job(
+            request,
+            callback.as_ref().unchecked_ref(),
+        ))
+        .unwrap()
+    };
+    let two = run(r#"{"kind":"solve","puzzle":{"family":"cube","size":2},"moves":"R U F"}"#);
+    assert_eq!(two["result"]["method"], "optimal");
+    assert_eq!(two["result"]["metrics"]["htm"], 3);
+    let three = run(r#"{"kind":"solve","puzzle":{"family":"cube","size":3},"moves":"R U F"}"#);
+    assert_eq!(three["result"]["method"], "twoPhase");
+    let scramble = run(r#"{"kind":"scramble","puzzle":{"family":"cube","size":3},"seed":1}"#);
+    assert_eq!(scramble["result"]["randomState"], true);
+}

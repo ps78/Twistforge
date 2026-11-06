@@ -99,6 +99,21 @@ async fn a_cube_is_counted_through_the_service() {
 }
 
 #[tokio::test]
+async fn a_cube_is_solved_through_the_service() {
+    let app = app();
+    let id = start(
+        &app,
+        json!({"kind": "solve", "puzzle": {"family": "cube", "size": 3}, "moves": "R U R' F2"}),
+    )
+    .await;
+    let events = events(&app, &id).await;
+    let (name, last) = events.last().unwrap();
+    assert_eq!(name, "done");
+    assert_eq!(last["result"]["method"], "twoPhase");
+    assert!(last["result"]["metrics"]["htm"].as_u64().unwrap() <= 4);
+}
+
+#[tokio::test]
 async fn an_invalid_job_fails_through_the_stream() {
     let app = app();
     let id = start(&app, json!({"kind": "enumerate", "generators": []})).await;

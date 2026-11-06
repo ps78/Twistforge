@@ -8,8 +8,10 @@
 //! Field names are camelCase on the wire because the main consumer is TypeScript.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::ControlFlow;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +25,7 @@ use crate::group::DEFAULT_SEED;
 use crate::notation::{self, Move, Turn};
 use crate::perm::Permutation;
 use crate::scramble;
+use crate::solve::{self, Solvers};
 use crate::state::{SolvedLooks, State};
 
 /// The engine's name and version.
@@ -49,12 +52,14 @@ pub enum JobRequest {
     CountStates(CountStatesRequest),
     /// Read a move sequence, print it back, simplify, invert and count it, and apply it.
     Algorithm(AlgorithmRequest),
-    /// Make a random-move scramble.
+    /// Make a scramble: from a random state where a solver makes that cheap, else random moves.
     Scramble(ScrambleRequest),
+    /// Solve the state a move sequence reaches.
+    Solve(SolveRequest),
 }
 
 /// Which puzzle, by family and size. Tagged by `family`: `{"family": "cube", "size": 3}`.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[serde(tag = "family", rename_all = "camelCase")]
 pub enum PuzzleSpec {
     /// The N×N×N cube, `size` from 2 to 10.
@@ -149,7 +154,11 @@ impl MoveWire {
     }
 }
 
-/// Make a random-move scramble.
+/// Make a scramble.
+///
+/// Without a `length`, the 2×2×2 and 3×3×3 are scrambled the way WCA scrambles them: a uniformly
+/// random state, solved, and the solution inverted. Every other puzzle, and any request with a
+/// `length`, gets random moves.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScrambleRequest {
@@ -158,9 +167,73 @@ pub struct ScrambleRequest {
     /// The random seed. The engine has no entropy of its own, so the caller supplies it; the
     /// same seed gives the same scramble. A browser keeps it below 2⁵³.
     pub seed: u64,
-    /// Moves in the scramble. Defaults to the puzzle's own scramble length.
+    /// Random moves in the scramble. Without it, a random-state scramble where there is one,
+    /// else the puzzle's own scramble length.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length: Option<u32>,
+}
+
+/// Solve a puzzle.
+///
+/// The state to solve is the one `moves` (text) and then `turns` reach from solved, which is
+/// how a front end that keeps a history describes it, and which guarantees that it can be
+/// solved. A scanned state (M6) will come as orbits instead.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SolveRequest {
+    /// The puzzle.
+    pub puzzle: PuzzleSpec,
+    /// Moves from solved, in the puzzle's notation.
+    #[serde(default)]
+    pub moves: String,
+    /// More moves from solved, as turns, after `moves`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<TurnWire>,
+    /// Which solver. Defaults to `auto`, the best the puzzle has.
+    #[serde(default)]
+    pub method: SolveMethod,
+}
+
+/// A solver, by name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SolveMethod {
+    /// The best this puzzle has. Never the answer's method.
+    #[default]
+    Auto,
+    /// Optimal, from a complete distance table (the 2×2×2).
+    Optimal,
+    /// Kociemba's two-phase algorithm (the 3×3×3): about 21 moves.
+    TwoPhase,
+    /// Big cubes: corners (and middle edges) by the small-cube solvers, the rest by
+    /// commutators.
+    Staged,
+    /// The generic solver: commutators, for any puzzle. Long but always found.
+    Commutator,
+}
+
+impl From<SolveMethod> for solve::Method {
+    fn from(m: SolveMethod) -> Self {
+        match m {
+            SolveMethod::Auto => Self::Auto,
+            SolveMethod::Optimal => Self::Optimal,
+            SolveMethod::TwoPhase => Self::TwoPhase,
+            SolveMethod::Staged => Self::Staged,
+            SolveMethod::Commutator => Self::Commutator,
+        }
+    }
+}
+
+impl From<solve::Method> for SolveMethod {
+    fn from(m: solve::Method) -> Self {
+        match m {
+            solve::Method::Auto => Self::Auto,
+            solve::Method::Optimal => Self::Optimal,
+            solve::Method::TwoPhase => Self::TwoPhase,
+            solve::Method::Staged => Self::Staged,
+            solve::Method::Commutator => Self::Commutator,
+        }
+    }
 }
 
 /// The longest scramble a request may ask for.
@@ -205,6 +278,8 @@ pub enum JobResult {
     Algorithm(AlgorithmResult),
     /// The answer to [`JobRequest::Scramble`].
     Scramble(ScrambleResult),
+    /// The answer to [`JobRequest::Solve`].
+    Solve(SolveResult),
 }
 
 /// The two state counts, as decimal strings: they far exceed what JSON numbers hold.
@@ -248,6 +323,25 @@ pub struct ScrambleResult {
     pub moves: String,
     /// The same moves as turns.
     pub turns: Vec<MoveWire>,
+    /// Whether it leads to a uniformly random state (else it is random moves).
+    pub random_state: bool,
+}
+
+/// A solution.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SolveResult {
+    /// The solver that found it (never `auto`).
+    pub method: SolveMethod,
+    /// Whether it is as short as possible (half-turn metric). The UI says "optimal" only then,
+    /// and "efficient" otherwise (design.md, "Optimal solver").
+    pub optimal: bool,
+    /// The solution in the puzzle's notation, simplified.
+    pub moves: String,
+    /// The same moves as turns, to play one by one.
+    pub turns: Vec<MoveWire>,
+    /// Its length in each metric.
+    pub metrics: MetricsWire,
 }
 
 /// A move count in each metric.
@@ -654,6 +748,7 @@ pub fn run_job(
         JobRequest::CountStates(request) => run_count(request, on_progress),
         JobRequest::Algorithm(request) => run_algorithm(request),
         JobRequest::Scramble(request) => run_scramble(request),
+        JobRequest::Solve(request) => run_solve(request, on_progress),
     }
 }
 
@@ -664,6 +759,22 @@ thread_local! {
     /// thread-local needs no locking in the multithreaded service.
     static LAST_COMPILED: RefCell<Option<(PuzzleSpec, Rc<CompiledPuzzle>)>> =
         const { RefCell::new(None) };
+}
+
+/// The solvers' tables per puzzle, shared by every thread: they take up to a second and a few MB
+/// to build, and every solve of that puzzle reuses them. The service keeps one entry per puzzle
+/// it has solved; a browser keeps them for as long as its solver worker lives.
+static SOLVERS: Mutex<Option<HashMap<PuzzleSpec, Arc<Solvers>>>> = Mutex::new(None);
+
+fn solvers_for(spec: &PuzzleSpec) -> Arc<Solvers> {
+    let mut all = SOLVERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Arc::clone(
+        all.get_or_insert_with(HashMap::new)
+            .entry(spec.clone())
+            .or_insert_with(|| Arc::new(Solvers::new())),
+    )
 }
 
 /// Generates and compiles the puzzle a request names, or reuses the last one compiled on this
@@ -706,19 +817,23 @@ fn run_count(
     }))
 }
 
-fn run_algorithm(request: &AlgorithmRequest) -> Result<JobResult, JobError> {
-    if request.moves.chars().count() > MAX_ALGORITHM_LENGTH {
+/// Reads `moves` then `turns` into one move list, within the request limits.
+fn read_moves(
+    puzzle: &CompiledPuzzle,
+    text: &str,
+    turns: &[TurnWire],
+) -> Result<Vec<Move>, JobError> {
+    if text.chars().count() > MAX_ALGORITHM_LENGTH {
         return Err(JobError::Invalid(format!(
             "at most {MAX_ALGORITHM_LENGTH} characters of moves"
         )));
     }
-    if request.turns.len() > MAX_TURNS {
+    if turns.len() > MAX_TURNS {
         return Err(JobError::Invalid(format!("at most {MAX_TURNS} turns")));
     }
-    let puzzle = compile_spec(&request.puzzle)?;
-    let mut moves = notation::parse(&puzzle, &request.moves)
-        .map_err(|e| JobError::Invalid(format!("moves: {e}")))?;
-    for (index, t) in request.turns.iter().enumerate() {
+    let mut moves =
+        notation::parse(puzzle, text).map_err(|e| JobError::Invalid(format!("moves: {e}")))?;
+    for (index, t) in turns.iter().enumerate() {
         let turn = Turn {
             axis: t.axis,
             layers: t.layers[0]..=t.layers[1],
@@ -726,13 +841,19 @@ fn run_algorithm(request: &AlgorithmRequest) -> Result<JobResult, JobError> {
         };
         // A turn whose amount is out of range would be named modulo the order; only exact
         // turns are accepted, so what is applied is what was sent.
-        let named = notation::name_turn(&puzzle, &turn)
-            .filter(|m| m.turn(&puzzle) == turn)
+        let named = notation::name_turn(puzzle, &turn)
+            .filter(|m| m.turn(puzzle) == turn)
             .ok_or_else(|| {
                 JobError::Invalid(format!("turn {index} does not exist on this puzzle"))
             })?;
         moves.push(named);
     }
+    Ok(moves)
+}
+
+fn run_algorithm(request: &AlgorithmRequest) -> Result<JobResult, JobError> {
+    let puzzle = compile_spec(&request.puzzle)?;
+    let moves = read_moves(&puzzle, &request.moves, &request.turns)?;
     let simplified = notation::simplify(&puzzle, &moves);
     let mut state = State::solved(&puzzle);
     notation::apply(&puzzle, &mut state, &moves);
@@ -765,10 +886,66 @@ fn run_scramble(request: &ScrambleRequest) -> Result<JobResult, JobError> {
             "a scramble has at most {MAX_SCRAMBLE_LENGTH} moves"
         )));
     }
-    let moves = scramble::scramble(&puzzle, request.seed, length);
+    let random_state = if request.length.is_none() {
+        let appearance = Appearance::plain(&puzzle);
+        solvers_for(&request.puzzle).random_state_scramble(&puzzle, &appearance, request.seed)
+    } else {
+        None
+    };
+    let (moves, is_random_state) = match random_state {
+        Some(turns) => (name_all(&puzzle, &turns)?, true),
+        None => (scramble::scramble(&puzzle, request.seed, length), false),
+    };
     Ok(JobResult::Scramble(ScrambleResult {
         moves: notation::format(&puzzle, &moves),
         turns: moves.iter().map(|m| MoveWire::new(&puzzle, m)).collect(),
+        random_state: is_random_state,
+    }))
+}
+
+/// Names solver turns in the puzzle's notation, simplified (a solver's moves can merge where
+/// two stages meet).
+fn name_all(puzzle: &CompiledPuzzle, turns: &[Turn]) -> Result<Vec<Move>, JobError> {
+    let named = turns
+        .iter()
+        .map(|t| {
+            notation::name_turn(puzzle, t).ok_or_else(|| {
+                JobError::Invalid(format!("the solver made a turn with no name: {t:?}"))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(notation::simplify(puzzle, &named))
+}
+
+fn run_solve(
+    request: &SolveRequest,
+    mut on_progress: impl FnMut(Progress) -> ControlFlow<()>,
+) -> Result<JobResult, JobError> {
+    let puzzle = compile_spec(&request.puzzle)?;
+    let moves = read_moves(&puzzle, &request.moves, &request.turns)?;
+    let mut state = State::solved(&puzzle);
+    notation::apply(&puzzle, &mut state, &moves);
+    let appearance = Appearance::plain(&puzzle);
+    let solution = solvers_for(&request.puzzle)
+        .solve(
+            &puzzle,
+            &appearance,
+            &state,
+            request.method.into(),
+            &mut on_progress,
+        )
+        .map_err(|e| match e {
+            solve::SolveError::Cancelled => JobError::Cancelled,
+            solve::SolveError::Unavailable(m) => JobError::Invalid(m),
+            solve::SolveError::Failed(m) => JobError::Invalid(format!("solver failed: {m}")),
+        })?;
+    let named = name_all(&puzzle, &solution.turns)?;
+    Ok(JobResult::Solve(SolveResult {
+        method: solution.method.into(),
+        optimal: solution.optimal,
+        moves: notation::format(&puzzle, &named),
+        turns: named.iter().map(|m| MoveWire::new(&puzzle, m)).collect(),
+        metrics: notation::metrics(&puzzle, &named).into(),
     }))
 }
 
@@ -1107,5 +1284,84 @@ mod tests {
             ControlFlow::Break(())
         });
         assert_eq!(event, JobEvent::Cancelled);
+    }
+    #[test]
+    fn solves_and_says_how() {
+        let result = done(json!({
+            "kind": "solve", "puzzle": {"family": "cube", "size": 2}, "moves": "R U R' U F2"
+        }));
+        assert_eq!(result["kind"], "solve");
+        assert_eq!(result["method"], "optimal");
+        assert_eq!(result["optimal"], true);
+        assert!(result["metrics"]["htm"].as_u64().unwrap() <= 5);
+        for key in ["text", "axis", "layers", "amount"] {
+            assert!(result["turns"][0].get(key).is_some(), "turn lacks {key}");
+        }
+        // The solution, played after the scramble, solves.
+        let check = done(json!({
+            "kind": "algorithm", "puzzle": {"family": "cube", "size": 2},
+            "moves": format!("R U R' U F2 {}", result["moves"].as_str().unwrap())
+        }));
+        assert_eq!(check["solved"], true);
+
+        let three = done(json!({
+            "kind": "solve", "puzzle": {"family": "cube", "size": 3},
+            "turns": [{"axis": 0, "layers": [0, 0], "amount": 1}]
+        }));
+        assert_eq!(three["method"], "twoPhase");
+        assert_eq!(three["optimal"], false);
+        assert_eq!(three["moves"], "R'");
+
+        let generic = done(json!({
+            "kind": "solve", "puzzle": {"family": "cube", "size": 3}, "moves": "R U",
+            "method": "commutator"
+        }));
+        assert_eq!(generic["method"], "commutator");
+        let check = done(json!({
+            "kind": "algorithm", "puzzle": {"family": "cube", "size": 3},
+            "moves": format!("R U {}", generic["moves"].as_str().unwrap())
+        }));
+        assert_eq!(check["solved"], true);
+    }
+
+    #[test]
+    fn small_cubes_get_random_state_scrambles() {
+        for size in [2, 3] {
+            let a = done(
+                json!({"kind": "scramble", "puzzle": {"family": "cube", "size": size},
+                                "seed": 9}),
+            );
+            assert_eq!(a["randomState"], true);
+            let read = done(json!({"kind": "algorithm",
+                                   "puzzle": {"family": "cube", "size": size}, "moves": a["moves"]}));
+            assert_eq!(read["solved"], false);
+        }
+        let big =
+            done(json!({"kind": "scramble", "puzzle": {"family": "cube", "size": 4}, "seed": 9}));
+        assert_eq!(big["randomState"], false);
+        let fixed = done(
+            json!({"kind": "scramble", "puzzle": {"family": "cube", "size": 3},
+                                "seed": 9, "length": 5}),
+        );
+        assert_eq!(fixed["randomState"], false);
+        assert_eq!(fixed["turns"].as_array().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn a_solver_that_does_not_apply_fails() {
+        for request in [
+            json!({"kind": "solve", "puzzle": {"family": "cube", "size": 4}, "moves": "R",
+                   "method": "twoPhase"}),
+            json!({"kind": "solve", "puzzle": {"family": "cube", "size": 3}, "moves": "R",
+                   "method": "optimal"}),
+            json!({"kind": "solve", "puzzle": {"family": "cube", "size": 3}, "moves": "R",
+                   "method": "quantum"}),
+        ] {
+            let event = run_job_json(&request.to_string(), keep_going);
+            assert!(
+                matches!(event, JobEvent::Failed { .. }),
+                "{request} gave {event:?}"
+            );
+        }
     }
 }

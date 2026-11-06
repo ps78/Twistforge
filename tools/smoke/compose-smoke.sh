@@ -38,6 +38,16 @@ grep -q '^event: done' <<<"$events" || fail "no done event: $events"
 grep -q '"order":120' <<<"$events" || fail "wrong answer: $events"
 echo "job $id: done, order 120"
 
+# A 3×3×3 solve through host → solver: the M3 solvers on the native engine.
+job="$(curl -fsS -X POST "$base/api/solve" -H 'Content-Type: application/json' \
+  -d '{"kind":"solve","puzzle":{"family":"cube","size":3},"moves":"R U F2"}')"
+id="$(sed -E 's/.*"jobId":"([^"]+)".*/\1/' <<<"$job")"
+[[ -n "$id" && "$id" != "$job" ]] || fail "no job id in: $job"
+events="$(curl -fsS --max-time 60 "$base/api/solve/jobs/$id/events")"
+grep -q '^event: done' <<<"$events" || fail "no done event for the solve: $events"
+grep -q '"method":"twoPhase"' <<<"$events" || fail "the solve did not use two-phase: $events"
+echo "job $id: solved by two-phase"
+
 # A published port shows as "host:port->port" in `ps`; an exposed-only one as "port/tcp".
 # (`docker compose port` is no use here: it exits 0 even for a port that is not published.)
 for service in solver db; do
