@@ -10,14 +10,16 @@ FROM rust:1.99-slim-trixie AS wasm
 # Must match the `wasm-bindgen` version pinned in engine/wasm/Cargo.toml.
 ARG WASM_BINDGEN_VERSION=0.2.130
 RUN rustup target add wasm32-unknown-unknown
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+# `sharing=locked`: Compose builds the host and solver images in parallel, and both use these
+# caches. Shared (the default), two cargo processes unpack the same crate at once and fail.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo install --locked wasm-bindgen-cli --version ${WASM_BINDGEN_VERSION}
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
 COPY engine engine
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/src/target,sharing=locked \
     cargo build --release --locked -p twistforge-wasm --target wasm32-unknown-unknown \
  && wasm-bindgen --target web --out-dir /pkg target/wasm32-unknown-unknown/release/twistforge_wasm.wasm
 

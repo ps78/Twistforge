@@ -9,8 +9,10 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
 COPY engine engine
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+# `sharing=locked`: Compose builds the host and solver images in parallel, and both use these
+# caches. Shared (the default), two cargo processes unpack the same crate at once and fail.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/src/target,sharing=locked \
     cargo build --release --locked -p twistforge-service \
  && cp target/release/twistforge-service /usr/local/bin/
 
