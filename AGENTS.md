@@ -7,9 +7,16 @@ conflict.
 
 ## State
 
-Planning only: there is no code yet. The first milestone is **M0 (skeleton)**, see
+**M0 (skeleton) is built** (2026-11-06): the Cargo workspace, the .NET host, the pnpm PWA, Docker
+Compose and CI, with one engine job proven through both bridges. There is no puzzle code yet. The
+next milestone is **M1 (engine core: cubes)**, see
 [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
 Do not settle one silently. Record the outcome in [docs/decisions.md](docs/decisions.md).
+
+Each toolchain's folder README has its commands: [engine/](engine/README.md),
+[server/](server/README.md), [ui/](ui/README.md). The JSON wire format is defined once, in
+`engine/core/src/protocol.rs`. Change it there, with its tests, and follow it in
+`ui/packages/engine/src/protocol.ts`.
 
 ## The rules that matter most
 

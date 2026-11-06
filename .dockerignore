@@ -1,0 +1,12 @@
+.git
+.env
+.claude
+target
+**/node_modules
+**/bin
+**/obj
+**/dist
+server/Api.Host/wwwroot
+ui/packages/engine/pkg
+docs
+tools

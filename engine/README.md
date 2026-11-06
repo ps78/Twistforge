@@ -1,0 +1,69 @@
+# engine/
+
+The Rust engine and everything built from it, as one Cargo workspace (root `Cargo.toml`).
+
+| Crate | Builds to | What it is |
+| --- | --- | --- |
+| `core/` (`twistforge-core`) | library | The engine: permutations, the M0 enumeration job, and `protocol.rs`, the JSON every bridge speaks. No web, no threads, no clock. |
+| `wasm/` (`twistforge-wasm`) | `cdylib` → WASM | Two exports for the browser worker, `engineInfo()` and `runJob(json, onProgress)`, JSON strings in and out. |
+| `service/` (`twistforge-service`) | binary + Docker image | The solver service (axum): `GET /health`, `POST /solve`, `GET /jobs/{id}/events` (SSE), `DELETE /jobs/{id}`. Internal only: no auth, no published port. |
+| `cli/` (`twistforge`) | binary | `twistforge info`, `twistforge run <request.json \| ->`. Later: table generation and benchmarks. |
+
+## Commands (from the repository root)
+
+```bash
+cargo test --workspace
+```
+
+```bash
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+```bash
+cargo fmt --all
+```
+
+```bash
+cargo test -p twistforge-wasm --target wasm32-unknown-unknown
+```
+
+The last one runs the WASM smoke tests in Node through `wasm-bindgen-test-runner`
+(`.cargo/config.toml`). It needs the `wasm32-unknown-unknown` target and the wasm-bindgen CLI at
+exactly the version pinned in `wasm/Cargo.toml`:
+
+```bash
+rustup target add wasm32-unknown-unknown
+```
+
+```bash
+cargo install --locked wasm-bindgen-cli --version 0.2.130
+```
+
+Run the service locally on the port the host's Development settings expect:
+
+```bash
+cargo run --release -p twistforge-service -- 127.0.0.1:8091
+```
+
+Try a job without a browser or a server:
+
+```bash
+echo '{"kind":"enumerate","generators":[[1,2,3,0],[1,0,2,3]]}' | cargo run -q -p twistforge-cli -- run -
+```
+
+## The protocol
+
+A request is tagged by `kind` (`{"kind":"enumerate","generators":[[1,0,2]],"maxStates":1000}`).
+A job answers with events tagged by `type`: any number of `progress`
+(`{"type":"progress","depth":3,"nodes":40,"elapsedMs":7}`), then exactly one of `done` (with a
+`result`), `failed` (with a `message`) or `cancelled`. The service sends each as a server-sent
+event named after its `type`; the WASM build passes each to the callback as a JSON string. The
+tests in `core/src/protocol.rs` pin the format; `ui/packages/engine/src/protocol.ts` mirrors it.
+
+## Windows: `LNK1104: cannot open file 'msvcrt.lib'`
+
+Rust uses the first Visual Studio install that claims to have the C++ tools. If that one's MSVC
+toolset lacks the x64 libraries (seen with VS 2026 Community next to Build Tools 2026), every link
+fails. Fix it in the Visual Studio Installer: add "MSVC x64/x86 build tools" to the install Rust
+picked, or remove its C++ workload so Rust finds the complete one. As a stopgap, run cargo from a
+"x64 Native Tools" prompt of the complete install (`vcvars64.bat`).

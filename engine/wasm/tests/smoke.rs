@@ -1,0 +1,42 @@
+//! Smoke tests run against the real WebAssembly build (`wasm-bindgen-test`, in Node), so a
+//! broken browser bridge fails CI rather than the app. The engine itself is tested natively in
+//! `core`; these only prove the seam.
+#![cfg(target_arch = "wasm32")]
+
+use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_test::wasm_bindgen_test;
+
+const S4: &str = r#"{"kind":"enumerate","generators":[[1,2,3,0],[1,0,2,3]]}"#;
+
+#[wasm_bindgen_test]
+fn reports_engine_info() {
+    let info: serde_json::Value = serde_json::from_str(&twistforge_wasm::engine_info()).unwrap();
+    assert_eq!(info["name"], "twistforge-engine");
+}
+
+#[wasm_bindgen_test]
+fn runs_a_job_with_progress() {
+    let progress = js_sys::Array::new();
+    let sink = progress.clone();
+    let callback = Closure::<dyn FnMut(JsValue)>::new(move |event: JsValue| {
+        sink.push(&event);
+    });
+
+    let done = twistforge_wasm::run_job(S4, callback.as_ref().unchecked_ref());
+    let done: serde_json::Value = serde_json::from_str(&done).unwrap();
+    assert_eq!(done["type"], "done");
+    assert_eq!(done["result"]["order"], 24);
+
+    let first: serde_json::Value =
+        serde_json::from_str(&progress.get(0).as_string().unwrap()).unwrap();
+    assert_eq!(first["type"], "progress");
+    assert!(first["elapsedMs"].is_u64());
+}
+
+#[wasm_bindgen_test]
+fn returning_false_cancels() {
+    let callback = Closure::<dyn FnMut(JsValue) -> bool>::new(|_| false);
+    let event = twistforge_wasm::run_job(S4, callback.as_ref().unchecked_ref());
+    assert_eq!(event, r#"{"type":"cancelled"}"#);
+}

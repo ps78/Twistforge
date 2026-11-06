@@ -496,3 +496,11 @@ data/tables/
 # Local runtime output and secrets
 .run/
 .env
+
+# --- Twistforge ---
+/target/
+node_modules/
+# The VS template above ignores every packages/ folder (NuGet); the pnpm workspace is not one.
+!/ui/packages/*
+/ui/packages/engine/pkg/
+/server/Api.Host/wwwroot/

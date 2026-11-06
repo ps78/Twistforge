@@ -1,6 +1,6 @@
 # Twistforge — high-level design
 
-**Status: plan, 2026-11-06. No code yet.** This is the map for the whole project, not a
+**Status: 2026-11-06. M0 (skeleton) is built; no puzzle code yet.** This is the map for the whole project, not a
 specification of any one part. Every milestone below gets its own `docs/<area>-plan.md` once it is
 about to start. Decisions taken along the way go into [decisions.md](decisions.md).
 
@@ -375,35 +375,39 @@ deployment shape apply here too, as designs to follow. The code is written fresh
 
 ## Repository layout
 
-Proposed. One folder per toolchain:
+One folder per toolchain. Entries marked *(later)* do not exist yet; the rest were laid down by
+M0.
 
 ```
 Twistforge/
 ├── AGENTS.md                 working notes for coding agents
 ├── README.md
-├── Cargo.toml                Rust workspace root
+├── Cargo.toml                Rust workspace root (+ .cargo/config.toml: the WASM test runner)
+├── docker-compose.yml        host + solver + db; .env.example documents its variables
+├── .github/workflows/ci.yml  one pipeline, three toolchains, plus the Compose smoke test
 ├── docs/
 │   ├── design.md             this file
 │   └── decisions.md          append-only decision log
 ├── engine/                   Rust crates
-│   ├── core/                 model, geometry compiler, state, notation, group theory
-│   ├── solvers/              generic commutator solver, specialised solvers, optimal (IDA* + tables)
+│   ├── core/                 model, geometry compiler, state, notation, group theory; the JSON protocol
+│   ├── solvers/              (later) generic commutator solver, specialised solvers, optimal (IDA* + tables)
 │   ├── wasm/                 wasm-bindgen exports for the browser worker
 │   ├── service/              the solver service (axum), its Dockerfile
 │   └── cli/                  table generation, benchmarks, batch solving
 ├── server/                   .NET
 │   ├── Twistforge.sln
-│   ├── Directory.Build.props shared C# settings (net10.0, nullable)
-│   ├── Api.Host/             ASP.NET host: PWA, /api, optimal solve jobs, engine bindings
+│   ├── Directory.Build.props shared C# settings (net10.0, nullable, zero warnings)
+│   ├── Api.Host/             ASP.NET host: PWA, /api, forwards solve jobs to the service; its Dockerfile
 │   └── Api.Host.Tests/
 ├── ui/                       pnpm workspace
-│   ├── apps/twistforge/      the PWA: Play, Solve, Scan, Studio
+│   ├── apps/twistforge/      the PWA: Play, Solve, Scan, Studio; the engine worker
 │   └── packages/
-│       ├── runtime/          compiled-puzzle types, apply moves, notation (TS side)
-│       ├── render/           Three.js renderer, animation, drag → move
-│       ├── geometry/         manifold-3d meshing, bevels, shape mods, export
-│       └── scan/             camera capture, colour classification
-└── tools/                    experiments and one-off scripts
+│       ├── engine/           the WASM build (pkg/, generated) + the protocol's TS types
+│       ├── runtime/          (later) compiled-puzzle types, apply moves, notation (TS side)
+│       ├── render/           (later) Three.js renderer, animation, drag → move
+│       ├── geometry/         (later) manifold-3d meshing, bevels, shape mods, export
+│       └── scan/             (later) camera capture, colour classification
+└── tools/                    experiments and one-off scripts; smoke/ tests the running stack
 ```
 
 ## Testing strategy
@@ -441,7 +445,7 @@ Each one ships something usable.
 
 | # | Milestone | Delivers |
 | --- | --- | --- |
-| **M0** | Skeleton | Cargo workspace, .NET solution, pnpm workspace, CI. An empty PWA served by the host, and one engine call made through *each* bridge (WASM in a worker; browser → host → solver service), all three containers in Docker Compose, so the seams exist before there is anything to put through them. |
+| **M0** | Skeleton | Cargo workspace, .NET solution, pnpm workspace, CI. An empty PWA served by the host, and one engine call made through *each* bridge (WASM in a worker; browser → host → solver service), all three containers in Docker Compose, so the seams exist before there is anything to put through them. **Done 2026-11-06.** |
 | **M1** | Engine core: cubes | Geometry compiler, state, moves, notation for N×N×N. Group-order tests pass for 2…10. |
 | **M2** | Play a cube | Three.js renderer at the realism bar, drag-to-turn, animation, scramble, undo. 2×2 … 10×10. |
 | **M3** | Solve a cube | Generic commutator solver; 2×2 optimal; 3×3 two-phase; solution playback. Then N×N reduction. |

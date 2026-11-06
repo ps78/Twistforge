@@ -1,0 +1,19 @@
+{
+  "name": "@twistforge/engine",
+  "private": true,
+  "type": "module",
+  "description": "The Rust engine as WebAssembly, plus the TypeScript types of its JSON protocol.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./wasm": "./pkg/twistforge_wasm.js"
+  },
+  "scripts": {
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vitest": "5.1.0"
+  }
+}

@@ -1,0 +1,19 @@
+[package]
+name = "twistforge-cli"
+description = "The Twistforge command line: run engine jobs natively (later: build tables, benchmark)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "twistforge"
+path = "src/main.rs"
+
+[dependencies]
+twistforge-core.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

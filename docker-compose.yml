@@ -1,0 +1,67 @@
+# The whole stack: the host, the solver service and the database.
+#   cp .env.example .env    # then set POSTGRES_PASSWORD
+#   docker compose up -d --build
+#   open http://localhost:8080
+#
+# Two networks keep the seams honest. `internal` has no route out and no published ports: the
+# solver and the database live only there, so the host is the one thing that can reach them.
+# `edge` is the host's way in from outside.
+
+name: twistforge
+
+services:
+  host:
+    build:
+      context: .
+      dockerfile: server/Api.Host/Dockerfile
+    image: twistforge-host
+    restart: unless-stopped
+    ports:
+      # Loopback only. A tunnel (or a reverse proxy) is what exposes it, never the LAN directly.
+      - "127.0.0.1:${HOST_PORT:-8080}:8080"
+    environment:
+      Solver__BaseUrl: http://solver:8080
+      ConnectionStrings__Db: Host=db;Database=${POSTGRES_DB:-twistforge};Username=${POSTGRES_USER:-twistforge};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+      solver:
+        condition: service_started
+    networks: [edge, internal]
+
+  solver:
+    build:
+      context: .
+      dockerfile: engine/service/Dockerfile
+    image: twistforge-solver
+    restart: unless-stopped
+    # No `ports:` on purpose. The service has no auth and trusts its caller: only the host may reach it.
+    environment:
+      RUST_LOG: info
+    # Its own memory limit is half the reason it is its own container (optimal solves hold GBs).
+    mem_limit: ${SOLVER_MEMORY_LIMIT:-2g}
+    networks: [internal]
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-twistforge}
+      POSTGRES_USER: ${POSTGRES_USER:-twistforge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [internal]
+
+networks:
+  internal:
+    internal: true
+  edge: {}
+
+volumes:
+  db-data:

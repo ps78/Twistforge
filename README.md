@@ -12,5 +12,27 @@ of a list of special cases:
 - **Build** new variants in a studio: reshape the outer surface, project images onto it, and,
   optionally, design new mechanisms and export printable pieces.
 
-**Status:** planning. Read [docs/design.md](docs/design.md) for the design and the milestones, and
-[docs/decisions.md](docs/decisions.md) for what has been decided and why.
+**Status:** milestone M0 (the skeleton) is built: the three toolchains, both engine bridges, Docker
+Compose and CI, with no puzzle code yet. Read [docs/design.md](docs/design.md) for the design and
+the milestones, and [docs/decisions.md](docs/decisions.md) for what has been decided and why.
+
+## Run it
+
+The whole stack in Docker (host, solver service, PostgreSQL):
+
+```bash
+cp .env.example .env
+```
+
+Set `POSTGRES_PASSWORD` in `.env`, then:
+
+```bash
+docker compose up -d --build
+```
+
+```bash
+tools/smoke/compose-smoke.sh
+```
+
+The app is at http://localhost:8080. For development without Docker, see the READMEs of
+[engine/](engine/README.md), [server/](server/README.md) and [ui/](ui/README.md).
