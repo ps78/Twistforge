@@ -19,8 +19,35 @@ export interface EnumerateRequest {
   maxStates?: number;
 }
 
+/** Which puzzle, by family and size. */
+export type PuzzleSpec = { family: "cube"; /** 2 to 10. */ size: number };
+
+/** Compile a puzzle into the contract the renderer and runtime consume. */
+export interface CompileRequest {
+  kind: "compile";
+  puzzle: PuzzleSpec;
+}
+
+/** Count a puzzle's states: the group order, and the distinct-looking states. */
+export interface CountStatesRequest {
+  kind: "countStates";
+  puzzle: PuzzleSpec;
+  /** Count centre spins as visible (the "supercube"). Default false. */
+  visibleSpins?: boolean;
+  /** Schreier–Sims seed; a fixed default keeps answers reproducible. */
+  seed?: number;
+}
+
+/** Read a move sequence; print it back, simplify, invert, count and apply it. */
+export interface AlgorithmRequest {
+  kind: "algorithm";
+  puzzle: PuzzleSpec;
+  /** In the puzzle's notation, such as `R U R' U'` (at most 100 000 characters). */
+  moves: string;
+}
+
 /** A unit of long-running engine work. Every solver will be one of these. */
-export type JobRequest = EnumerateRequest;
+export type JobRequest = EnumerateRequest | CompileRequest | CountStatesRequest | AlgorithmRequest;
 
 /** The answer to an enumeration. */
 export interface EnumerateResult {
@@ -33,8 +60,109 @@ export interface EnumerateResult {
   complete: boolean;
 }
 
+/** A point or direction: `[x, y, z]`, rounded to 6 decimals. */
+export type Vec3 = [number, number, number];
+
+/**
+ * The compiled puzzle: the contract between the engine and everything else. Ids are indices into
+ * the lists. Never re-derive any of it on this side.
+ */
+export interface CompiledPuzzle {
+  kind: "compile";
+  name: string;
+  faces: { name: string; /** `#rrggbb` */ colour: string; normal: Vec3 }[];
+  stickers: {
+    face: number;
+    piece: number;
+    /** Counter-clockwise seen from outside. */
+    vertices: Vec3[];
+    centroid: Vec3;
+  }[];
+  pieces: {
+    /** Orientation order: orientation `o` shows sticker `j` at the position's sticker `j + o`. */
+    stickers: number[];
+    /** The layer on each axis, counted from the tip. */
+    layers: number[];
+    orbit: number;
+  }[];
+  orbits: {
+    /** Positions, by piece id. */
+    pieces: number[];
+    /** The sticker count, or a one-sticker piece's spin order. */
+    orientations: number;
+  }[];
+  axes: {
+    name: string;
+    /** Layer 0 is at the tip. */
+    direction: Vec3;
+    /** Steps per full turn. */
+    order: number;
+    /** Descending distances from the centre. */
+    cuts: number[];
+  }[];
+  /** One step (clockwise from the tip) of each layer of each axis, axis by axis. */
+  moves: LayerMove[];
+  /** The piece held still when states are counted. */
+  referencePiece: number;
+  notation: {
+    faces: NamedTurn[];
+    slices: NamedTurn[];
+    rotations: NamedTurn[];
+  };
+}
+
+/** One step of one layer. */
+export interface LayerMove {
+  axis: number;
+  layer: number;
+  /** The sticker at position `s` moves to `stickers[s]`. */
+  stickers: number[];
+  /** Only the orbits it changes: the piece at position `i` goes to `targets[i]`, twisted by `twists[i]`. */
+  orbits: { orbit: number; targets: number[]; twists: number[] }[];
+}
+
+/** A move name. */
+export interface NamedTurn {
+  letter: string;
+  axis: number;
+  /** Layers count from the axis tip; otherwise from the far end, turning the other way. */
+  fromTip: boolean;
+}
+
+/** State counts as decimal strings (they exceed what a JS number holds). */
+export interface CountStatesResult {
+  kind: "countStates";
+  /** Every piece told apart, whole-puzzle rotations counted once. */
+  order: string;
+  /** States that look different: the published figure. `null` if not countable yet. */
+  distinct: string | null;
+}
+
+/** A move count in each metric. */
+export interface Metrics {
+  htm: number;
+  qtm: number;
+  stm: number;
+  etm: number;
+}
+
+/** What a move sequence is and does. */
+export interface AlgorithmResult {
+  kind: "algorithm";
+  /** Canonical spelling. */
+  moves: string;
+  simplified: string;
+  inverse: string;
+  metrics: Metrics;
+  simplifiedMetrics: Metrics;
+  /** Whether the moves leave the solved puzzle looking solved. */
+  solved: boolean;
+  /** Per orbit: the piece (index in the orbit) and orientation at each position. */
+  state: { pieces: number[]; orientations: number[] }[];
+}
+
 /** What a finished job produced. */
-export type JobResult = EnumerateResult;
+export type JobResult = EnumerateResult | CompiledPuzzle | CountStatesResult | AlgorithmResult;
 
 /** A progress report while a job runs. */
 export interface JobProgress {

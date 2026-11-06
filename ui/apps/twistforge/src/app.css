@@ -134,6 +134,8 @@ dd {
   margin: 10px 0 0;
   font-variant-numeric: tabular-nums;
   min-height: 3em;
+  /* A state count can run to hundreds of digits. */
+  overflow-wrap: anywhere;
 }
 
 button {

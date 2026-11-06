@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextView, sameResult, type JobView } from "./job";
+import { approximate, describeResult, nextView, sameResult, type JobView } from "./job";
 import type { EnumerateResult, JobProgress } from "./protocol";
 
 const progress = (nodes: number): JobProgress => ({ type: "progress", depth: 1, nodes, elapsedMs: 0 });
@@ -28,5 +28,17 @@ describe("sameResult", () => {
   it("compares the distance distribution, not only the order", () => {
     expect(sameResult(result(6, [1, 2, 2, 1]), result(6, [1, 2, 2, 1]))).toBe(true);
     expect(sameResult(result(6, [1, 2, 2, 1]), result(6, [1, 3, 2]))).toBe(false);
+  });
+});
+
+describe("describeResult", () => {
+  it("prefers the distinct-looking count, the published figure", () => {
+    expect(describeResult({ kind: "countStates", order: "707", distinct: "7" })).toBe("7 states");
+    expect(describeResult({ kind: "countStates", order: "707", distinct: null })).toBe("707 states");
+  });
+
+  it("shortens counts too long to read", () => {
+    expect(approximate("3674160")).toBe("3,674,160");
+    expect(approximate("43252003274489856000")).toBe("≈ 4.325 × 10¹⁹");
   });
 });

@@ -35,6 +35,26 @@ fn runs_a_job_with_progress() {
 }
 
 #[wasm_bindgen_test]
+fn counts_and_compiles_a_cube() {
+    let callback = Closure::<dyn FnMut(JsValue)>::new(|_| {});
+    let count = r#"{"kind":"countStates","puzzle":{"family":"cube","size":3}}"#;
+    let done: serde_json::Value = serde_json::from_str(&twistforge_wasm::run_job(
+        count,
+        callback.as_ref().unchecked_ref(),
+    ))
+    .unwrap();
+    assert_eq!(done["result"]["distinct"], "43252003274489856000");
+
+    let compile = r#"{"kind":"compile","puzzle":{"family":"cube","size":2}}"#;
+    let done: serde_json::Value = serde_json::from_str(&twistforge_wasm::run_job(
+        compile,
+        callback.as_ref().unchecked_ref(),
+    ))
+    .unwrap();
+    assert_eq!(done["result"]["stickers"].as_array().unwrap().len(), 24);
+}
+
+#[wasm_bindgen_test]
 fn returning_false_cancels() {
     let callback = Closure::<dyn FnMut(JsValue) -> bool>::new(|_| false);
     let event = twistforge_wasm::run_job(S4, callback.as_ref().unchecked_ref());

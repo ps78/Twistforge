@@ -4,16 +4,30 @@
 //! browser or the solver service, so it can be built to WebAssembly and natively from the same
 //! code and tested on its own.
 //!
-//! As of milestone M0 the engine holds only what the bridges need to prove themselves: a
-//! permutation type and one long-running operation, [`enumerate::enumerate_group`], which is
-//! real engine work with progress and cancellation. The geometry compiler arrives in M1.
+//! The path through it, as of milestone M1: a generator ([`cube::cube`]) describes a puzzle as a
+//! [`definition::PuzzleDefinition`]; the geometry compiler ([`compile::compile`]) turns that into
+//! the [`compile::CompiledPuzzle`] everything else consumes; [`state::State`] and
+//! [`notation`] apply and name moves; [`appearance`] decides what "solved" means; and
+//! [`count::count_states`] checks the whole chain against the published state counts with
+//! Schreier–Sims ([`group`]). The M0 enumeration ([`enumerate`]) stays as a brute-force reference.
 //!
 //! The JSON that crosses a bridge is defined in [`protocol`] and nowhere else, so the WASM
 //! exports and the solver service speak exactly the same format.
 
+pub mod appearance;
+pub mod bigint;
+pub mod compile;
+pub mod count;
+pub mod cube;
+pub mod definition;
 pub mod enumerate;
+pub mod geometry;
+pub mod group;
+pub mod notation;
 pub mod perm;
 pub mod protocol;
+pub mod rng;
+pub mod state;
 
 /// The engine's name and version, as reported by every bridge.
 ///

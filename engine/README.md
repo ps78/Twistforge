@@ -4,7 +4,7 @@ The Rust engine and everything built from it, as one Cargo workspace (root `Carg
 
 | Crate | Builds to | What it is |
 | --- | --- | --- |
-| `core/` (`twistforge-core`) | library | The engine: permutations, the M0 enumeration job, and `protocol.rs`, the JSON every bridge speaks. No web, no threads, no clock. |
+| `core/` (`twistforge-core`) | library | The engine: the geometry compiler, states, notation, Schreier–Sims, and `protocol.rs`, the JSON every bridge speaks. No web, no threads, no clock. |
 | `wasm/` (`twistforge-wasm`) | `cdylib` → WASM | Two exports for the browser worker, `engineInfo()` and `runJob(json, onProgress)`, JSON strings in and out. |
 | `service/` (`twistforge-service`) | binary + Docker image | The solver service (axum): `GET /health`, `POST /solve`, `GET /jobs/{id}/events` (SSE), `DELETE /jobs/{id}`. Internal only: no auth, no published port. |
 | `cli/` (`twistforge`) | binary | `twistforge info`, `twistforge run <request.json \| ->`. Later: table generation and benchmarks. |
@@ -21,6 +21,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ```bash
 cargo fmt --all
+```
+
+```bash
+cargo bench -p twistforge-core
 ```
 
 ```bash
@@ -51,9 +55,40 @@ Try a job without a browser or a server:
 echo '{"kind":"enumerate","generators":[[1,2,3,0],[1,0,2,3]]}' | cargo run -q -p twistforge-cli -- run -
 ```
 
+```bash
+echo '{"kind":"algorithm","puzzle":{"family":"cube","size":3},"moves":"R U R'"'"' U'"'"'"}' | cargo run -q -p twistforge-cli -- run -
+```
+
+## What is in `core/`
+
+Read [docs/m1-plan.md](../docs/m1-plan.md) for how the pieces fit together.
+
+| Module | What it does |
+| --- | --- |
+| `definition.rs`, `cube.rs` | A puzzle definition (solid, axes, cuts, move names) and the N×N×N generator. |
+| `geometry.rs` | Vectors, planes, polygon clipping, rotations, with the tolerances in one place. |
+| `compile.rs` | Definition → compiled puzzle: stickers, pieces, orbits, layer moves, rotations. |
+| `appearance.rs`, `state.rs` | What the puzzle looks like; states, applying moves, "solved" by look. |
+| `notation.rs` | WCA/SiGN parse, print, invert, simplify, metrics. |
+| `group.rs`, `count.rs`, `bigint.rs`, `rng.rs` | Schreier–Sims, state counts, big integers, seeded randomness. |
+| `enumerate.rs`, `perm.rs` | The M0 brute-force enumeration and its permutation type. |
+
+The tests that matter most are `core/tests/group_orders.rs` (every cube size against its
+published number of states) and `core/tests/move_algebra.rs`.
+
 ## The protocol
 
-A request is tagged by `kind` (`{"kind":"enumerate","generators":[[1,0,2]],"maxStates":1000}`).
+A request is tagged by `kind`. There are four:
+
+| `kind` | Request | Result |
+| --- | --- | --- |
+| `enumerate` | `generators`, `maxStates?` | `order`, `distances`, `complete` (M0's bridge check) |
+| `compile` | `puzzle` | the compiled puzzle: `faces`, `stickers`, `pieces`, `orbits`, `axes`, `moves`, `referencePiece`, `notation` |
+| `countStates` | `puzzle`, `visibleSpins?`, `seed?` | `order` and `distinct`, as decimal strings |
+| `algorithm` | `puzzle`, `moves` | `moves`, `simplified`, `inverse`, `metrics`, `simplifiedMetrics`, `solved`, `state` |
+
+A puzzle is named by family: `{"family":"cube","size":3}`, sizes 2 to 10.
+
 A job answers with events tagged by `type`: any number of `progress`
 (`{"type":"progress","depth":3,"nodes":40,"elapsedMs":7}`), then exactly one of `done` (with a
 `result`), `failed` (with a `message`) or `cancelled`. The service sends each as a server-sent

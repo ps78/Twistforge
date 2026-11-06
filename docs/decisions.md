@@ -139,3 +139,67 @@ milestone was small enough that this entry is its record.
   successful build fatal. Every tool call checks `$LASTEXITCODE` instead.
 - **`start.ps1` creates `.env` on first use** with a random 48-hex-digit database password, since the
   password only ever travels inside the Docker network. `.env.example` still documents the rest.
+
+## 2026-11-06 — M1: the engine core for cubes
+
+Built: the geometry compiler, states, appearance, SiGN notation, Schreier–Sims and state counts in
+`engine/core`, three new jobs on the wire, and the bridge-check page running cube counts.
+[m1-plan.md](m1-plan.md) is the plan and the record. The group-order tests pass for every cube
+from 2×2×2 to 10×10×10, and the 3×3×3 count runs through both bridges in CI's smoke tests.
+
+- **Floating point with explicit tolerances, not exact arithmetic.** Points within 1e-6 are one
+  point, polygons under 1e-9 in area are empty, and every match is checked to be a bijection
+  with the axis's order. Why: cube cuts are rational and far inside those bounds, and exact
+  arithmetic for the irrational cuts of M4 can come in behind the same functions if the group
+  orders say it must. The tolerances live in `geometry.rs` only.
+- **Stickers are identified by centroid and normal, pieces by their layer on each axis.** A cell of
+  the cut solid is one slab per axis, so the signature names it. No polyhedron CSG is needed to
+  find pieces; meshes are the renderer's business (M2).
+- **Orientation is a cyclic order of a piece's stickers**, counter-clockwise around its outward
+  direction and starting at the sticker on the lowest-numbered face. The cube lists its faces
+  `U D F B R L` so this is the usual convention (corners and U/D edges by their U/D sticker). A
+  piece whose stickers are not in a cyclic arrangement is a compile error, which rules out the
+  1×1×1; the generator starts at 2.
+- **One-sticker pieces have a spin**, measured in sixtieths of a turn (60 is divisible by every
+  axis order in scope) and reduced to the orbit's own order. It is always compiled and hidden by
+  default; the appearance decides whether it shows. The 3×3×3 "supercube" count
+  (88 580 102 706 155 225 088 000) tests it.
+- **An odd cube's centres are one orbit.** Slice moves are layer moves, and `M` moves centres.
+  "Fixed centres" is therefore a choice of generators, not of model.
+- **States are counted with a reference piece held still** (a corner, chosen by the compiler)
+  rather than with fixed centres. It works the same for odd and even cubes and for every later
+  family, and gives the published figures.
+- **Schreier–Sims is the randomised variant with a fixed full base**, stopping after 64 random
+  elements in a row sift to the identity. It is Monte Carlo (error about 2⁻⁶⁴ if the random
+  elements are near uniform); a deterministic check (Schreier–Todd–Coxeter or a verify pass) is
+  left for when the camera's membership test needs certainty. The tests compare with closed
+  formulas, never with the engine's own output.
+- **Distinct-looking states are `|G| / |G ∩ Y|`**, computed exactly from membership tests and
+  parities when the alike pieces are one-sticker pieces with hidden spin (every cube centre).
+  Other kinds of alike pieces return "not supported" (`distinct: null`) until the builder needs
+  them. Alike pieces must also reach the same sticker places: the two wings of an edge share
+  colours but are mirror images, and counting them as alike made the 4×4×4 fail.
+- **A small big-integer type of our own** (`bigint.rs`) instead of a crate: orders need only
+  multiplying and dividing by small numbers, and printing.
+- **Notation is SiGN**: `2R` one inner layer, `Rw`/`r` and `3Rw`/`3r` blocks, `2-4Rw`/`2-4r`
+  ranges, `M E S` every inner layer (so `M` on a 3×3 is the middle layer), `x y z`. A range
+  without `w` is rejected as ambiguous. Moves keep the name they were written with, so printing
+  gives back what was typed. Simplify merges runs on one axis (they commute) and repeats until
+  stable.
+- **Metrics**: HTM is the outer block turn metric on big cubes (a block holding an outer layer is
+  1, an inner block 2, a rotation 0); QTM counts quarters of that; STM counts every non-rotation;
+  ETM every move.
+- **Wire format**: counts are decimal strings (JSON numbers stop at 2⁵³); coordinates are rounded
+  to 6 decimals; a move lists only the orbits it changes; sticker spins are not sent, since the
+  renderer turns meshes and can add them when pictures need them (M7). `JobResult` and `JobEvent`
+  lost `Eq`, because the compiled puzzle holds floats. The browser compares bridge results as
+  JSON, which both bridges produce with the same serialiser.
+- **Moves are applied along precomputed cycles**, in place. Copying the orbit per move cost 570 ns
+  on a 3×3; walking cycles costs 74 ns. Numbers for compile and count are in m1-plan.md; the
+  10×10×10 count takes about 130 ms natively and 165 ms in WASM, so WASM is near native here.
+- **Benchmarks use `criterion` 0.7 without plots or HTML reports**: the terminal numbers are what
+  is compared.
+- **Windows linking**: the `msvcrt.lib` failure from engine/README.md happened on this machine. The
+  build ran from the Build Tools' `vcvars64.bat`; the Community install still lacks the x64
+  libraries.
+- **Not in M1**: scrambles and the TypeScript runtime (M2), and any family but cubes (M4).

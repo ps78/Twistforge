@@ -1,0 +1,775 @@
+//! The geometry compiler: a [`PuzzleDefinition`] in, a [`CompiledPuzzle`] out.
+//!
+//! The compiled puzzle is the contract (design.md, "The central idea"): stickers, pieces, orbits
+//! and moves, derived once from geometry and consumed by everything else. Nothing in here knows
+//! which family a definition came from.
+//!
+//! The steps, in order (docs/m1-plan.md has the reasoning):
+//!
+//! 1. each face of the solid as a polygon;
+//! 2. stickers: each face polygon cut into the slabs between consecutive cuts of every axis;
+//! 3. pieces: stickers grouped by the layer they lie in on each axis (their *signature*);
+//! 4. layer moves: rotate every sticker of a layer by one step and find where it lands;
+//! 5. orientation: a cyclic order of each piece's stickers, or a spin for one-sticker pieces;
+//! 6. orbits: pieces that layer moves connect.
+
+use std::collections::{HashMap, HashSet};
+use std::f64::consts::TAU;
+use std::fmt;
+
+use crate::definition::{NotationTable, PuzzleDefinition};
+use crate::geometry::{POINT_TOLERANCE, Plane, Polygon, Rotation, Vec3, signed_angle};
+use crate::perm::Permutation;
+
+/// Spins are measured in this many units per full turn. 60 is divisible by 2, 3, 4 and 5, the
+/// orders of every axis in scope, so every spin a turn can cause is a whole number of units.
+pub const SPIN_UNITS: u32 = 60;
+
+/// Half the size of the square each face starts as before it is clipped to the solid. It must
+/// exceed the solid, which for every generator fits inside a ball of radius 2.
+const FACE_SEED_HALF_SIZE: f64 = 16.0;
+
+/// Why a definition does not compile. The message is for a developer or, later, the studio's
+/// explanation of why a mechanism is rejected.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CompileError(pub String);
+
+impl fmt::Display for CompileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CompileError {}
+
+fn error<T>(message: impl Into<String>) -> Result<T, CompileError> {
+    Err(CompileError(message.into()))
+}
+
+/// A compiled puzzle: everything the rest of the engine, and the front end, needs.
+#[derive(Clone, PartialEq, Debug)]
+pub struct CompiledPuzzle {
+    /// The definition's name.
+    pub name: String,
+    /// The faces of the outer solid.
+    pub faces: Vec<Face>,
+    /// Every sticker, indexed by sticker id.
+    pub stickers: Vec<Sticker>,
+    /// Every piece with at least one sticker, indexed by piece id.
+    pub pieces: Vec<Piece>,
+    /// The orbits: sets of positions a piece can reach.
+    pub orbits: Vec<Orbit>,
+    /// The axes, with their cuts sorted from the tip downwards.
+    pub axes: Vec<Axis>,
+    /// One quarter turn (one step of the axis's order) per axis and layer, in axis order and
+    /// then layer order. [`CompiledPuzzle::layer_move`] finds one.
+    pub moves: Vec<LayerMove>,
+    /// The whole-puzzle rotations, as sticker permutations, the identity first. A state that
+    /// shows the solved colours after one of these is solved.
+    pub rotations: Vec<Permutation>,
+    /// A piece whose position and orientation fix the puzzle's orientation in space (a corner of
+    /// a cube). Counting states with it held still counts rotations of the whole puzzle once.
+    pub reference_piece: usize,
+    /// How moves are written.
+    pub notation: NotationTable,
+}
+
+/// A face of the outer solid.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Face {
+    /// Its name, such as `U`.
+    pub name: String,
+    /// Its colour when solved, `#rrggbb`.
+    pub colour: String,
+    /// Its outward unit normal.
+    pub normal: Vec3,
+}
+
+/// A sticker: one piece's share of one face.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Sticker {
+    /// The face it lies on, and whose colour it has when solved.
+    pub face: usize,
+    /// The piece it belongs to.
+    pub piece: usize,
+    /// Its outline, counter-clockwise seen from outside.
+    pub polygon: Polygon,
+    /// Its centroid, which identifies it.
+    pub centroid: Vec3,
+    /// Its outward normal.
+    pub normal: Vec3,
+    /// A unit direction in its plane, from the centroid to the first vertex: the frame in which
+    /// its spin is measured.
+    pub tangent: Vec3,
+}
+
+/// A piece: a cell of the cut solid with at least one sticker.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Piece {
+    /// Its stickers, counter-clockwise around the piece's outward direction, starting with the
+    /// sticker on the lowest-numbered face. Orientation `o` means this list is shifted by `o`.
+    pub stickers: Vec<usize>,
+    /// The layer it lies in on each axis.
+    pub layers: Vec<usize>,
+    /// Its orbit.
+    pub orbit: usize,
+    /// Its index within the orbit's piece list.
+    pub index_in_orbit: usize,
+}
+
+/// An orbit: the positions a piece can reach.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Orbit {
+    /// Its pieces (positions), by piece id, ascending.
+    pub pieces: Vec<usize>,
+    /// Stickers per piece: the same for every piece of an orbit.
+    pub stickers_per_piece: usize,
+    /// How many orientations a piece has here: the sticker count for several stickers, the spin
+    /// order (4 for a cube centre) for one.
+    pub orientations: u32,
+}
+
+/// An axis after compilation.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Axis {
+    /// Its name.
+    pub name: String,
+    /// Its unit direction. Layer 0 is at the tip.
+    pub direction: Vec3,
+    /// Steps per full rotation.
+    pub order: u32,
+    /// The cuts, descending: layer `i` lies between `cuts[i - 1]` and `cuts[i]`.
+    pub cuts: Vec<f64>,
+}
+
+impl Axis {
+    /// The number of layers: one more than the cuts.
+    pub fn layer_count(&self) -> usize {
+        self.cuts.len() + 1
+    }
+}
+
+/// One step of one layer: clockwise by `2π / order`, seen from the axis's tip.
+#[derive(Clone, PartialEq, Debug)]
+pub struct LayerMove {
+    /// The axis.
+    pub axis: usize,
+    /// The layer, counted from the tip.
+    pub layer: usize,
+    /// Where each sticker goes.
+    pub stickers: Permutation,
+    /// How far each sticker turns in its own plane, in [`SPIN_UNITS`] per turn. Zero for
+    /// stickers the move leaves alone.
+    pub spins: Vec<u8>,
+    /// The same move per orbit, on positions and orientations: what states are made of.
+    pub orbits: Vec<OrbitTransform>,
+    /// The orbits the move changes, so applying it can skip the rest.
+    pub touched_orbits: Vec<usize>,
+}
+
+/// What a move does to one orbit: the piece at position `i` goes to position `targets[i]` and
+/// its orientation grows by `twists[i]` (modulo the orbit's orientation count).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct OrbitTransform {
+    /// The destination of each position.
+    pub targets: Vec<u32>,
+    /// The orientation change of each position's piece.
+    pub twists: Vec<u8>,
+    /// The positions the move changes, as cycles (`targets[c[i]] == c[i + 1]`, the last back to
+    /// the first). A position that only twists in place is a cycle of one. Applying a move walks
+    /// these in place, so it allocates nothing.
+    pub cycles: Vec<Vec<u32>>,
+}
+
+impl OrbitTransform {
+    /// A transform from its targets and twists, with its cycles worked out.
+    pub fn new(targets: Vec<u32>, twists: Vec<u8>) -> Self {
+        let mut seen = vec![false; targets.len()];
+        let mut cycles = Vec::new();
+        for start in 0..targets.len() {
+            if seen[start] || (targets[start] as usize == start && twists[start] == 0) {
+                continue;
+            }
+            let mut cycle = Vec::new();
+            let mut p = start;
+            while !seen[p] {
+                seen[p] = true;
+                cycle.push(p as u32);
+                p = targets[p] as usize;
+            }
+            cycles.push(cycle);
+        }
+        Self {
+            targets,
+            twists,
+            cycles,
+        }
+    }
+
+    /// Whether the move leaves this orbit alone.
+    pub fn is_identity(&self) -> bool {
+        self.twists.iter().all(|&t| t == 0)
+            && self
+                .targets
+                .iter()
+                .enumerate()
+                .all(|(i, &t)| t as usize == i)
+    }
+}
+
+impl CompiledPuzzle {
+    /// The quarter turn of `layer` on `axis`.
+    pub fn layer_move(&self, axis: usize, layer: usize) -> &LayerMove {
+        let offset: usize = self.axes[..axis].iter().map(Axis::layer_count).sum();
+        &self.moves[offset + layer]
+    }
+
+    /// The layer moves that leave the reference piece alone. They generate every state of the
+    /// puzzle with its orientation in space held fixed, which is what group orders count.
+    pub fn fixed_reference_moves(&self) -> Vec<&LayerMove> {
+        let reference = &self.pieces[self.reference_piece];
+        self.moves
+            .iter()
+            .filter(|m| reference.layers[m.axis] != m.layer)
+            .collect()
+    }
+}
+
+/// Compiles a definition.
+pub fn compile(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileError> {
+    let axes = compile_axes(definition)?;
+    let faces: Vec<Face> = definition
+        .faces
+        .iter()
+        .map(|f| Face {
+            name: f.name.clone(),
+            colour: f.colour.clone(),
+            normal: f.plane.normal,
+        })
+        .collect();
+    let face_polygons = face_polygons(definition)?;
+
+    // Stickers and their signatures.
+    let mut stickers = Vec::new();
+    let mut signatures: Vec<Vec<usize>> = Vec::new();
+    for (face, polygon) in face_polygons.iter().enumerate() {
+        cut_face(
+            polygon,
+            &axes,
+            0,
+            &mut Vec::new(),
+            &mut |polygon, signature| {
+                let polygon = polygon.deduplicated();
+                let centroid = polygon.centroid();
+                let tangent = (polygon.vertices[0] - centroid).normalized();
+                stickers.push(Sticker {
+                    face,
+                    piece: usize::MAX,
+                    polygon,
+                    centroid,
+                    normal: faces[face].normal,
+                    tangent,
+                });
+                signatures.push(signature.to_vec());
+            },
+        );
+    }
+
+    // Pieces, by signature, in order of first appearance.
+    let mut piece_of_signature: HashMap<Vec<usize>, usize> = HashMap::new();
+    let mut piece_stickers: Vec<Vec<usize>> = Vec::new();
+    let mut piece_layers: Vec<Vec<usize>> = Vec::new();
+    for (id, signature) in signatures.iter().enumerate() {
+        let piece = *piece_of_signature
+            .entry(signature.clone())
+            .or_insert_with(|| {
+                piece_stickers.push(Vec::new());
+                piece_layers.push(signature.clone());
+                piece_stickers.len() - 1
+            });
+        piece_stickers[piece].push(id);
+        stickers[id].piece = piece;
+    }
+    for list in &mut piece_stickers {
+        order_stickers(list, &stickers)?;
+    }
+
+    // Layer moves on stickers.
+    let mut sticker_moves = Vec::new();
+    for (axis_id, axis) in axes.iter().enumerate() {
+        for layer in 0..axis.layer_count() {
+            let (perm, spins) = sticker_move(axis, axis_id, layer, &stickers, &signatures)?;
+            sticker_moves.push((axis_id, layer, perm, spins));
+        }
+    }
+
+    let orbit_of_piece = find_orbits(&piece_stickers, &stickers, &sticker_moves);
+    let orbit_count = orbit_of_piece.iter().max().map_or(0, |&o| o + 1);
+    let mut orbits: Vec<Orbit> = (0..orbit_count)
+        .map(|_| Orbit {
+            pieces: Vec::new(),
+            stickers_per_piece: 0,
+            orientations: 1,
+        })
+        .collect();
+    let mut pieces: Vec<Piece> = Vec::with_capacity(piece_stickers.len());
+    for (id, list) in piece_stickers.into_iter().enumerate() {
+        let orbit = orbit_of_piece[id];
+        let index_in_orbit = orbits[orbit].pieces.len();
+        orbits[orbit].pieces.push(id);
+        if orbits[orbit].stickers_per_piece == 0 {
+            orbits[orbit].stickers_per_piece = list.len();
+        } else if orbits[orbit].stickers_per_piece != list.len() {
+            return error("an orbit holds pieces with different numbers of stickers");
+        }
+        pieces.push(Piece {
+            stickers: list,
+            layers: piece_layers[id].clone(),
+            orbit,
+            index_in_orbit,
+        });
+    }
+
+    // Spin orders of one-sticker orbits: the subgroup of Z_60 the spins generate.
+    let mut spin_gcd = vec![SPIN_UNITS; orbits.len()];
+    for (_, _, _, spins) in &sticker_moves {
+        for (sticker, &spin) in spins.iter().enumerate() {
+            let orbit = pieces[stickers[sticker].piece].orbit;
+            if orbits[orbit].stickers_per_piece == 1 {
+                spin_gcd[orbit] = gcd(spin_gcd[orbit], u32::from(spin));
+            }
+        }
+    }
+    for (orbit, info) in orbits.iter_mut().enumerate() {
+        info.orientations = if info.stickers_per_piece == 1 {
+            SPIN_UNITS / spin_gcd[orbit]
+        } else {
+            info.stickers_per_piece as u32
+        };
+    }
+
+    let mut moves = Vec::with_capacity(sticker_moves.len());
+    for (axis, layer, perm, spins) in sticker_moves {
+        let transforms = orbit_transforms(&perm, &spins, &pieces, &orbits, &stickers, &spin_gcd)?;
+        let order = u64::from(axes[axis].order);
+        if order % perm.order() != 0 {
+            return error(format!(
+                "a turn of layer {layer} of axis {} does not have order {order}",
+                axes[axis].name
+            ));
+        }
+        let touched_orbits = (0..transforms.len())
+            .filter(|&o| !transforms[o].is_identity())
+            .collect();
+        moves.push(LayerMove {
+            axis,
+            layer,
+            stickers: perm,
+            spins,
+            orbits: transforms,
+            touched_orbits,
+        });
+    }
+
+    let reference_piece = reference_piece(&pieces, &orbits)?;
+    let mut puzzle = CompiledPuzzle {
+        name: definition.name.clone(),
+        faces,
+        stickers,
+        pieces,
+        orbits,
+        axes,
+        moves,
+        rotations: Vec::new(),
+        reference_piece,
+        notation: definition.notation.clone(),
+    };
+    puzzle.rotations = whole_rotations(&puzzle);
+    Ok(puzzle)
+}
+
+fn compile_axes(definition: &PuzzleDefinition) -> Result<Vec<Axis>, CompileError> {
+    let mut axes = Vec::with_capacity(definition.axes.len());
+    for axis in &definition.axes {
+        if axis.order < 2 || SPIN_UNITS % axis.order != 0 {
+            return error(format!(
+                "axis {} has order {}; supported orders divide {SPIN_UNITS}",
+                axis.name, axis.order
+            ));
+        }
+        if axis.direction.length() < POINT_TOLERANCE {
+            return error(format!("axis {} has no direction", axis.name));
+        }
+        let mut cuts = axis.cuts.clone();
+        cuts.sort_by(|a, b| b.total_cmp(a));
+        if cuts.windows(2).any(|w| w[0] - w[1] < POINT_TOLERANCE) {
+            return error(format!("axis {} has two cuts in one place", axis.name));
+        }
+        axes.push(Axis {
+            name: axis.name.clone(),
+            direction: axis.direction.normalized(),
+            order: axis.order,
+            cuts,
+        });
+    }
+    Ok(axes)
+}
+
+/// Each face's polygon: a big square in its plane clipped by every other face.
+fn face_polygons(definition: &PuzzleDefinition) -> Result<Vec<Polygon>, CompileError> {
+    let mut polygons = Vec::with_capacity(definition.faces.len());
+    for (i, face) in definition.faces.iter().enumerate() {
+        let mut polygon = Polygon::square_in(&face.plane, FACE_SEED_HALF_SIZE);
+        for (j, other) in definition.faces.iter().enumerate() {
+            if i != j {
+                polygon = polygon.clip(&other.plane);
+            }
+        }
+        if polygon.is_empty() {
+            return error(format!("face {} is not part of the solid", face.name));
+        }
+        polygons.push(polygon.deduplicated());
+    }
+    Ok(polygons)
+}
+
+/// Cuts `polygon` into the slabs of `axes[axis..]`, calling `found` with each non-empty part and
+/// its layer on every axis.
+fn cut_face(
+    polygon: &Polygon,
+    axes: &[Axis],
+    axis: usize,
+    signature: &mut Vec<usize>,
+    found: &mut impl FnMut(&Polygon, &[usize]),
+) {
+    if axis == axes.len() {
+        found(polygon, signature);
+        return;
+    }
+    let a = &axes[axis];
+    for layer in 0..a.layer_count() {
+        let mut part = polygon.clone();
+        if layer > 0 {
+            part = part.clip(&Plane {
+                normal: a.direction,
+                offset: a.cuts[layer - 1],
+            });
+        }
+        if layer < a.cuts.len() {
+            part = part.clip(&Plane {
+                normal: -a.direction,
+                offset: -a.cuts[layer],
+            });
+        }
+        if part.is_empty() {
+            continue;
+        }
+        signature.push(layer);
+        cut_face(&part, axes, axis + 1, signature, found);
+        signature.pop();
+    }
+}
+
+/// Puts a piece's stickers in counter-clockwise order around the piece's outward direction,
+/// starting with the one on the lowest-numbered face. A rotation keeps that cyclic order, so a
+/// turn shifts the list, and the shift is the orientation change.
+fn order_stickers(list: &mut [usize], stickers: &[Sticker]) -> Result<(), CompileError> {
+    if list.len() >= 3 {
+        let outward = list
+            .iter()
+            .fold(Vec3::default(), |acc, &s| acc + stickers[s].normal);
+        if outward.length() < POINT_TOLERANCE {
+            return error(
+                "a piece's stickers face in opposite directions; its orientation is not cyclic",
+            );
+        }
+        let outward = outward.normalized();
+        let u = outward.any_perpendicular();
+        let v = outward.cross(u);
+        let angle = |s: usize| {
+            let n = stickers[s].normal;
+            n.dot(v).atan2(n.dot(u))
+        };
+        list.sort_by(|&a, &b| angle(a).total_cmp(&angle(b)));
+    }
+    let first = (0..list.len())
+        .min_by_key(|&i| (stickers[list[i]].face, list[i]))
+        .unwrap_or(0);
+    list.rotate_left(first);
+    Ok(())
+}
+
+/// One step of one layer as a sticker permutation, with each sticker's spin.
+fn sticker_move(
+    axis: &Axis,
+    axis_id: usize,
+    layer: usize,
+    stickers: &[Sticker],
+    signatures: &[Vec<usize>],
+) -> Result<(Permutation, Vec<u8>), CompileError> {
+    let rotation = Rotation::about(axis.direction, -TAU / f64::from(axis.order));
+    let in_layer: Vec<usize> = (0..stickers.len())
+        .filter(|&s| signatures[s][axis_id] == layer)
+        .collect();
+    let mut images: Vec<u32> = (0..stickers.len() as u32).collect();
+    let mut spins = vec![0u8; stickers.len()];
+    for &s in &in_layer {
+        let centroid = rotation.apply(stickers[s].centroid);
+        let normal = rotation.apply(stickers[s].normal);
+        let Some(&target) = in_layer.iter().find(|&&t| {
+            stickers[t].centroid.close_to(centroid) && stickers[t].normal.close_to(normal)
+        }) else {
+            return error(format!(
+                "turning layer {layer} of axis {} moves a sticker to where there is none: \
+                 the turn is not a symmetry of the cut solid",
+                axis.name
+            ));
+        };
+        images[s] = target as u32;
+        let turned = rotation.apply(stickers[s].tangent);
+        let angle = signed_angle(stickers[target].tangent, turned, stickers[target].normal);
+        let units = angle / TAU * f64::from(SPIN_UNITS);
+        let rounded = units.round();
+        if (units - rounded).abs() > 1e-6 {
+            return error(format!(
+                "a turn of axis {} spins a sticker by a fraction of a unit",
+                axis.name
+            ));
+        }
+        spins[s] = rounded.rem_euclid(f64::from(SPIN_UNITS)) as u8;
+    }
+    let perm = Permutation::from_images(images).map_err(|e| {
+        CompileError(format!(
+            "turning layer {layer} of axis {} sends two stickers to one place ({e})",
+            axis.name
+        ))
+    })?;
+    Ok((perm, spins))
+}
+
+/// Groups pieces into orbits: union-find over "a layer move takes this piece there".
+fn find_orbits(
+    piece_stickers: &[Vec<usize>],
+    stickers: &[Sticker],
+    moves: &[(usize, usize, Permutation, Vec<u8>)],
+) -> Vec<usize> {
+    let mut parent: Vec<usize> = (0..piece_stickers.len()).collect();
+    fn root(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    for (_, _, perm, _) in moves {
+        for (piece, list) in piece_stickers.iter().enumerate() {
+            let target = stickers[perm.images()[list[0]] as usize].piece;
+            let (a, b) = (root(&mut parent, piece), root(&mut parent, target));
+            if a != b {
+                parent[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    // Number orbits in order of their lowest piece.
+    let mut number: HashMap<usize, usize> = HashMap::new();
+    (0..piece_stickers.len())
+        .map(|piece| {
+            let r = root(&mut parent, piece);
+            let next = number.len();
+            *number.entry(r).or_insert(next)
+        })
+        .collect()
+}
+
+/// A sticker move restated per orbit, as position targets and orientation twists.
+fn orbit_transforms(
+    perm: &Permutation,
+    spins: &[u8],
+    pieces: &[Piece],
+    orbits: &[Orbit],
+    stickers: &[Sticker],
+    spin_gcd: &[u32],
+) -> Result<Vec<OrbitTransform>, CompileError> {
+    let mut transforms = Vec::with_capacity(orbits.len());
+    for (orbit_id, orbit) in orbits.iter().enumerate() {
+        let mut targets = Vec::with_capacity(orbit.pieces.len());
+        let mut twists = Vec::with_capacity(orbit.pieces.len());
+        for &piece in &orbit.pieces {
+            let list = &pieces[piece].stickers;
+            let first_image = perm.images()[list[0]] as usize;
+            let target = stickers[first_image].piece;
+            let target_list = &pieces[target].stickers;
+            let shift = target_list
+                .iter()
+                .position(|&s| s == first_image)
+                .expect("a sticker belongs to its piece");
+            let len = list.len();
+            for (i, &s) in list.iter().enumerate() {
+                if perm.images()[s] as usize != target_list[(i + shift) % len] {
+                    return error("a turn breaks a piece apart or mirrors it");
+                }
+            }
+            let twist = if len == 1 {
+                u32::from(spins[list[0]]) / spin_gcd[orbit_id]
+            } else {
+                shift as u32
+            };
+            targets.push(pieces[target].index_in_orbit as u32);
+            twists.push(twist as u8);
+        }
+        transforms.push(OrbitTransform::new(targets, twists));
+    }
+    Ok(transforms)
+}
+
+/// The first piece with the most stickers and more than one orientation: on a cube, a corner.
+fn reference_piece(pieces: &[Piece], orbits: &[Orbit]) -> Result<usize, CompileError> {
+    let most = pieces.iter().map(|p| p.stickers.len()).max().unwrap_or(0);
+    pieces
+        .iter()
+        .position(|p| p.stickers.len() == most && orbits[p.orbit].orientations > 1)
+        .or_else(|| (!pieces.is_empty()).then_some(0))
+        .ok_or_else(|| CompileError("the puzzle has no pieces".into()))
+}
+
+/// The group of whole-puzzle rotations, as sticker permutations: the closure of turning every
+/// layer of each axis at once. The identity comes first.
+fn whole_rotations(puzzle: &CompiledPuzzle) -> Vec<Permutation> {
+    let n = puzzle.stickers.len();
+    let generators: Vec<Permutation> = (0..puzzle.axes.len())
+        .map(|axis| {
+            (0..puzzle.axes[axis].layer_count()).fold(Permutation::identity(n), |acc, layer| {
+                acc.then(&puzzle.layer_move(axis, layer).stickers)
+            })
+        })
+        .collect();
+    let identity = Permutation::identity(n);
+    let mut seen: HashSet<Permutation> = HashSet::from([identity.clone()]);
+    let mut all = vec![identity];
+    let mut next = 0;
+    while next < all.len() {
+        let element = all[next].clone();
+        next += 1;
+        for g in &generators {
+            let child = element.then(g);
+            if seen.insert(child.clone()) {
+                all.push(child);
+            }
+        }
+    }
+    all
+}
+
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cube::cube;
+
+    fn compiled(n: u32) -> CompiledPuzzle {
+        compile(&cube(n).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_cube_has_the_right_number_of_everything() {
+        for n in 2..=6u32 {
+            let p = compiled(n);
+            let n = n as usize;
+            assert_eq!(p.stickers.len(), 6 * n * n, "stickers of {n}");
+            // Pieces on the surface: all cells minus the hidden interior.
+            assert_eq!(p.pieces.len(), n.pow(3) - (n - 2).pow(3), "pieces of {n}");
+            assert_eq!(p.moves.len(), 3 * n);
+            assert_eq!(p.rotations.len(), 24);
+            assert_eq!(p.pieces[p.reference_piece].stickers.len(), 3);
+        }
+    }
+
+    #[test]
+    fn a_3x3_has_corners_edges_and_fixed_centres() {
+        let p = compiled(3);
+        let mut shapes: Vec<(usize, usize, u32)> = p
+            .orbits
+            .iter()
+            .map(|o| (o.pieces.len(), o.stickers_per_piece, o.orientations))
+            .collect();
+        shapes.sort();
+        // Slice moves are layer moves too, so the six centres form one orbit; each has a
+        // quarter-turn spin.
+        assert_eq!(shapes, vec![(6, 1, 4), (8, 3, 3), (12, 2, 2)]);
+    }
+
+    #[test]
+    fn big_cubes_have_the_known_orbits() {
+        // An odd n has one corner orbit, the middle edges plus (n-3)/2 wing orbits, and
+        // (n-1)(n-3)/4 centre orbits of 24 besides the six fixed centres. For n = 7: 1, 3, 6.
+        let p = compiled(7);
+        let corners = p
+            .orbits
+            .iter()
+            .filter(|o| o.stickers_per_piece == 3)
+            .count();
+        let edges = p
+            .orbits
+            .iter()
+            .filter(|o| o.stickers_per_piece == 2)
+            .count();
+        let centres_24 = p
+            .orbits
+            .iter()
+            .filter(|o| o.stickers_per_piece == 1 && o.pieces.len() == 24)
+            .count();
+        assert_eq!((corners, edges, centres_24), (1, 3, 6));
+    }
+
+    #[test]
+    fn every_layer_move_has_order_four() {
+        let p = compiled(4);
+        for m in &p.moves {
+            assert_eq!(m.stickers.order(), 4);
+        }
+    }
+
+    /// How many corners a move twists and how many edges it flips.
+    fn twisted(p: &CompiledPuzzle, m: &LayerMove) -> (usize, usize) {
+        let mut counts = (0, 0);
+        for (orbit, t) in p.orbits.iter().zip(&m.orbits) {
+            let changed = t.twists.iter().filter(|&&x| x != 0).count();
+            match orbit.stickers_per_piece {
+                3 => counts.0 += changed,
+                2 => counts.1 += changed,
+                _ => {}
+            }
+        }
+        counts
+    }
+
+    #[test]
+    fn orientation_follows_the_usual_convention() {
+        let p = compiled(3);
+        assert_eq!(twisted(&p, p.layer_move(0, 0)), (4, 0), "R");
+        assert_eq!(twisted(&p, p.layer_move(1, 0)), (0, 0), "U");
+        assert_eq!(twisted(&p, p.layer_move(2, 0)), (4, 4), "F");
+    }
+
+    #[test]
+    fn a_face_turn_spins_its_centre_by_a_quarter() {
+        let p = compiled(3);
+        let r = p.layer_move(0, 0);
+        let centres = p
+            .orbits
+            .iter()
+            .position(|o| o.stickers_per_piece == 1)
+            .unwrap();
+        let t = &r.orbits[centres];
+        // R moves no centre and spins exactly one (its own) by a quarter.
+        assert!(t.targets.iter().enumerate().all(|(i, &x)| x as usize == i));
+        let spun: Vec<u8> = t.twists.iter().copied().filter(|&x| x != 0).collect();
+        assert!(spun == [1] || spun == [3], "{spun:?}");
+    }
+}

@@ -1,0 +1,74 @@
+//! A puzzle definition: the data a generator produces and the geometry compiler consumes.
+//!
+//! A definition says what the puzzle *is* physically (an outer solid, axes with cut planes) and
+//! how its moves are named. It derives nothing: pieces, stickers and moves are the compiler's job
+//! ([`crate::compile`]). Every family (cube, cuboid, pyraminx, …) is a function that returns one
+//! of these, so no other part of the engine needs to know which family it is looking at.
+
+use crate::geometry::{Plane, Vec3};
+
+/// A whole puzzle, before compilation.
+#[derive(Clone, PartialEq, Debug)]
+pub struct PuzzleDefinition {
+    /// A short human name, such as `3×3×3`.
+    pub name: String,
+    /// The faces of the outer solid, a convex polyhedron. Each face's plane has its normal
+    /// pointing outwards.
+    pub faces: Vec<FaceDefinition>,
+    /// The turning axes.
+    pub axes: Vec<AxisDefinition>,
+    /// How moves are written.
+    pub notation: NotationTable,
+}
+
+/// One face of the outer solid, and the colour its stickers have when solved.
+#[derive(Clone, PartialEq, Debug)]
+pub struct FaceDefinition {
+    /// The face's name, such as `U`.
+    pub name: String,
+    /// The face's plane, normal outwards.
+    pub plane: Plane,
+    /// The colour of its stickers on the solved puzzle, as `#rrggbb`.
+    pub colour: String,
+}
+
+/// A turning axis with its cut planes.
+#[derive(Clone, PartialEq, Debug)]
+pub struct AxisDefinition {
+    /// The axis's name, such as `x`.
+    pub name: String,
+    /// The direction of the axis through the centre. Layer 0 is the layer at the tip of this
+    /// direction, and a positive turn is clockwise as seen from that tip.
+    pub direction: Vec3,
+    /// How many turns make a full rotation: 4 for a cube face, 2 for a cuboid's long face.
+    pub order: u32,
+    /// The cut planes, as signed distances from the centre along `direction`. Any order; the
+    /// compiler sorts them.
+    pub cuts: Vec<f64>,
+}
+
+/// The names of moves, for one notation (WCA/SiGN for cubes).
+///
+/// Every name points at an axis and says from which end of it layers are counted, so the parser
+/// in [`crate::notation`] is the same code for every puzzle that uses this style of notation.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct NotationTable {
+    /// Face turns: `R` turns the outer layer seen from the `R` end, clockwise.
+    pub faces: Vec<NamedTurn>,
+    /// Slice turns: `M` turns every inner layer the way its reference face turns.
+    pub slices: Vec<NamedTurn>,
+    /// Whole-puzzle rotations: `x` turns every layer the way its reference face turns.
+    pub rotations: Vec<NamedTurn>,
+}
+
+/// One name in a [`NotationTable`].
+#[derive(Clone, PartialEq, Debug)]
+pub struct NamedTurn {
+    /// The letter, such as `R` or `x`.
+    pub letter: char,
+    /// The axis it turns.
+    pub axis: usize,
+    /// True when layers are counted from the tip of the axis direction (layer 0 first) and the
+    /// turn is clockwise seen from there; false when counted, and seen, from the other end.
+    pub from_tip: bool,
+}

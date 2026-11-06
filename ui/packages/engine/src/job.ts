@@ -42,13 +42,38 @@ export function nextView(view: JobView, event: JobEvent): JobView {
   }
 }
 
-/** Whether two results are the same answer: the cross-bridge check of M0. */
+/**
+ * Whether two results are the same answer: the cross-bridge check. Both bridges serialise with
+ * the same engine code, so equal answers have equal JSON, key order included.
+ */
 export function sameResult(a: JobResult, b: JobResult): boolean {
-  return (
-    a.kind === b.kind &&
-    a.order === b.order &&
-    a.complete === b.complete &&
-    a.distances.length === b.distances.length &&
-    a.distances.every((count, depth) => count === b.distances[depth])
-  );
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** A one-line summary of a result, for a page that shows any job. */
+export function describeResult(result: JobResult): string {
+  switch (result.kind) {
+    case "enumerate":
+      return `order ${result.order.toLocaleString()}${result.complete ? "" : " (cut short)"} · ${result.distances.length - 1} deep`;
+    case "countStates":
+      return `${approximate(result.distinct ?? result.order)} states`;
+    case "compile":
+      return `${result.name}: ${result.pieces.length} pieces, ${result.stickers.length} stickers, ${result.moves.length} layer moves`;
+    case "algorithm":
+      return `${result.simplified || "nothing"} (${result.simplifiedMetrics.htm} HTM)${result.solved ? " · solved" : ""}`;
+  }
+}
+
+const SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+
+/**
+ * A decimal integer string, short enough to read: exact up to 15 digits, otherwise four
+ * significant figures and a power of ten (`≈ 8.298 × 10³⁴⁷`).
+ */
+export function approximate(digits: string): string {
+  if (digits.length <= 15) {
+    return BigInt(digits).toLocaleString("en-US");
+  }
+  const exponent = [...String(digits.length - 1)].map((d) => SUPERSCRIPTS[Number(d)]).join("");
+  return `≈ ${digits[0]}.${digits.slice(1, 4)} × 10${exponent}`;
 }

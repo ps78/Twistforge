@@ -11,5 +11,13 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+# No plots or HTML reports: the numbers in the terminal are what is compared.
+criterion = { version = "0.7.0", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "engine"
+harness = false
+
 [lints]
 workspace = true

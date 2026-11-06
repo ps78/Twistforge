@@ -7,10 +7,10 @@ conflict.
 
 ## State
 
-**M0 (skeleton) is built** (2026-11-06): the Cargo workspace, the .NET host, the pnpm PWA, Docker
-Compose and CI, with one engine job proven through both bridges. There is no puzzle code yet. The
-next milestone is **M1 (engine core: cubes)**, see
-[docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
+**M0 (skeleton) and M1 (engine core: cubes) are built** (2026-11-06): the three toolchains, both
+bridges, Docker Compose and CI; then the geometry compiler, states, notation and Schreier–Sims for
+N×N×N, with the group-order tests passing for 2…10 ([docs/m1-plan.md](docs/m1-plan.md)). The
+next milestone is **M2 (play a cube)**, see [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
 Do not settle one silently. Record the outcome in [docs/decisions.md](docs/decisions.md).
 
 Each toolchain's folder README has its commands: [engine/](engine/README.md),

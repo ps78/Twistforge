@@ -85,6 +85,20 @@ async fn a_job_streams_to_its_result_and_the_stream_ends() {
 }
 
 #[tokio::test]
+async fn a_cube_is_counted_through_the_service() {
+    let app = app();
+    let id = start(
+        &app,
+        json!({"kind": "countStates", "puzzle": {"family": "cube", "size": 3}}),
+    )
+    .await;
+    let events = events(&app, &id).await;
+    let (name, last) = events.last().unwrap();
+    assert_eq!(name, "done");
+    assert_eq!(last["result"]["distinct"], "43252003274489856000");
+}
+
+#[tokio::test]
 async fn an_invalid_job_fails_through_the_stream() {
     let app = app();
     let id = start(&app, json!({"kind": "enumerate", "generators": []})).await;

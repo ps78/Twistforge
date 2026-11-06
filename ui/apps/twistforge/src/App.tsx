@@ -1,10 +1,20 @@
-// The M0 page: proves that the engine answers through both bridges, and that the answers agree.
+// The bridge-check page: proves that the engine answers through both bridges, and that the answers
+// agree. Since M1 it also counts cube states, the compiler's oracle, in the browser and on the server.
 
 import { useEffect, useRef, useState } from "react";
-import { nextView, sameResult, type EngineInfo, type JobHandle, type JobRunner, type JobView } from "@twistforge/engine";
+import {
+  describeResult,
+  nextView,
+  sameResult,
+  type EngineInfo,
+  type JobHandle,
+  type JobRequest,
+  type JobRunner,
+  type JobView,
+} from "@twistforge/engine";
 import { browserEngineInfo, runInBrowser } from "./engine/browserRunner";
 import { runOnServer } from "./engine/serverRunner";
-import { SAMPLES, symmetricGroup } from "./samples";
+import { DEFAULT_SAMPLE, SAMPLES } from "./samples";
 
 interface Health {
   solver: { reachable: boolean; engine: EngineInfo | null };
@@ -14,7 +24,7 @@ interface Health {
 export function App() {
   const [browserInfo, setBrowserInfo] = useState<EngineInfo | string>("loading…");
   const [health, setHealth] = useState<Health | string>("loading…");
-  const [sample, setSample] = useState<number>(SAMPLES[1].n);
+  const [sampleId, setSampleId] = useState<string>(DEFAULT_SAMPLE.id);
   const [browserJob, setBrowserJob] = useState<JobView>({ status: "idle" });
   const [serverJob, setServerJob] = useState<JobView>({ status: "idle" });
 
@@ -25,6 +35,7 @@ export function App() {
       .then(setHealth, (error: unknown) => setHealth(`host unreachable (${String(error)})`));
   }, []);
 
+  const sample = SAMPLES.find((s) => s.id === sampleId) ?? DEFAULT_SAMPLE;
   const both = browserJob.status === "done" && serverJob.status === "done";
 
   return (
@@ -63,22 +74,23 @@ export function App() {
         <h2>Bridge check</h2>
         <p className="hint">
           The same request runs through both bridges: the WASM engine in a worker, and the browser → host → solver
-          service. It enumerates a symmetric group breadth first; both answers must agree, down to how many elements lie
-          at each depth.
+          service. A symmetric group is enumerated breadth first, and both answers must agree down to how many elements
+          lie at each depth. A cube's states are counted by Schreier–Sims on its compiled moves, and must match the
+          published figure.
         </p>
         <label className="sample">
-          Group{" "}
-          <select value={sample} onChange={(e) => setSample(Number(e.target.value))}>
+          Job{" "}
+          <select value={sampleId} onChange={(e) => setSampleId(e.target.value)}>
             {SAMPLES.map((s) => (
-              <option key={s.n} value={s.n}>
+              <option key={s.id} value={s.id}>
                 {s.label}
               </option>
             ))}
           </select>
         </label>
         <div className="bridges">
-          <Bridge title="In the browser" runner={runInBrowser} sample={sample} view={browserJob} onView={setBrowserJob} />
-          <Bridge title="On the server" runner={runOnServer} sample={sample} view={serverJob} onView={setServerJob} />
+          <Bridge title="In the browser" runner={runInBrowser} request={sample.request} view={browserJob} onView={setBrowserJob} />
+          <Bridge title="On the server" runner={runOnServer} request={sample.request} view={serverJob} onView={setServerJob} />
         </div>
         {both && (
           <p className={sameResult(browserJob.result, serverJob.result) ? "verdict ok" : "verdict bad"}>
@@ -95,17 +107,17 @@ export function App() {
 interface BridgeProps {
   title: string;
   runner: JobRunner;
-  sample: number;
+  request: JobRequest;
   view: JobView;
   onView: (update: (view: JobView) => JobView) => void;
 }
 
-function Bridge({ title, runner, sample, view, onView }: BridgeProps) {
+function Bridge({ title, runner, request, view, onView }: BridgeProps) {
   const job = useRef<JobHandle | null>(null);
 
   const start = () => {
     onView(() => ({ status: "running" }));
-    const handle = runner(symmetricGroup(sample), (progress) => onView((v) => nextView(v, progress)));
+    const handle = runner(request, (progress) => onView((v) => nextView(v, progress)));
     job.current = handle;
     void handle.done.then((event) => {
       onView((v) => nextView(v, event));
@@ -131,8 +143,9 @@ function Bridge({ title, runner, sample, view, onView }: BridgeProps) {
         {view.status === "running" && (progress ? `depth ${progress.depth} · ${progress.nodes.toLocaleString()} states · ${progress.elapsedMs} ms` : "starting…")}
         {view.status === "done" && (
           <>
-            order <strong>{view.result.order.toLocaleString()}</strong>
-            {view.result.complete ? "" : " (cut short)"} · {view.result.distances.length - 1} deep
+            <strong className="result" title={view.result.kind === "countStates" ? (view.result.distinct ?? view.result.order) : undefined}>
+              {describeResult(view.result)}
+            </strong>
             {progress && ` · ${progress.elapsedMs} ms`}
           </>
         )}
