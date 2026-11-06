@@ -33,7 +33,10 @@ export function App() {
           </a>
         </nav>
       </header>
-      {page === "play" ? <PlayPage /> : <StatusPage />}
+      {/* The Play page stays mounted, only hidden, so its puzzle, moves and solution survive a visit
+          to the Status page. The view ignores a zero-sized stage, so hiding it costs nothing. */}
+      <PlayPage active={page === "play"} />
+      {page === "status" && <StatusPage />}
     </div>
   );
 }

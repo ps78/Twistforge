@@ -325,3 +325,20 @@ big cubes is not built; see the last points.
   handle is invalid." Plain progress works piped or not.
 - This is the Docker run the M3 entry said was missing: the stack builds and reports healthy.
 
+---
+
+## 2026-11-06 — Play UI: panel-only scroll, scramble from here, Play keeps its state
+
+- **On wide screens the window never scrolls.** The shell is `100dvh` and the Play grid row is
+  `minmax(0, 1fr)`, so a long panel scrolls inside itself and the 3D view stays where it is. The
+  Status page scrolls inside its own box the same way. Narrow screens still stack and scroll as a
+  page.
+- **Scramble starts from the current state.** It no longer resets the view first. The page keeps
+  every move as a list of turns from the solved state (the solved check and the solver read that),
+  so the earlier scramble and the moves made since are folded into the scramble list and the new
+  moves are added after them. Reset is the way back to solved. A random-state scramble applied to
+  a fixed state is still a uniformly random state.
+- **Play stays mounted while Status shows**, hidden with `hidden`, instead of unmounting. Position,
+  moves, solution and the typed text survive a visit to Status. Its keys are ignored while hidden
+  (`active`), and the view skips a zero-sized stage, so nothing resizes or draws. Status still
+  mounts fresh each visit, since it re-runs its checks.

@@ -48,6 +48,26 @@ main.status {
   flex-direction: column;
 }
 
+/* A hidden page (Play stays mounted behind Status) must beat the display its own class sets. */
+.app [hidden] {
+  display: none;
+}
+
+/* Wide screens: the window never scrolls. The puzzle stays put and only the panel (or the Status
+   page) scrolls inside its own box. Narrow screens stack the two and scroll as a page. */
+@media (min-width: 761px) {
+  .app {
+    height: 100dvh;
+    min-height: 0;
+  }
+  main.status {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    overflow-y: auto;
+  }
+}
+
 .bar {
   display: flex;
   align-items: center;
@@ -215,6 +235,8 @@ button:disabled {
   flex: 1;
   display: grid;
   grid-template-columns: 1fr 330px;
+  /* A row that may shrink below its content, so a long panel scrolls instead of growing the page. */
+  grid-template-rows: minmax(0, 1fr);
   min-height: 0;
 }
 
@@ -336,6 +358,9 @@ button:disabled {
   .play {
     grid-template-columns: 1fr;
     grid-template-rows: minmax(320px, 62dvh) auto;
+  }
+  .stage {
+    min-height: 320px;
   }
   .panel {
     border-left: none;

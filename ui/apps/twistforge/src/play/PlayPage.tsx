@@ -71,7 +71,11 @@ const ANIMATE_UP_TO = 60;
 /** A jump through a solution plays in about this long. */
 const JUMP_MS = 1200;
 
-export function PlayPage() {
+/**
+ * `active` is false while another page is showing: this page stays mounted to keep its state, so
+ * it must leave the keyboard alone then.
+ */
+export function PlayPage({ active }: { active: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<PuzzleView | null>(null);
   const [size, setSize] = useState(() => stored(SIZE_KEY, 3, (n) => n >= 2 && n <= 10));
@@ -93,8 +97,8 @@ export function PlayPage() {
       ? solutionStep(history.done, solution.base, solution.entries, sameEntry)
       : null;
   // Handlers registered once (keys, the view's callback, the player) read the latest values here.
-  const latest = useRef({ puzzle, history, spec, scramble, solution, step });
-  latest.current = { puzzle, history, spec, scramble, solution, step };
+  const latest = useRef({ puzzle, history, spec, scramble, solution, step, active });
+  latest.current = { puzzle, history, spec, scramble, solution, step, active };
 
   // The view lives as long as the page.
   useEffect(() => {
@@ -198,14 +202,17 @@ export function PlayPage() {
     try {
       // The solver worker: a random-state scramble solves a random state, with its tables.
       const result = await solver.result({ kind: "scramble", puzzle: spec, seed: randomSeed() }, "scramble");
-      if (latest.current.spec.size !== spec.size) return;
+      const now = latest.current;
+      if (now.spec.size !== spec.size) return;
       const entries = result.turns.map(entry);
-      view.current?.reset();
+      // Scramble from where the puzzle is: no reset. Everything stays a list of turns from the
+      // solved state (that is what the solved check and the solver read), so the earlier scramble
+      // and the moves made since are folded into the scramble, and the new moves follow them.
       view.current?.playAll(
         entries.map((e) => e.turn),
         SCRAMBLE_MS,
       );
-      setScramble(entries);
+      setScramble([...now.scramble, ...now.history.done, ...entries]);
       setHistory(emptyHistory());
       setSolution(null);
       setPlaying(false);
@@ -303,6 +310,7 @@ export function PlayPage() {
   // Ctrl+Shift+Z redoes. Typing in a field is left alone.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (!latest.current.active) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
       const key = event.key.toLowerCase();
@@ -338,7 +346,7 @@ export function PlayPage() {
         : "Not solved";
 
   return (
-    <main className="play">
+    <main className="play" hidden={!active}>
       <div className="stage" ref={host} aria-label={puzzle ? `${puzzle.name} cube, drag a sticker to turn` : "Loading"} />
       <aside className="panel">
         <div className="row sizes" role="group" aria-label="Cube size">
@@ -422,7 +430,7 @@ export function PlayPage() {
         {scrambled && (
           <section>
             <h3>Scramble</h3>
-            <p className="moves">{scramble.map((e) => e.text).join(" ")}</p>
+            <p className="moves">{scramble.map((e) => e.text ?? "…").join(" ")}</p>
           </section>
         )}
         <section>
