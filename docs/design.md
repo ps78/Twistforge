@@ -1,0 +1,444 @@
+# Twistforge — high-level design
+
+**Status: plan, 2026-11-06. No code yet.** This is the map for the whole project, not a
+specification of any one part. Every milestone below gets its own `docs/<area>-plan.md` once it is
+about to start. Decisions taken along the way go into [decisions.md](decisions.md).
+
+**What it is.** A workshop for twisty puzzles: the Rubik's Cube and its relatives, treated as one
+general family instead of a list of special cases. You can **play** any puzzle in a realistic 3D
+view, **solve** it (fast, or optimally where that is feasible), **scan** a physical puzzle with the
+camera and have it solved, and **build** new variants in a studio: reshape the outer surface,
+project images onto it, and later design whole new mechanisms and print them.
+
+---
+
+## Table of contents
+
+- [Scope](#scope)
+- [Principles](#principles)
+- [The central idea: one puzzle model for everything](#the-central-idea-one-puzzle-model-for-everything)
+- [Architecture](#architecture)
+- [Components](#components)
+  - [1. Puzzle engine](#1-puzzle-engine)
+  - [2. Efficient solver](#2-efficient-solver)
+  - [3. Optimal solver](#3-optimal-solver)
+  - [4. 3D visualization and play](#4-3d-visualization-and-play)
+  - [5. Camera scan](#5-camera-scan)
+  - [6. Builder studio](#6-builder-studio)
+  - [7. Optional: new mechanisms and 3D printing](#7-optional-new-mechanisms-and-3d-printing)
+- [Technology stack](#technology-stack)
+- [Repository layout](#repository-layout)
+- [Testing strategy](#testing-strategy)
+- [Milestones](#milestones)
+- [Risks](#risks)
+- [Open decisions](#open-decisions)
+- [Prior art](#prior-art)
+
+---
+
+## Scope
+
+| Family | Range | Notes |
+| --- | --- | --- |
+| Cubes | 2×2×2 … 10×10×10 | Odd sizes have fixed centres, even sizes do not. |
+| Cuboids | n×m×k, n, m, k ∈ {2…10} | A face that is not square turns only 180°. Shape-shifting (a 90° turn that leaves the cuboid's outline) is out of scope. |
+| Pyraminx | 3 layers (classic) and up: Master (4), Professor (5), … | Tips are trivial pieces but are part of the state. |
+| Megaminx | Kilominx (2), Megaminx (3), Master Kilominx (4), Gigaminx (5), … Teraminx (7) | Even sizes have no fixed centres. |
+| Bandaged cubes | Any of the above with pieces fused together | Read as **bandaged** (fused pieces block some turns), see [open decisions](#open-decisions). |
+| Builder variants | Any of the above with a new outer shape or images | Same mechanism, new appearance. |
+| New mechanisms | Optional | User-defined cut planes and axes. |
+
+**Out of scope for now:** jumbling puzzles (turns by non-symmetry angles, Helicopter Cube and
+similar), shape-shifting puzzles (Square-1), sliding puzzles, and anything that is not a rotation
+of rigid pieces around fixed axes.
+
+## Principles
+
+1. **One model, many puzzles.** A puzzle is *data*: a solid, a set of cutting planes and the turns
+   allowed around each axis. Every family above is a generator of that data, not a code path. A
+   feature that works on "the 3×3" but not on the model is a special case. Special cases are
+   allowed only as accelerators, see the solvers.
+2. **What is solved is decided by what is visible.** Two pieces that look the same can swap without
+   the puzzle looking any less solved: the centres of a 4×4, any piece of a plain-colour shape mod.
+   A centre whose rotation shows (a picture cube) is unsolved when it is turned. So "solved" is a
+   *set* of states, and appearance defines it. The builder changes appearance, so the builder
+   changes what the solver must reach.
+3. **Correct first, short second, optimal where it is affordable.** Every puzzle gets a solver that
+   always finishes. Shorter solutions come from specialised methods layered on top. Optimal
+   solutions are offered only where they can be had in reasonable time, and the app says which
+   kind of solution it is showing.
+4. **The browser does the work.** Playing, scrambling, efficient solving and camera recognition all
+   run on the device, in workers. The server exists for what a phone cannot hold: the multi-GB
+   pruning tables of an optimal 3×3 solver, and storing designs. No camera image ever leaves the
+   device.
+5. **Realistic means physical.** Pieces have thickness, bevels, gaps and plastic material. Stickers
+   are inset tiles, not painted triangles. Turns animate like a real puzzle. Realism is a quality
+   bar for the renderer, not a late polish pass.
+6. **Every milestone is usable on its own.** First a 3×3 you can play and solve, then the families
+   widen, then camera and builder.
+
+## The central idea: one puzzle model for everything
+
+```
+  Puzzle generator          Geometry compiler                  Compiled puzzle (the contract)
+  (cube n, cuboid n×m×k,    ───────────────────▶   pieces · stickers · orbits · moves as
+   pyraminx n, megaminx n,   cut the solid by        permutations + orientation deltas ·
+   bandage, custom)          the planes, find        axes/angles for animation ·
+                             pieces, derive moves    indistinguishability (what "solved" means)
+                                                                    │
+           ┌──────────────────────┬──────────────────────┬──────────┴─────────┬──────────────────┐
+           ▼                      ▼                      ▼                    ▼                  ▼
+      State & notation      Efficient solver       Optimal solver        Renderer          Camera scan
+      (apply, invert,       (generic + specialised) (tables + IDA*)      (meshes, turns,   (sticker layout
+       parse, scramble)                                                  drag → move)       → state)
+```
+
+**Definition.** A puzzle is:
+
+- an **outer solid**: a convex polyhedron (cube, box, tetrahedron, dodecahedron) to begin with, any
+  closed mesh in the builder;
+- a set of **axes**, each with an order (4 for a cube face, 3 for a tetrahedron vertex, 5 for a
+  dodecahedron face, 2 for the long face of a cuboid) and a list of **cut planes** perpendicular to
+  it at given offsets;
+- optional **bandages**: groups of pieces fused together.
+
+**Compilation** cuts the solid by every plane. The resulting cells are the **pieces**, and their
+outer faces are the **stickers**. Rotating each layer of each axis by one step gives each **move**
+as a permutation of stickers. From that come pieces, their **orientations**, and **orbits** (the
+sets of positions a piece can reach: corners, edges, the several centre orbits of a big cube).
+Generic moves come out of this for free. So do rotations of the whole puzzle, slice moves, and the
+wide moves of big cubes.
+
+**State** is per orbit: a permutation of the pieces in it plus an orientation for each. A move is a
+precomputed transform on that state. This is the representation every solver searches.
+
+**Group theory** comes for free once moves are permutations. Schreier–Sims gives the size of the
+reachable state space, which is the best test of the compiler there is (see
+[testing](#testing-strategy)). It also gives a **membership test** ("can this state be reached at
+all?"), which is how a camera scan or a hand-entered state is checked. And it gives a fallback
+solver that always works, though its solutions are long.
+
+**Bandaged puzzles are not groups.** Whether a move is legal depends on the state, since a fused
+block may straddle a cut. The model carries a legality check per move. Solvers that assume a group
+(Schreier–Sims, commutators) do not apply, and bandaged puzzles get search-based solving instead,
+see [risks](#risks).
+
+## Architecture
+
+```
+┌──────────────────────────── Browser (PWA, also on the phone) ────────────────────────────┐
+│                                                                                           │
+│  React UI ── Play ── Solve ── Scan ── Studio                                              │
+│     │                                                                                     │
+│     ├── Renderer (Three.js, main thread)     ◀── compiled puzzle (JSON)                   │
+│     ├── Puzzle runtime (TS: apply moves,          ▲                                       │
+│     │   notation, undo; tiny, no search)          │                                       │
+│     ├── Engine worker ── engine as WASM: compile, scramble, efficient solve, 2×2 optimal  │
+│     ├── Scan worker ──── frame analysis, colour classification                            │
+│     └── Geometry worker ─ CSG (manifold-3d): piece meshes, bevels, shape mods, STL export │
+│                                                                                           │
+└───────────────────────────────────────────┬───────────────────────────────────────────────┘
+                                            │ HTTPS, same origin, /api
+┌───────────────────────────────────────────▼───────────────────────────────────────────────┐
+│  ASP.NET Core host: serves the PWA + /api                                                 │
+│     ├── Optimal solver service (native engine, pruning tables memory-mapped from disk)    │
+│     └── Designs (saved puzzles, studio projects): PostgreSQL, later                       │
+└───────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+**The compiled puzzle is the contract.** The engine produces it, and every other part consumes it.
+The front end never re-derives geometry or permutations. It only applies the permutations it was
+given, which is a few lines of TypeScript and keeps animation and undo free of interop calls. The
+engine is the single source of truth for what a puzzle *is*.
+
+**One engine, two places.** The engine is written once (see
+[technology stack](#technology-stack)). It is built natively for the server and the CLI, and as
+WebAssembly for the browser. MultiSudoku already proves this pattern with its `src/Wasm`.
+
+## Components
+
+### 1. Puzzle engine
+
+- **Generators** for each family: `Cube(n)`, `Cuboid(n,m,k)`, `Pyraminx(n)`, `Megaminx(n)`,
+  `Bandaged(puzzle, groups)`, `Custom(definition)`.
+- **Geometry compiler**: plane arrangement → pieces/stickers/orbits/moves, as described above. It
+  uses exact or tolerance-controlled arithmetic: megaminx and pyraminx cut planes are irrational, so
+  sticker identity must not depend on floating-point luck.
+- **State**: orbit permutations + orientations, a compact encoding for hashing and tables, and
+  equality *up to indistinguishable pieces* (principle 2).
+- **Notation**: WCA/SiGN for cubes and cuboids (`R U' 2Rw2 3-5u`), WCA Pyraminx and Megaminx
+  notation, and a generic `axis:layer:amount` notation for custom puzzles. Parse, print, invert,
+  simplify (cancel `R R'`, merge `R R` → `R2`).
+- **Metrics**: HTM, QTM, STM, ETM, counted per solution.
+- **Scrambles**: random-state scrambles (a uniformly random reachable state, solved, then
+  inverted) where a solver makes that cheap: 2×2, 3×3, Pyraminx. Random-move scrambles of
+  WCA-style length for the rest.
+
+### 2. Efficient solver
+
+Two layers, so that every puzzle can be solved and the common ones are solved well.
+
+**Generic (any group puzzle, including user-built mechanisms).** A **commutator solver**: from the
+compiled moves it searches automatically for short sequences that cycle three pieces of one orbit
+(or twist two) and leave everything else alone. These are commutators `[A, B]` and conjugates. It
+then solves the puzzle orbit by orbit, the way blindfolded solvers do. The solutions are long
+(hundreds of moves on big puzzles) but always found, in milliseconds to seconds. The library of
+cycles is found once per puzzle definition and cached. Schreier–Sims is the last resort, useful
+mainly as a correctness reference.
+
+**Specialised (shorter solutions for the named families):**
+
+| Puzzle | Method | Expected length |
+| --- | --- | --- |
+| 2×2×2 | Optimal from a full distance table (3.67 M states, a few MB) | ≤ 11 HTM |
+| 3×3×3 | Kociemba two-phase | ~20–22 HTM in milliseconds |
+| N×N×N, N ≥ 4 | Reduction: centres → edge pairing → 3×3 two-phase, plus parity fixes | grows with N |
+| Cuboids | Reduction to the matching cube where one exists, else phase search with small tables | |
+| Pyraminx | Optimal from a full table (933 120 states without tips) | ≤ 11 + tips |
+| Megaminx family | Phase-based IDA* (block building) with small pruning tables, commutators for the last pieces | |
+| Bandaged | IDA* / bidirectional BFS over legal moves, see [risks](#risks) | |
+
+A specialised solver is an accelerator: it must produce a solution the generic checker confirms,
+and if it cannot handle a state the generic solver takes over.
+
+### 3. Optimal solver
+
+Optimal solutions (in HTM, with QTM as an option) for the puzzles where that is affordable:
+
+- **2×2×2, Pyraminx, small cuboids (2×2×3, 2×3×3, …)**: full breadth-first distance tables,
+  in the browser, instant.
+- **3×3×3**: IDA* with large pruning tables, Korf-style or a modern variant (the H48 family used by
+  nissy). This is the hard one. God's number is 20, and a typical random state is optimally 17–18
+  moves. Good tables take **1–several GB** and minutes to hours to generate once. They are
+  memory-mapped by the server, and the solve runs multithreaded there. Target: a typical random
+  state in **seconds**, the rare 20-movers in a minute or so, on a desktop-class machine. Whether
+  this target holds on modest hardware (a Raspberry Pi) is the first thing to measure.
+- **Everything else**: not offered. 4×4×4 optimal solving is not tractable. The UI says "efficient"
+  or "optimal" explicitly, never just "solution".
+
+Solves are jobs, not requests: started, progress-streamed (current search depth), cancellable.
+
+### 4. 3D visualization and play
+
+- **Renderer**: Three.js with physically-based materials: plastic body with a light clearcoat,
+  glossy stickers, image-based lighting from an HDR environment, soft shadows, ambient occlusion.
+  Each piece is a real solid from the CSG step. It has rounded edges, visible gaps, and stickers as
+  slightly inset rounded tiles. A stickerless (tiled) look is an option.
+- **Scale**: a 10×10×10 has 488 visible pieces, and a Teraminx several hundred more. Each piece is merged into
+  one mesh with shared materials, with level of detail on bevel tessellation and a draw-call budget
+  that is measured, not hoped for.
+- **Turning**: a move rotates its layer's pieces about the axis with a physical easing curve. Moves
+  queue, and the speed is adjustable: slow for teaching, fast for scrambles.
+- **Interaction**: orbit, zoom, rotate the whole puzzle. **Drag on a sticker to turn.** The general
+  rule is: for each axis whose layers contain the touched point, compute the direction that point
+  would travel if the layer turned, then pick the axis and layer that best match the drag. This
+  needs no per-puzzle code and works the same for cubes, pyraminx, megaminx and custom puzzles.
+  Keyboard notation input, undo/redo, reset.
+- **Solve playback**: step forward/back through a solution with the current move highlighted,
+  scrub, play/pause, and show the algorithm text alongside. The same player animates scrambles.
+- **Play modes**: free play, timed solve (inspection + timer), and "follow the solution".
+
+### 5. Camera scan
+
+Read a physical puzzle's state through the device camera, then hand it to the solver. All of it
+runs on the device (principle 4). MultiSudoku's `docs/ar-plan.md` is the reference for the camera
+plumbing: `getUserMedia`, frame capture into a worker, the HTTPS needed for a phone on the LAN.
+
+1. **Guided capture** (first version): the screen overlays the expected sticker grid of one face,
+   taken from the compiled puzzle's sticker layout. The user holds that face into it, the app
+   samples each cell's colour, and the next face is prompted, with the orientation shown so the
+   scan order is never ambiguous.
+2. **Colour classification**: convert to a perceptual colour space (CIELAB). Normalise the white
+   balance using the colours already seen. Then assign colours to stickers as an **assignment
+   problem** under the constraint that each colour appears exactly as often as the puzzle says. Six
+   colours on a cube are forgiving. Twelve on a megaminx (two greens, two yellows) are not, which is
+   why the counts constraint matters.
+3. **Validation**: map stickers to pieces through the compiled puzzle and check that the state is
+   reachable (membership test). If it is not, rank stickers by classification confidence, highlight
+   the doubtful ones, and let the user tap to correct.
+4. **Later**: detection without the overlay (locate the face and its grid in the frame), and live
+   tracking of a puzzle being turned.
+
+Cubes and cuboids come first, then pyraminx and megaminx. Shape mods and picture cubes are out of
+scope for scanning until the guided version is solid.
+
+### 6. Builder studio
+
+Create new versions of the existing mechanisms. The mechanism (the cuts and axes) stays fixed, and
+the appearance changes.
+
+- **Outer surface remodeling**: replace the outer solid with another shape: a sphere, an extruded
+  silhouette, a sculpted or imported mesh (STL/OBJ/glTF). Each piece is intersected with the new
+  shell by CSG. This covers the mirror-cube and fisher/axis family of shape mods. **Offsetting the
+  cut planes** relative to the shell gives ghost-cube style puzzles, where the pieces have different
+  sizes.
+- **Image projection**: put images onto the surface with a planar (per face), box, cylindrical or
+  spherical projection, positioned and scaled in the studio. This produces UV coordinates per
+  sticker.
+- **Appearance → solved state**: after any change the studio recomputes which pieces are
+  indistinguishable and which orientations are visible (principle 2). A picture on a centre makes
+  its rotation matter, and a single-colour shell makes position recognisable only by shape. The
+  solver reads this, so a builder puzzle is solved properly, not just to "colours match".
+- **Projects**: saved locally first, then on the server. Shareable as a link that encodes the
+  definition. Rendered with the same realistic renderer, so what you build is what you play.
+
+### 7. Optional: new mechanisms and 3D printing
+
+- **New mechanisms**: the studio edits the definition itself: add axes in any direction, choose
+  their order, place cut planes, add bandages. The compiler and the generic commutator solver
+  already handle any definition that is a group. The studio checks that each axis's turns are
+  symmetries of what they cut, since otherwise the puzzle would jumble or block, and explains the
+  rejection.
+- **3D-printable pieces**: export each piece as a closed solid (STL/3MF) with print-ready
+  tolerances. The hard part is the **internal mechanism**: a core with spindles, and pieces whose
+  hidden parts interlock along spherical tracks so the puzzle holds together while turning. The
+  plan is to begin with designs that use a printable core and screws, the way puzzle modders do,
+  and to generate the interlocking feet and tracks from the cut geometry. This is research-grade
+  and stays last.
+
+## Technology stack
+
+Chosen to match the owner's other projects (SabaiThai, MultiSudoku), so their infrastructure and
+conventions port over.
+
+| Layer | Choice | Why |
+| --- | --- | --- |
+| Engine + solvers | **C# / .NET 10**, built natively *and* to WebAssembly | Owner's main language. Native speed on the server for the optimal solver. MultiSudoku already ships the WASM build pattern. See open decision 1. |
+| Front end | **React + TypeScript + Vite**, pnpm workspace, installable PWA | Same as the other projects. |
+| 3D | **Three.js** (possibly via react-three-fiber) | PBR, shadows and environment lighting off the shelf. MultiSudoku hand-writes WebGL, which is fine for cells but not for realistic plastic. |
+| CSG / meshes | **manifold-3d** (WASM) | Robust boolean operations for pieces, shape mods and printable STL output. |
+| Camera | `getUserMedia` + a worker, no ML at first | Classical colour work is enough for guided capture. |
+| Server | **ASP.NET Core** minimal APIs, serves the PWA same-origin | Hosts the optimal solver and, later, saved designs. |
+| Storage | IndexedDB on the device; **PostgreSQL** + EF Core on the server when designs need syncing | |
+| Hosting | Docker Compose; the Pi + Cloudflare Tunnel shape of the other projects, or a VPS | Depends on what the optimal 3×3 tables need, see open decision 3. |
+| CI | GitHub Actions: build, test, typecheck | |
+
+## Repository layout
+
+Proposed, mirroring MultiSudoku:
+
+```
+Twistforge/
+├── AGENTS.md                 working notes for coding agents
+├── README.md
+├── Directory.Build.props     shared C# settings (net10.0, nullable)
+├── Twistforge.sln
+├── docs/
+│   ├── design.md             this file
+│   └── decisions.md          append-only decision log
+├── src/
+│   ├── Engine/               model, geometry compiler, state, notation, group theory
+│   ├── Solvers/              generic commutator solver, specialised solvers, optimal (IDA* + tables)
+│   ├── Wasm/                 Engine + Solvers exported to JavaScript
+│   ├── Api.Host/             ASP.NET host: PWA, /api, optimal solve jobs
+│   └── Cli/                  table generation, benchmarks, batch solving
+├── tests/
+│   ├── Engine.Tests/
+│   └── Solvers.Tests/
+├── ui/                       pnpm workspace
+│   ├── apps/twistforge/      the PWA: Play, Solve, Scan, Studio
+│   └── packages/
+│       ├── runtime/          compiled-puzzle types, apply moves, notation (TS side)
+│       ├── render/           Three.js renderer, animation, drag → move
+│       ├── geometry/         manifold-3d meshing, bevels, shape mods, export
+│       └── scan/             camera capture, colour classification
+└── tools/                    experiments and one-off scripts
+```
+
+## Testing strategy
+
+The geometry compiler is the foundation, and it has a very strong oracle: **the known sizes of the
+puzzles' state spaces.** Compute the reachable group order with Schreier–Sims and compare it with
+the published figures. For example, 2×2×2 has 3 674 160 states, 3×3×3 has
+43 252 003 274 489 856 000, and Pyraminx has 933 120 without its tips. For the bigger puzzles,
+compare with the figures that count indistinguishable centres as identical. A wrong cut, a missed
+orientation or a wrong move shows up as a wrong number.
+
+Further:
+
+- **Move algebra**: every move has the order its axis says (`R⁴ = id`, a megaminx face `⁵`), known
+  identities hold (the sexy move has order 6), and `inverse(A)·A = id`.
+- **Solvers**: property tests over many random scrambles: the solution, applied to the scramble,
+  reaches a solved state *as defined by appearance*. The length is recorded and regressions are
+  flagged. Optimal solvers are checked against the published distance distributions for the 2×2
+  and against known-depth positions (superflip = 20) for the 3×3.
+- **Notation**: parse/print round-trips, inversion, simplification.
+- **Scan**: classification tested on a stored set of real photos (with their correct states) under
+  varied lighting. That set grows with every misread found in use.
+- **Renderer**: drag → move mapping as a pure function, unit-tested per family. Visual checks by
+  screenshot, not snapshot diffs.
+
+## Milestones
+
+Each one ships something usable.
+
+| # | Milestone | Delivers |
+| --- | --- | --- |
+| **M0** | Skeleton | Solution, pnpm workspace, CI, empty PWA served by the host. |
+| **M1** | Engine core: cubes | Geometry compiler, state, moves, notation for N×N×N. Group-order tests pass for 2…10. |
+| **M2** | Play a cube | Three.js renderer at the realism bar, drag-to-turn, animation, scramble, undo. 2×2 … 10×10. |
+| **M3** | Solve a cube | Generic commutator solver; 2×2 optimal; 3×3 two-phase; solution playback. Then N×N reduction. |
+| **M4** | All families | Cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes in engine, renderer and solvers. |
+| **M5** | Optimal 3×3 | Table generation (CLI), server solve jobs with progress and cancel; measure on target hardware. |
+| **M6** | Camera scan | Guided capture, colour classification, validation, correction UI — cubes first. |
+| **M7** | Builder studio | Shape mods, cut-plane offsets, image projection, appearance-derived solved state, projects. |
+| **M8** | *(optional)* Mechanisms + printing | Custom axes/cuts, mechanism validation, printable piece export. |
+
+M1→M3 is the critical path. M4–M7 can largely be built in parallel once the compiled-puzzle
+contract is stable.
+
+## Risks
+
+- **The geometry compiler is the foundation of everything.** Floating-point cuts on
+  megaminx/pyraminx geometry can split or merge stickers incorrectly. Mitigations: exact or
+  tolerance-checked arithmetic, and the group-order oracle in CI from day one.
+- **Optimal 3×3 on modest hardware.** Good pruning tables need more RAM than a Pi comfortably
+  offers. To measure early (M5 spike): solve time per table size, on the dev machine and on the
+  candidate host.
+- **Bandaged puzzles.** They are not groups, so the generic commutator solver and the membership
+  test do not apply, and some bandaged configurations are hard even for search. Plan: search-based
+  solving within a time budget, with a clear "no solution found in time" outcome. Restrict the
+  supported bandages if needed.
+- **WASM download size and speed.** A .NET WASM bundle costs megabytes and runs slower than native.
+  Mitigation: load it lazily in a worker, compile ahead of time, and fall back to the server where
+  the browser is too slow. Measure against a plain TypeScript engine before committing (open
+  decision 1).
+- **Big-puzzle rendering on phones.** Several hundred beveled pieces can exceed a mobile GPU budget.
+  Mitigation: level of detail, merged geometry, measured budgets per device class.
+- **Camera colour accuracy.** Real lighting confuses red/orange and the two megaminx greens.
+  Mitigation: the counts-constrained assignment, white balance from the scan itself, and a
+  correction UI that is quick to use.
+- **3D-printable mechanisms** are genuinely hard. They are optional and last, and are not allowed
+  to shape earlier milestones.
+
+## Open decisions
+
+1. **Engine language.** Recommended: C# built natively and to WASM. One engine, the owner's
+   language, native speed where the optimal solver needs it. Alternatives:
+   **TypeScript** (one language end to end, no interop, slower search) and **Rust → WASM** (fastest
+   in the browser, a new language). Decide after an M1 spike that runs the 2×2 BFS in each
+   candidate.
+2. **"Banded cubes"** is read as *bandaged cubes* (fused pieces). If it means something else, for
+   example cubes with coloured bands as an appearance, that is a builder-studio feature instead.
+3. **Hosting.** The Pi + tunnel like the other projects, or a VPS. Depends on the optimal-solver
+   measurements (M5).
+4. **Accounts.** Not needed until designs sync to a server. The one-time-code login from
+   MultiSudoku/SabaiThai would port over when it is.
+5. **License and public visibility** of the repository (it starts private).
+6. **Dependencies on prior art.** Reimplement, or depend on existing libraries (see below). Licenses
+   must be checked before any dependency is taken.
+
+## Prior art
+
+Worth studying before each component. Inclusion here is not a decision to depend on any of them.
+
+- **cubing.js / Twizzle**: a TypeScript twisty-puzzle library with a general "puzzle geometry"
+  description very close to the model above. The closest existing reference for M1/M2.
+- **Kociemba's two-phase algorithm**, and **min2phase** (a fast implementation): the 3×3 efficient
+  solver.
+- **Korf (1997)**, "Finding optimal solutions to Rubik's Cube using pattern databases", and the
+  **H48** solver in *nissy*: the 3×3 optimal solver.
+- **Schreier–Sims** (e.g. as in GAP): group orders and membership.
+- **WCA regulations**: notation and scramble conventions.
+- Puzzle-modding practice (shape mods, ghost cubes, 3D-printed designs) for the studio and
+  printing.
