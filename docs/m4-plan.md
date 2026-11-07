@@ -1,11 +1,14 @@
-# M4 plan — all families (so far: every Pyraminx and Megaminx)
+# M4 plan — all families (so far: every Pyraminx and Megaminx, the octahedra and icosahedra)
 
-**Status: 2026-11-07, two slices built.** Milestone M4 of [design.md](design.md#milestones) is "all
+**Status: 2026-11-07, three slices built.** Milestone M4 of [design.md](design.md#milestones) is "all
 families": cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes. The first slice (2026-11-06)
 was the classic **Pyraminx** and the classic **Megaminx**, through the engine, both bridges, the
 renderer and the solvers. The second ([below](#second-slice-every-size-2026-11-07)) is every size
 of both: the **Pyraminx from 3 to 10 layers** and the **Megaminx, Gigaminx, Teraminx and
-Petaminx** (3, 5, 7, 9). Cuboids and bandaged cubes are still to come (see the end).
+Petaminx** (3, 5, 7, 9). The third ([below](#third-slice-the-octahedra-and-icosahedra-2026-11-07))
+adds the two Platonic solids that were missing, the **octahedron** and the **icosahedron**, each
+turned about its faces and about its vertices; the octahedra are solved, the icosahedra not yet.
+Cuboids and bandaged cubes are still to come.
 
 The point of the slice is the one the design is built on: neither family has a code path outside
 its generator. Each is a few dozen lines that *describe* a solid, axes and cuts; the compiler,
@@ -246,4 +249,161 @@ inner slice and was recorded as `2R'`.
   `3R` one layer and `2-4R` a range. There is no settled notation for these puzzles to follow.
 - Solutions are long (commutators only, about four turns per sticker on the Petaminx). A reduction
   solver, like the cubes' missing true N×N reduction, would shorten them.
+- **Not verified:** a real phone, Docker Compose, CI.
+
+## Third slice: the octahedra and icosahedra (2026-11-07)
+
+The tetrahedron, cube and dodecahedron had their puzzles; this slice adds the other two Platonic
+solids, each turned **about its faces and about its vertices**: four families, every one a
+generator of a few dozen lines, as before.
+
+| Family | Generator | Sizes | Classic | Largest |
+| --- | --- | --- | --- | --- |
+| Face-turning octahedron | `octahedron::face_octahedron` | 2 … 10 | 2 the Skewb Diamond, 3 the FTO | 10: 800 stickers, 686 pieces |
+| Vertex-turning octahedron | `octahedron::vertex_octahedron` | 3, 5, 7, 9 | 3 Trajber's Octahedron | 9: 488 stickers, 386 pieces |
+| Face-turning icosahedron | `icosahedron::face_icosahedron` | 2 … 5 | | 5: 980 stickers, 722 pieces |
+| Vertex-turning icosahedron | `icosahedron::vertex_icosahedron` | 2 … 9 | | 9: 1 220 stickers, 962 pieces |
+
+Each is in the protocol (`faceOctahedron`, `vertexOctahedron`, `faceIcosahedron`,
+`vertexIcosahedron`), in the Play page's picker and in the bridge check's samples. The renderer and
+drag-to-turn took them unchanged.
+
+### The geometry
+
+- **Face-turning octahedron.** Four axes of order 3 through opposite faces, the distance between
+  two opposite faces cut into `n` equal slabs. An octahedron is a tetrahedron with its corners cut
+  off at the middle of its edges, so these are the Pyraminx's cuts and every face shows the same
+  grid of `n²` triangles. The faces are named as an FTO's (`U F BR BL` round the top, `D B L R`
+  opposite), `BR` and `BL` typed `G` and `H`, the Megaminx's letters for them.
+- **Vertex-turning octahedron.** Three axes of order 4: a cube's mechanism, cut at
+  `±c·R·(1 − 2k/n)` with `c = n/(3n − 4)`. On a face, the three axes' cuts are lines parallel to
+  its edges; this `c` spaces them evenly, the triangle in the middle of the face included, keeps
+  every one of the cube's outer pieces on the surface (its corners become the face centres) and
+  lets no three lines meet in a point. Equal slabs between the vertices (`c = 1`) shrink the face
+  centres to points (Jaap Scherphuis's "corner-turning octahedron"). **Even sizes are rejected**:
+  their middle cut contains four of the solid's edges, so every piece would show one sticker.
+  Letters, slices and rotations are the cube's.
+- **Face-turning icosahedron.** Ten axes of order 3. Along a face axis the vertices lie in rings at
+  1, φ⁻³, −φ⁻³, −1 of the inradius, as along a dodecahedron's face axis, and the Megaminx's rule
+  carries over with its reason: cut `j` crosses the edges from the face to the second ring at
+  `j · 3 cos 72° / n` of their length, always below a half. At a half, the three edge neighbours'
+  cuts meet at the middles of the face's edges and the middle edges vanish; deeper, the cuts
+  cross into pieces no grid has. Even sizes add a cut through the centre. The six faces that touch
+  `U` at a vertex only have no usual names and get `A C E I J K`, their opposites `M N O P Q S`.
+- **Vertex-turning icosahedron.** The Megaminx's six axes and letters (an icosahedron's vertices
+  are a dodecahedron's face normals; `megaminx::axes_and_turns` is shared). Measured as the
+  fraction `t` of the way from a vertex down to its five neighbours, a cut makes a puzzle only for
+  `2/3 < t < 1`: above, it passes above the centres of the faces round the vertex, the caps never
+  overlap and everything but the tips is one piece; below, it cuts the neighbours off their tips.
+  Inside, every depth gives the Megaminx's pieces on the dual solid (62, 242, 542, 962 for 3, 5,
+  7, 9). The cuts are `t = 2/3 + 2j/(3(n + 1))`; even sizes add the centre cut and count it as
+  half a step. Spacing every size in `k + 1` steps put the 8-layer puzzle's first cut at
+  `t = 3/4`, where two vertices' cuts and the centre cut cross a face in one point and a sticker
+  vanishes: 1 100 stickers instead of 1 160.
+- **Colours.** The octahedra have eight. The icosahedra have twenty in ten pairs: each face axis
+  of the face-turning puzzle has a hue, a darker shade on one face and a lighter one opposite.
+  Opposite faces never touch, so no two faces that meet are the same hue.
+
+`tests/polyhedra.rs` nudges every cut of every size by 0.3 % both ways and requires the same
+stickers and pieces: no cut rule may leave a coincidence. The face-turning octahedron is left out
+on purpose: its triangular grid has three lines through every grid point, which is what makes an
+FTO's nine triangles.
+
+### The oracle
+
+There is no published closed formula for any of these families past their classic size, so each
+has one derived orbit by orbit, the way Gottlieb's are, and checked against the compiled count for
+every size offered (`tests/group_orders.rs`). Where a figure is published it is matched too (Jaap
+Scherphuis's tables: the Skewb Diamond's 138 240, the FTO's 31 408 133 379 194 880 000 000 and
+Trajber's Octahedron's 40 503 019 070 029 824 000).
+
+- **Face-turning octahedron**: corners 6!/2 · 2⁵ (a turn's rotation about a corner is a half
+  turn, so corners show two of four orientations); `n − 2` orbits of 12 edge pieces that never
+  flip, 12!/2; orbits of 12 centres, three alike on each of four faces, 12!/3!⁴; for `n` not a
+  multiple of 3, two orbits of four on-axis centres, 4!/2; the 12 rotations counted once.
+- **Vertex-turning octahedron**: the odd cube's count with what shows changed. Corners (the face
+  centres) 8!, no twist; middle edges 12!·2¹¹, parity tied to the corners'; the vertex pieces
+  (the cube's middle centres) show their quarter turns, 4⁶/2; wings 24!; centres three alike on
+  each face, 24!/3!⁸.
+- **Face-turning icosahedron**: corners 12!/2 · 5¹¹; middle edges 30!/2 · 2²⁹ for odd `n`; wing
+  orbits 60!/2 (the two on an edge look alike but sit mirrored); centre orbits, three alike on
+  each face, 60!/3!²⁰; the 20 face centres hold the frame for `n = 3` (they move only with the
+  middle slab) and otherwise move as pieces, 20!/2, with the 60 rotations counted once. The orbit
+  counts per size are read off the faces' grids (10, 16, 37, 49 stickers a face).
+- **Vertex-turning icosahedron**: face centres 20!/2; middle edges, `m − 1` wing orbits and
+  `m(m − 1)` centre orbits with `m = ⌊n/2⌋`; tips 5¹² for odd `n` (they never move, and the rest
+  of the group is perfect, so every twist occurs), 12!/2 · 5¹² / 60 for even `n`. At 3 that is the
+  Megaminx's count with the corners' 3¹⁹ hidden and the centres' 5¹² shown.
+
+### The solver
+
+The octahedra are solved by the generic commutator solver, and needed one change; the icosahedra
+are not solved yet.
+
+- **The parity stage works in stages.** The FTO's corners and the 4-layer FTO's two sets of four
+  on-axis centres have no pure 3-cycle of the forms the library finds, so they are *rigid*, and
+  the parity stage searched their product: 11 520 corner arrangements times 144, about 20 s a
+  solve. It now places the rigid orbits in turn (`place_rigid` in `solve/mod.rs`), each search
+  using only the moves that leave the orbits already placed alone (an FTO's inner slices never
+  touch its corners). Where an orbit cannot be placed that way it is searched together with the
+  next ones, and where even all the rest cannot, everything at once, as before. A puzzle with at
+  most one rigid orbit (every cube, Pyraminx and Megaminx) runs the same search as before.
+- **The icosahedra say at once that they are out of reach.** Their five-sticker pieces (the
+  face-turning puzzle's corners, the vertex-turning puzzle's tips) show their twist and get no
+  pure 3-cycle or lone twist from either search, and neither do several of the face-turning
+  puzzle's 60-piece orbits: with ten axes, two turns' footprints almost never meet in a single
+  piece. A breadth-first search over 12!·5¹¹ or 5¹² arrangements cannot work, so the parity stage
+  now estimates the rigid orbits' arrangements first and, past eight times its limit, returns
+  `OutOfReach`, which the solver reports as *unavailable* ("this puzzle needs a stronger solver
+  than commutators"), instead of failing after 10 to 40 s of search. The 3-cycle library is still
+  built first (0.1 s to 24 s natively, the vertex-turning 8 the slowest). Tried and dropped:
+  commutators `[x, y]` as building blocks of the second search, which found one more orbit on one
+  size and made the build several times slower.
+
+### Measurements
+
+Native release build, three random-move scrambles each
+(`cargo test --release -p twistforge-core --test polyhedra -- --include-ignored --nocapture`).
+
+| Puzzle | Turns, mean | Turns, max | First solve | All three |
+| --- | --- | --- | --- | --- |
+| Skewb Diamond (face, 2) | 42 | 51 | 2 ms | 2 ms |
+| FTO (face, 3) | 125 | 136 | 13 ms | 16 ms |
+| Face-turning octahedron 4 | 196 | 202 | 0.17 s | 0.26 s |
+| Face-turning octahedron 5 | 377 | 387 | 73 ms | 0.18 s |
+| Face-turning octahedron 6 | 611 | 624 | 0.10 s | 0.12 s |
+| Face-turning octahedron 7 | 844 | 856 | 0.16 s | 0.17 s |
+| Face-turning octahedron 8 | 1 164 | 1 189 | 0.26 s | 0.27 s |
+| Face-turning octahedron 9 | 1 469 | 1 510 | 0.44 s | 0.49 s |
+| Face-turning octahedron 10 | 1 865 | 1 888 | 0.70 s | 0.86 s |
+| Trajber's Octahedron (vertex, 3) | 123 | 147 | 31 ms | 36 ms |
+| Vertex-turning octahedron 5 | 365 | 402 | 1 s | 3 s |
+| Vertex-turning octahedron 7 | 742 | 781 | 8 s | 12 s |
+| Vertex-turning octahedron 9 | 1 265 | 1 301 | 0.8 s | 5 s |
+
+Before the staged parity stage, the face-turning octahedra from 4 layers took 2 to 43 s a solve.
+The vertex-turning octahedra spend their time in the parity stage too: their vertex pieces show
+their quarter turns and are searched together with every wing orbit's parity, one to a few
+seconds a solve. Every other family's solutions are unchanged (the Megaminx's 564 turns mean, the
+Petaminx's 4 195).
+
+In the browser (the app's own pane, WASM): the FTO scrambled, solved in 107 moves and jumped
+to "Solved in 107 moves"; Trajber's Octahedron and the face-turning icosahedra of 3 and 5 layers
+drew as expected, and a key turned a 5-layer cap; the vertex-turning icosahedron scrambled and
+Solve answered "Could not solve: … this puzzle needs a stronger solver than commutators". The
+5-layer face-turning icosahedron's slivers (0.024 thick) make the view's bevels and gaps finer
+on every piece, since the style follows the thinnest piece: its seams are hairlines.
+
+Counting states takes under 0.2 s for every octahedron, 0.5 s for the 5-layer face-turning
+icosahedron and 1.1 s for the 9-layer vertex-turning one.
+
+### Still not done
+
+- **Solving the icosahedra.** They need pure 3-cycles of longer forms (commutators whose halves
+  are themselves short pure-ish sequences, found by a deeper search), and, for the vertex-turning
+  puzzles' tips, pure twists, which no commutator gives: a twist macro (turn the tip's cap, then
+  solve everything else by 3-cycles) and a linear solve over ℤ₅ for the twists that remain. The
+  other families' solvers are unaffected.
+- Even vertex-turning octahedra (every piece one sticker) and the corner-turning octahedron with
+  equal slabs (its face centres are points) are not offered.
 - **Not verified:** a real phone, Docker Compose, CI.

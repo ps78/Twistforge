@@ -24,12 +24,18 @@ type Family = PuzzleSpec["family"];
 /**
  * The puzzles on offer: per family, the sizes the engine makes (layers per axis; 3 is the classic
  * Pyraminx and Megaminx). A Megaminx has an odd number of layers: 3, the Gigaminx 5, the Teraminx
- * 7, the Petaminx 9.
+ * 7, the Petaminx 9. The octahedra and icosahedra turn about their faces or their vertices: 2 is
+ * the Skewb Diamond and 3 the FTO, the vertex-turning octahedron is a cube's mechanism (odd sizes
+ * only, 3 is Trajber's), and the vertex-turning icosahedron a Megaminx's.
  */
 const FAMILIES: readonly { family: Family; label: string; sizes: readonly number[] }[] = [
   { family: "cube", label: "Cube", sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10] },
   { family: "pyraminx", label: "Pyraminx", sizes: [3, 4, 5, 6, 7, 8, 9, 10] },
   { family: "megaminx", label: "Megaminx", sizes: [3, 5, 7, 9] },
+  { family: "faceOctahedron", label: "Octahedron · faces", sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10] },
+  { family: "vertexOctahedron", label: "Octahedron · vertices", sizes: [3, 5, 7, 9] },
+  { family: "faceIcosahedron", label: "Icosahedron · faces", sizes: [2, 3, 4, 5] },
+  { family: "vertexIcosahedron", label: "Icosahedron · vertices", sizes: [2, 3, 4, 5, 6, 7, 8, 9] },
 ];
 const offered = (family: string, size: number) =>
   FAMILIES.some((f) => f.family === family && f.sizes.includes(size));
@@ -41,6 +47,10 @@ const EXAMPLES: Record<PuzzleSpec["family"], string> = {
   cube: "R U R' U'",
   pyraminx: "R U' L' r",
   megaminx: "R++ D-- U",
+  faceOctahedron: "U F' G H",
+  vertexOctahedron: "R U R' U'",
+  faceIcosahedron: "U F' A K'",
+  vertexIcosahedron: "R++ D-- U",
 };
 const SPEED_KEY = "twistforge.play.speed";
 
@@ -128,6 +138,10 @@ export function PlayPage({ active }: { active: boolean }) {
     cube: 3,
     pyraminx: 3,
     megaminx: 3,
+    faceOctahedron: 3,
+    vertexOctahedron: 3,
+    faceIcosahedron: 3,
+    vertexIcosahedron: 3,
     [spec.family]: spec.size,
   });
   const choose = (next: PuzzleSpec) => {

@@ -46,6 +46,10 @@ export const SAMPLES: readonly Sample[] = [
   { id: "pyraminx", label: "Pyraminx · count its states", request: countOf({ family: "pyraminx", size: 3 }) },
   { id: "megaminx", label: "Megaminx · count its states", request: countOf({ family: "megaminx", size: 3 }) },
   { id: "petaminx", label: "Petaminx · count its states", request: countOf({ family: "megaminx", size: 9 }) },
+  { id: "fto", label: "FTO · count its states", request: countOf({ family: "faceOctahedron", size: 3 }) },
+  { id: "trajber", label: "Trajber's Octahedron · count its states", request: countOf({ family: "vertexOctahedron", size: 3 }) },
+  { id: "icosahedron", label: "Face-turning icosahedron 3 · count its states", request: countOf({ family: "faceIcosahedron", size: 3 }) },
+  { id: "vertexIcosahedron", label: "Vertex-turning icosahedron 9 · count its states", request: countOf({ family: "vertexIcosahedron", size: 9 }) },
   {
     id: "solve2",
     label: "2×2×2 · solve optimally",

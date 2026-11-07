@@ -22,8 +22,10 @@ use crate::cube;
 use crate::definition::NamedTurn;
 use crate::enumerate::{self, EnumerateError, Progress};
 use crate::group::DEFAULT_SEED;
+use crate::icosahedron;
 use crate::megaminx;
 use crate::notation::{self, Move, Turn};
+use crate::octahedron;
 use crate::perm::Permutation;
 use crate::pyraminx;
 use crate::scramble;
@@ -76,6 +78,27 @@ pub enum PuzzleSpec {
     },
     /// The Megaminx, `size` layers per face axis: 3 (the classic), 5, 7 or 9.
     Megaminx {
+        /// Layers per axis.
+        size: u32,
+    },
+    /// The face-turning octahedron, `size` layers per face axis from 2 (the Skewb Diamond) and 3
+    /// (the FTO) to 10.
+    FaceOctahedron {
+        /// Layers per axis.
+        size: u32,
+    },
+    /// The vertex-turning octahedron, `size` layers per vertex axis: 3 (Trajber's), 5, 7 or 9.
+    VertexOctahedron {
+        /// Layers per axis.
+        size: u32,
+    },
+    /// The face-turning icosahedron, `size` layers per face axis, from 2 to 5.
+    FaceIcosahedron {
+        /// Layers per axis.
+        size: u32,
+    },
+    /// The vertex-turning icosahedron, `size` layers per vertex axis, from 2 to 9.
+    VertexIcosahedron {
         /// Layers per axis.
         size: u32,
     },
@@ -804,6 +827,18 @@ fn compile_spec(spec: &PuzzleSpec) -> Result<Rc<CompiledPuzzle>, JobError> {
         PuzzleSpec::Cube { size } => cube::cube(*size).map_err(JobError::Invalid)?,
         PuzzleSpec::Pyraminx { size } => pyraminx::pyraminx(*size).map_err(JobError::Invalid)?,
         PuzzleSpec::Megaminx { size } => megaminx::megaminx(*size).map_err(JobError::Invalid)?,
+        PuzzleSpec::FaceOctahedron { size } => {
+            octahedron::face_octahedron(*size).map_err(JobError::Invalid)?
+        }
+        PuzzleSpec::VertexOctahedron { size } => {
+            octahedron::vertex_octahedron(*size).map_err(JobError::Invalid)?
+        }
+        PuzzleSpec::FaceIcosahedron { size } => {
+            icosahedron::face_icosahedron(*size).map_err(JobError::Invalid)?
+        }
+        PuzzleSpec::VertexIcosahedron { size } => {
+            icosahedron::vertex_icosahedron(*size).map_err(JobError::Invalid)?
+        }
     };
     let puzzle = Rc::new(
         compiler::compile(&definition).map_err(|e| JobError::Invalid(format!("compile: {e}")))?,
@@ -1283,6 +1318,58 @@ mod tests {
             json!({"kind": "scramble", "puzzle": {"family": "cube", "size": 3}}),
             json!({"kind": "scramble", "puzzle": {"family": "cube", "size": 3}, "seed": 1,
                    "length": 10_001}),
+        ] {
+            let event = run_job_json(&request.to_string(), keep_going);
+            assert!(
+                matches!(event, JobEvent::Failed { .. }),
+                "{request} gave {event:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_octahedra_and_icosahedra_go_through_the_protocol() {
+        let fto =
+            done(json!({"kind": "compile", "puzzle": {"family": "faceOctahedron", "size": 3}}));
+        assert_eq!(fto["name"], "Face-Turning Octahedron");
+        assert_eq!(fto["stickers"].as_array().unwrap().len(), 72);
+        assert_eq!(fto["faces"].as_array().unwrap().len(), 8);
+        assert_eq!(fto["axes"][0]["order"], 3);
+        let trajber = done(json!({
+            "kind": "compile", "puzzle": {"family": "vertexOctahedron", "size": 3}
+        }));
+        assert_eq!(trajber["name"], "Trajber's Octahedron");
+        assert_eq!(trajber["axes"][0]["order"], 4);
+        let face = done(json!({
+            "kind": "compile", "puzzle": {"family": "faceIcosahedron", "size": 3}
+        }));
+        assert_eq!(face["faces"].as_array().unwrap().len(), 20);
+        assert_eq!(face["axes"].as_array().unwrap().len(), 10);
+        let vertex = done(json!({
+            "kind": "compile", "puzzle": {"family": "vertexIcosahedron", "size": 3}
+        }));
+        assert_eq!(vertex["axes"].as_array().unwrap().len(), 6);
+        assert_eq!(vertex["axes"][0]["order"], 5);
+        // The FTO's own face names, BR and BL typed G and H.
+        let a = done(json!({
+            "kind": "algorithm", "puzzle": {"family": "faceOctahedron", "size": 3},
+            "moves": "U F' G H"
+        }));
+        assert_eq!(a["moves"], "U F' G H");
+        // The octahedra are solved by commutators.
+        let solved = done(json!({
+            "kind": "solve", "puzzle": {"family": "faceOctahedron", "size": 3}, "moves": "U F' G"
+        }));
+        assert_eq!(solved["method"], "commutator");
+        for request in [
+            json!({"kind": "compile", "puzzle": {"family": "faceOctahedron", "size": 1}}),
+            json!({"kind": "compile", "puzzle": {"family": "faceOctahedron", "size": 11}}),
+            json!({"kind": "compile", "puzzle": {"family": "vertexOctahedron", "size": 4}}),
+            json!({"kind": "compile", "puzzle": {"family": "faceIcosahedron", "size": 6}}),
+            json!({"kind": "compile", "puzzle": {"family": "vertexIcosahedron", "size": 10}}),
+            // No solver reaches the icosahedra yet, and the job says so.
+            json!({"kind": "solve", "puzzle": {"family": "vertexIcosahedron", "size": 3},
+                   "moves": "R U"}),
         ] {
             let event = run_job_json(&request.to_string(), keep_going);
             assert!(

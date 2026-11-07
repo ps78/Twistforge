@@ -81,11 +81,19 @@ describe("every family's pieces", () => {
       { family: "pyraminx", size: 10 },
       { family: "megaminx", size: 3 },
       { family: "megaminx", size: 9 },
+      { family: "faceOctahedron", size: 3 },
+      { family: "faceOctahedron", size: 10 },
+      { family: "vertexOctahedron", size: 9 },
+      { family: "faceIcosahedron", size: 5 },
+      { family: "vertexIcosahedron", size: 2 },
+      { family: "vertexIcosahedron", size: 9 },
     ] as const) {
       const p = compileSync(spec);
       // Pieces differ in size (a Megaminx's centre is a thin wedge); the style follows the smallest.
+      // The thinnest of all are the bigger icosahedra's slivers (0.024 on the 5-layer
+      // face-turning one), where ten or six axes' cuts cross at shallow angles.
       const width = Math.min(...p.pieces.map((piece) => cellWidth(piece.cell)));
-      expect(width).toBeGreaterThan(0.05);
+      expect(width).toBeGreaterThan(0.02);
       const style = styleFor(width, p.pieces.length);
       for (const [index, piece] of p.pieces.entries()) {
         const where = `${spec.family} ${spec.size} piece ${index}`;

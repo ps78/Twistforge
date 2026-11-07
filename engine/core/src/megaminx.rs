@@ -39,7 +39,7 @@ const COS_72: f64 = 0.309_016_994_374_947_45;
 
 /// The face ring each face belongs to.
 #[derive(Clone, Copy)]
-enum Ring {
+pub(crate) enum Ring {
     Top,
     Upper,
     Lower,
@@ -52,7 +52,7 @@ enum Ring {
 /// The letters are for typing, not for meaning: `U D F B R L` and six more. Opposite faces share
 /// an axis, so they are listed by the axis that has them: the six upper faces first, each
 /// followed (in the second table) by its opposite.
-const FACES: [(char, &str, Ring, f64, &str); 12] = [
+pub(crate) const FACES: [(char, &str, Ring, f64, &str); 12] = [
     ('U', "U", Ring::Top, 0.0, "#ffffff"),
     ('F', "F", Ring::Upper, 0.0, "#009b48"),
     ('R', "R", Ring::Upper, 72.0, "#b71234"),
@@ -69,7 +69,7 @@ const FACES: [(char, &str, Ring, f64, &str); 12] = [
 
 /// The outward unit normal of a face: a vertex of the icosahedron, which is the dodecahedron's
 /// dual. The rings lie at `±1/√5` and have radius `2/√5`.
-fn normal(ring: Ring, azimuth: f64) -> Vec3 {
+pub(crate) fn normal(ring: Ring, azimuth: f64) -> Vec3 {
     let (y, h) = match ring {
         Ring::Top => return Vec3::new(0.0, 1.0, 0.0),
         Ring::Bottom => return Vec3::new(0.0, -1.0, 0.0),
@@ -137,7 +137,8 @@ pub fn megaminx(n: u32) -> Result<PuzzleDefinition, String> {
     }
     if n % 2 == 0 {
         return Err(format!(
-            "a Megaminx has an odd number of layers (3, 5, 7, …), not {n}: an even one needs              cuts through its face centres, which cuts parallel to the faces cannot make"
+            "a Megaminx has an odd number of layers (3, 5, 7, …), not {n}: an even one needs \
+             cuts through its face centres, which cuts parallel to the faces cannot make"
         ));
     }
     let faces = FACES
@@ -148,16 +149,36 @@ pub fn megaminx(n: u32) -> Result<PuzzleDefinition, String> {
             colour: colour.to_owned(),
         })
         .collect();
-    let cuts = cut_heights(n);
-    // Axis `i` is the face `i` of the table, for the six that come first; its other end is the
-    // face `6 + i` listed after them. The upper faces' opposites are in the same order.
+    let (axes, table) = axes_and_turns(&cut_heights(n));
+    Ok(PuzzleDefinition {
+        name: name(n),
+        faces,
+        axes,
+        notation: NotationTable {
+            faces: table,
+            slices: Vec::new(),
+            rotations: Vec::new(),
+            style: NotationStyle::Sign,
+        },
+        scramble_length: scramble_length(n),
+        scramble_blocks: ScrambleBlocks::EitherEnd,
+    })
+}
+
+/// The six axes through opposite faces, each with `cuts`, and the twelve face letters that turn
+/// them. The vertex-turning icosahedron has the same axes (an icosahedron's vertices are a
+/// dodecahedron's face normals), so it takes them, letters included, from here.
+///
+/// Axis `i` points at face `i` of [`FACES`], one of the six that come first; layer 0 is that
+/// face's cap, and its opposite face turns the last layer.
+pub(crate) fn axes_and_turns(cuts: &[f64]) -> (Vec<AxisDefinition>, Vec<NamedTurn>) {
     let axes: Vec<AxisDefinition> = FACES[..6]
         .iter()
         .map(|&(letter, _, ring, azimuth, _)| AxisDefinition {
             name: letter.to_ascii_lowercase().to_string(),
             direction: normal(ring, azimuth),
             order: 5,
-            cuts: cuts.clone(),
+            cuts: cuts.to_vec(),
         })
         .collect();
     // Which table entry is opposite which: the one whose normal is the negation.
@@ -183,17 +204,5 @@ pub fn megaminx(n: u32) -> Result<PuzzleDefinition, String> {
             from_tip: false,
         });
     }
-    Ok(PuzzleDefinition {
-        name: name(n),
-        faces,
-        axes,
-        notation: NotationTable {
-            faces: table,
-            slices: Vec::new(),
-            rotations: Vec::new(),
-            style: NotationStyle::Sign,
-        },
-        scramble_length: scramble_length(n),
-        scramble_blocks: ScrambleBlocks::EitherEnd,
-    })
+    (axes, table)
 }

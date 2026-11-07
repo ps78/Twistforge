@@ -45,6 +45,11 @@ use super::moves::{TurnMove, inverse};
 /// The most states the parity stage may visit.
 const MAX_PARITY_STATES: usize = 2_000_000;
 
+/// How far the arrangements of the rigid orbits may overshoot [`MAX_PARITY_STATES`] before the
+/// parity stage gives up without searching. The count is an upper bound (it ignores parity and
+/// twist constraints); an FTO's corners count 6!·4⁵ = 737 280 and are reached in 11 520.
+const RIGID_SLACK: f64 = 8.0;
+
 /// Up to this many pairs of conjugated turns, the second search (for orbits the first leaves
 /// empty) tries them all, which gives the most and shortest seeds. A Megaminx has about a third
 /// of this.
@@ -66,6 +71,10 @@ pub enum CommutatorError {
     Cancelled,
     /// The puzzle has a part these methods cannot reach. A message for a developer.
     Unsolvable(String),
+    /// The puzzle has a part these methods are known not to reach: an orbit with no pure
+    /// 3-cycle of the forms the library finds and too many arrangements to search (the
+    /// icosahedra's five-sticker pieces). Not a bug; a limit, said before searching.
+    OutOfReach(String),
 }
 
 /// A 3-cycle: the piece at `pos[0]` goes to `pos[1]`, at `pos[1]` to `pos[2]`, at `pos[2]` to
@@ -192,6 +201,10 @@ pub struct Library {
     /// Per orbit and position: a move that twists the piece there and changes nothing else that
     /// shows (a Pyraminx's tip), if there is one.
     lone: Vec<Vec<Option<usize>>>,
+    /// Per orbit, the natural logarithm of how many arrangements its pieces can take, at most:
+    /// one per rotation for an orbit carried by the frame, `n!` for any other. The parity stage
+    /// uses it to tell, before searching, a rigid orbit it cannot place.
+    arrangements: Vec<f64>,
 }
 
 impl Library {
@@ -276,6 +289,20 @@ impl Library {
                 effects
                     .iter()
                     .all(|e| maps.iter().any(|m| *m == e.orbits[o].targets))
+            })
+            .collect();
+        let arrangements: Vec<f64> = (0..puzzle.orbits.len())
+            .map(|o| {
+                if carried[o] {
+                    let mut maps = rotation_maps(puzzle, o);
+                    maps.sort();
+                    maps.dedup();
+                    (maps.len() as f64).ln()
+                } else {
+                    (2..=puzzle.orbits[o].pieces.len())
+                        .map(|i| (i as f64).ln())
+                        .sum()
+                }
             })
             .collect();
         // Lone twists: a move whose only visible change is one piece's orientation.
@@ -562,6 +589,7 @@ impl Library {
             orbits,
             invariants,
             lone,
+            arrangements,
         })
     }
 
@@ -651,6 +679,27 @@ impl Library {
         others: &[usize],
         keep: &[(usize, usize)],
     ) -> Result<Vec<usize>, CommutatorError> {
+        // A search over more rigid arrangements than it may visit cannot succeed: say so now
+        // rather than after millions of states (the corners of a face-turning icosahedron,
+        // 12!·5¹¹, have no pure 3-cycle of the forms the library finds).
+        let size: f64 = rigid
+            .iter()
+            .map(|&o| {
+                let twists = if self.twist_counts(o) {
+                    (puzzle.orbits[o].pieces.len() - 1) as f64 * f64::from(self.orbits[o].k).ln()
+                } else {
+                    0.0
+                };
+                self.arrangements[o] + twists
+            })
+            .sum();
+        if size > (RIGID_SLACK * MAX_PARITY_STATES as f64).ln() {
+            return Err(CommutatorError::OutOfReach(
+                "an orbit without pure 3-cycles has too many arrangements to search: this puzzle \
+                 needs a stronger solver than commutators"
+                    .into(),
+            ));
+        }
         let usable: Vec<usize> = (0..self.moves.len())
             .filter(|&m| {
                 keep.iter().all(|&(o, p)| {

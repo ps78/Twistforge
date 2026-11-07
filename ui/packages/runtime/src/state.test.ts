@@ -47,10 +47,14 @@ function randomTurns(puzzle: CompiledPuzzle, count: number, seed: number): Turn[
 }
 
 describe("the runtime state", () => {
-  it("matches the engine after random turns on the Pyraminx and the Megaminx", () => {
+  it("matches the engine after random turns on the Pyraminx, the Megaminx, the octahedra and the icosahedra", () => {
     const specs: PuzzleSpec[] = [
       { family: "pyraminx", size: 3 },
       { family: "megaminx", size: 3 },
+      { family: "faceOctahedron", size: 4 },
+      { family: "vertexOctahedron", size: 3 },
+      { family: "faceIcosahedron", size: 3 },
+      { family: "vertexIcosahedron", size: 4 },
     ];
     for (const spec of specs) {
       const p = compileSync(spec);

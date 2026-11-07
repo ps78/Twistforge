@@ -31,6 +31,10 @@ describe("drag to turn on other families", () => {
     for (const spec of [
       { family: "pyraminx", size: 3 },
       { family: "megaminx", size: 3 },
+      { family: "faceOctahedron", size: 3 },
+      { family: "vertexOctahedron", size: 3 },
+      { family: "faceIcosahedron", size: 3 },
+      { family: "vertexIcosahedron", size: 3 },
     ] as const) {
       const p = compileSync(spec);
       for (const face of p.faces) {
@@ -48,7 +52,10 @@ describe("drag to turn on other families", () => {
         // A point near the face's middle, a little off-centre.
         const sticker = p.stickers.find((s) => p.faces[s.face] === face)!;
         const candidates = dragCandidates(p, sticker.centroid, n, () => 0, project);
-        expect(candidates.length, `${p.name} ${face.name}`).toBe(p.axes.length - 1);
+        // A face-turning puzzle (and a Pyraminx) has an axis along each face's normal; a
+        // vertex-turning octahedron or icosahedron has none, and offers every axis.
+        const along = p.axes.filter((a) => Math.abs(dot(a.direction, n)) > 0.999).length;
+        expect(candidates.length, `${p.name} ${face.name}`).toBe(p.axes.length - along);
         for (const c of candidates) {
           expect(Math.abs(dot(p.axes[c.axis]!.direction, n))).toBeLessThan(0.8);
         }

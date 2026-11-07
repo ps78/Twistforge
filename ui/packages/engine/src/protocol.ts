@@ -23,7 +23,11 @@ export interface EnumerateRequest {
 export type PuzzleSpec =
   | { family: "cube"; /** 2 to 10. */ size: number }
   | { family: "pyraminx"; /** 3 (the classic) to 10. */ size: number }
-  | { family: "megaminx"; /** 3 (the classic), 5, 7 or 9. */ size: number };
+  | { family: "megaminx"; /** 3 (the classic), 5, 7 or 9. */ size: number }
+  | { family: "faceOctahedron"; /** 2 (Skewb Diamond), 3 (FTO) to 10. */ size: number }
+  | { family: "vertexOctahedron"; /** 3 (Trajber's), 5, 7 or 9. */ size: number }
+  | { family: "faceIcosahedron"; /** 2 to 5. */ size: number }
+  | { family: "vertexIcosahedron"; /** 2 to 9. */ size: number };
 
 /** Compile a puzzle into the contract the renderer and runtime consume. */
 export interface CompileRequest {

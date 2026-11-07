@@ -32,9 +32,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo clippy -p twistforge-wasm --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      # The solvers on the biggest cubes, Pyraminxes and Megaminxes, in release: seconds there,
-      # too slow for a debug build.
-      - run: cargo test --release -p twistforge-core --test solvers --test families --locked -- --include-ignored
+      # The solvers on the biggest cubes, Pyraminxes, Megaminxes and octahedra, in release:
+      # seconds there, too slow for a debug build.
+      - run: cargo test --release -p twistforge-core --test solvers --test families --test polyhedra --locked -- --include-ignored
       # The browser bridge: the smoke tests run against the real WASM build, in Node.
       - run: cargo test -p twistforge-wasm --target wasm32-unknown-unknown --locked
 

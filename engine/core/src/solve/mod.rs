@@ -83,6 +83,7 @@ impl From<CommutatorError> for SolveError {
         match e {
             CommutatorError::Cancelled => Self::Cancelled,
             CommutatorError::Unsolvable(m) => Self::Failed(m),
+            CommutatorError::OutOfReach(m) => Self::Unavailable(m),
         }
     }
 }
@@ -605,7 +606,7 @@ impl Solvers {
         let (r, mut s) = self.reference_frame(puzzle, state);
         let (rigid, others): (Vec<usize>, Vec<usize>) =
             (0..puzzle.orbits.len()).partition(|&o| lib.is_rigid(o));
-        let mut indices = lib.parity_stage(puzzle, appearance, &mut s, &rigid, &others, &[])?;
+        let mut indices = place_rigid(&lib, puzzle, appearance, &mut s, &rigid, &others)?;
         indices.extend(lib.solve_orbits(puzzle, appearance, &mut s, &others)?);
         indices.extend(lib.twist_alone(puzzle, &mut s));
         let turns: Vec<Turn> = indices.into_iter().map(|m| lib.turn(m).clone()).collect();
@@ -784,6 +785,50 @@ fn generic_moves(puzzle: &CompiledPuzzle) -> Vec<Turn> {
         }
     }
     moves
+}
+
+/// Puts the orbits without pure 3-cycles home and makes every other orbit's invariants right
+/// ([`Library::parity_stage`]), in stages where it can.
+///
+/// One search over every rigid orbit at once visits the product of their arrangements: on a
+/// 4-layer FTO, the corners (11 520 arrangements) times two orbits of four on-axis centres (144),
+/// which takes seconds. So the rigid orbits are placed in turn instead, each search using only
+/// the moves that leave the orbits already placed alone (an FTO's inner slices never touch its
+/// corners). Where an orbit cannot be placed that way, it is searched together with the next
+/// ones; where even all the rest together cannot, one search over every rigid orbit with every
+/// move, as before.
+fn place_rigid(
+    lib: &Library,
+    puzzle: &CompiledPuzzle,
+    appearance: &Appearance,
+    state: &mut State,
+    rigid: &[usize],
+    others: &[usize],
+) -> Result<Vec<usize>, SolveError> {
+    if rigid.is_empty() {
+        // Nothing to place, but the invariants still have to be made right.
+        return Ok(lib.parity_stage(puzzle, appearance, state, &[], others, &[])?);
+    }
+    let mut out = Vec::new();
+    let mut keep: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0;
+    'stages: while start < rigid.len() {
+        for end in start + 1..=rigid.len() {
+            let group = &rigid[start..end];
+            if let Ok(path) = lib.parity_stage(puzzle, appearance, state, group, others, &keep) {
+                out.extend(path);
+                for &o in group {
+                    keep.extend((0..puzzle.orbits[o].pieces.len()).map(|p| (o, p)));
+                }
+                start = end;
+                continue 'stages;
+            }
+        }
+        // Nothing placed the rest with the orbits before it held still: search them all.
+        out.extend(lib.parity_stage(puzzle, appearance, state, rigid, others, &[])?);
+        break;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

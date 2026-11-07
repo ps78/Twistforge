@@ -6,7 +6,8 @@ A workshop for Rubik's-Cube-style permutation puzzles, built on one general puzz
 of a list of special cases:
 
 - **Play** cubes from 2×2×2 to 10×10×10, n×m×k cuboids, Pyraminx and Megaminx in several sizes,
-  and bandaged cubes, in a realistic 3D view.
+  octahedra and icosahedra turned by faces or by vertices, and bandaged cubes, in a realistic 3D
+  view.
 - **Solve** any of them efficiently, and the small ones (2×2×2, 3×3×3, Pyraminx) optimally.
 - **Scan** a physical puzzle with the device camera and have it solved.
 - **Build** new variants in a studio: reshape the outer surface, project images onto it, and,
@@ -15,7 +16,9 @@ of a list of special cases:
 **Status:** milestones M0 (the skeleton), M1 (the engine core for cubes), M2 (play a cube) and M3
 (solve a cube) are built, and M4 (all families) is started with the Pyraminx from 3 to 10
 layers (the classic solved optimally, the rest by commutators) and the Megaminx, Gigaminx,
-Teraminx and Petaminx (by commutators), all playable on the same page: the three toolchains, both engine bridges, Docker Compose and CI; an
+Teraminx and Petaminx (by commutators), then the octahedra (the Skewb Diamond and FTO family,
+Trajber's Octahedron and bigger, solved by commutators) and icosahedra (playable, not yet
+solved), all playable on the same page: the three toolchains, both engine bridges, Docker Compose and CI; an
 engine that compiles any N×N×N from 2 to 10 from its geometry, applies and names its moves, and
 counts its states exactly as published; a Play page where any of those cubes can be turned in 3D
 by dragging, by keys or by typed notation, scrambled, undone and reset; and solvers for all of

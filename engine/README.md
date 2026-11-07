@@ -64,11 +64,11 @@ echo '{"kind":"algorithm","puzzle":{"family":"cube","size":3},"moves":"R U R'"'"
 Read [docs/m1-plan.md](../docs/m1-plan.md) for how the pieces fit together,
 [docs/m2-plan.md](../docs/m2-plan.md) for what M2 added for the renderer, and
 [docs/m3-plan.md](../docs/m3-plan.md) for the solvers, and [docs/m4-plan.md](../docs/m4-plan.md)
-for the Pyraminx and Megaminx families.
+for the Pyraminx, Megaminx, octahedron and icosahedron families.
 
 | Module | What it does |
 | --- | --- |
-| `definition.rs`, `cube.rs`, `pyraminx.rs`, `megaminx.rs` | A puzzle definition (solid, axes, cuts, move names, how notation reads and how a scramble turns) and the generators: the N×N×N cube (2–10), the Pyraminx (3–10 layers), the Megaminx (3, 5, 7, 9: up to the Petaminx). |
+| `definition.rs`, `cube.rs`, `pyraminx.rs`, `megaminx.rs`, `octahedron.rs`, `icosahedron.rs` | A puzzle definition (solid, axes, cuts, move names, how notation reads and how a scramble turns) and the generators: the N×N×N cube (2–10), the Pyraminx (3–10 layers), the Megaminx (3, 5, 7, 9: up to the Petaminx), the face-turning octahedron (2–10: Skewb Diamond, FTO, …), the vertex-turning octahedron (3, 5, 7, 9: Trajber's, …), the face-turning icosahedron (2–5) and the vertex-turning icosahedron (2–9, the Megaminx's axes). |
 | `geometry.rs` | Vectors, planes, polygon clipping, rotations, with the tolerances in one place. |
 | `compile.rs` | Definition → compiled puzzle: stickers, pieces (with their cells), orbits, layer moves, rotations. A one-sticker piece's spin frame comes from its shape and is aligned along the moves, so spins count only what a piece can come back turned with. |
 | `appearance.rs`, `state.rs` | What the puzzle looks like; states, applying moves, "solved" by look. |
@@ -76,21 +76,24 @@ for the Pyraminx and Megaminx families.
 | `scramble.rs` | Random-move scrambles, seeded by the caller, their length from the definition. |
 | `group.rs`, `count.rs`, `bigint.rs`, `rng.rs` | Schreier–Sims, state counts, big integers, seeded randomness. |
 | `enumerate.rs`, `perm.rs` | The M0 brute-force enumeration and its permutation type. |
-| `solve/mod.rs` | Which solver runs, big cubes in stages, the check that every answer looks solved, the fallback to commutators, random states. |
-| `solve/commutator.rs` | The generic solver: pure 3-cycles as commutators (a second search, with both halves conjugated, for orbits the first leaves empty), closed under conjugation; the parity stage, which also places orbits carried by the frame; orbit by orbit; pieces a move twists alone, last. |
+| `solve/mod.rs` | Which solver runs, big cubes in stages, the check that every answer looks solved, the fallback to commutators, random states, and the rigid orbits placed one after another (`place_rigid`). |
+| `solve/commutator.rs` | The generic solver: pure 3-cycles as commutators (a second search, with both halves conjugated, for orbits the first leaves empty), closed under conjugation; the parity stage, which also places orbits carried by the frame, and says at once when a rigid orbit is too big to search (`OutOfReach`: the icosahedra); orbit by orbit; pieces a move twists alone, last. |
 | `solve/table.rs` | Optimal solving from a complete distance table (the 2×2×2, an even cube's corners, the Pyraminx's edges and axial pieces). |
 | `solve/twophase.rs` | Kociemba's two-phase, from the engine's own orbits (the 3×3×3, an odd cube's corners and middle edges). |
 | `solve/moves.rs`, `solve/coord.rs` | Precomputed turns, whole-puzzle rotations and renaming through them; permutation and combination ranks. |
 
-The tests that matter most are `core/tests/group_orders.rs` (every cube, Pyraminx and Megaminx
-size against its published closed formula), `core/tests/move_algebra.rs`,
-`core/tests/families.rs` (the same, and notation, scrambles and solvers, for every Pyraminx and
-Megaminx), and `core/tests/solvers.rs` (every solver on every cube size, checked by look, with
-bounds on length). The biggest cubes, and the bigger Pyraminxes and Megaminxes, are
-`#[ignore]`d in debug builds; CI runs them in release:
+The tests that matter most are `core/tests/group_orders.rs` (every size of every family against
+its closed formula: published for the cubes, Pyraminx and Megaminx, derived orbit by orbit for the
+octahedra and icosahedra and matched to the published figures where there are some),
+`core/tests/move_algebra.rs`, `core/tests/families.rs` (the same, and notation, scrambles and
+solvers, for every Pyraminx and Megaminx), `core/tests/polyhedra.rs` (the same for the octahedra
+and icosahedra, and that nudging any cut changes no piece), and `core/tests/solvers.rs` (every
+solver on every cube size, checked by look, with bounds on length). The biggest cubes, and the
+bigger Pyraminxes, Megaminxes and octahedra, are `#[ignore]`d in debug builds; CI runs them in
+release:
 
 ```bash
-cargo test --release -p twistforge-core --test solvers --test families -- --include-ignored --nocapture
+cargo test --release -p twistforge-core --test solvers --test families --test polyhedra -- --include-ignored --nocapture
 ```
 
 ## The protocol

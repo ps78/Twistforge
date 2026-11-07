@@ -491,3 +491,46 @@ Teraminx, Petaminx), in engine, both bridges, solver and Play page.
   covers any future irrational family. `mesh.test.ts` now checks that every body of a Pyraminx (3, 10)
   and a Megaminx (3, 9) is closed, with no edge lacking its twin.
 
+## 2026-11-07 — M4, third slice: the octahedra and icosahedra, by faces and by vertices
+
+Built: four families, each a generator, through engine, both bridges, renderer, Play page and
+oracle tests. [m4-plan.md](m4-plan.md#third-slice-the-octahedra-and-icosahedra-2026-11-07) has the
+geometry, the formulas and the measurements.
+
+- **Both mechanisms for both solids**, as the owner chose: face-turning octahedron (2 … 10: the
+  Skewb Diamond, the FTO, …), vertex-turning octahedron (3, 5, 7, 9: Trajber's Octahedron, …),
+  face-turning icosahedron (2 … 5) and vertex-turning icosahedron (2 … 9). Four families in the
+  protocol (`faceOctahedron`, `vertexOctahedron`, `faceIcosahedron`, `vertexIcosahedron`), not one
+  per solid with a mechanism field, so a puzzle stays `{family, size}` everywhere.
+- **The face-turning icosahedron stops at 5 layers** (980 stickers, the Petaminx's size); its ten
+  axes make every size bigger than the Megaminx of the same size. The others go as far as their
+  relatives: the FTO to 10 like the Pyraminx, the vertex-turning ones to 9 like the cube's odd
+  sizes and the Petaminx.
+- **Cut rules, each with its reason** (in the generators' docs): equal slabs for the face-turning
+  octahedron (the Pyraminx's grid); the cube's cuts shrunk to `n/(3n − 4)` of the radius for the
+  vertex-turning one (an even face grid, every cube piece on the surface, no three lines through a
+  point); the Megaminx's rule for the face-turning icosahedron (same vertex rings, same limit of
+  a half); equal steps over the window `2/3 < t < 1` for the vertex-turning one, counting the
+  centre cut as half a step. A test nudges every cut of every size and requires the same pieces.
+- **Even vertex-turning octahedra are rejected** (their middle cut runs along the solid's edges,
+  so every piece would show one sticker). Even sizes of both icosahedra are offered: a cut through
+  the centre is a real puzzle there.
+- **The oracle for these families is a closed formula derived orbit by orbit**, since none is
+  published past the classic sizes, checked against the compiled count for every size and
+  against the published figures where there are some (Skewb Diamond, FTO, Trajber's Octahedron).
+  This extends the second slice's decision rather than reversing it: a formula, not a decimal,
+  and from the literature where the literature has one.
+- **Colours**: eight for the octahedra; twenty for the icosahedra, in ten hues of two shades, the
+  two shades on opposite faces, which never touch.
+- **The parity stage places rigid orbits in stages**, each search using only the moves that leave
+  the orbits already placed alone, falling back to the joint search. It took the 4-layer FTO from
+  20 s to 0.17 s and changes nothing where there is at most one rigid orbit.
+- **The icosahedra are not solved yet, and say so at once**: their five-sticker pieces and several
+  of the face-turning puzzle's 60-piece orbits have no pure 3-cycle of the forms the library finds.
+  The parity stage estimates the rigid orbits' arrangements first and returns `OutOfReach`
+  (reported as *unavailable*) instead of searching in vain for 10 to 40 s. Alternative not taken:
+  hiding Solve for these puzzles in the UI, which would be a per-family code path outside the
+  solvers. Solving them (deeper 3-cycle search, twist macros for the tips) is a task of its own.
+- **The renderer's sliver floor drops to 0.02.** The bigger icosahedra have pieces 0.024 to 0.042
+  thick; the view's style follows the thinnest piece, so their seams are hairlines. Making the
+  style robust to a few slivers is left for later.

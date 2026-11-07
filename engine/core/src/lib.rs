@@ -13,7 +13,8 @@
 //! the renderer meshes, and [`scramble`] makes random-move scrambles. The M0 enumeration
 //! ([`enumerate`]) stays as a brute-force reference.
 //! Since M4 the Pyraminx ([`pyraminx`]) and the Megaminx ([`megaminx`]) are generators beside the
-//! cube, and nothing downstream knows the difference.
+//! cube, and nothing downstream knows the difference; so are the octahedra ([`octahedron`]) and
+//! icosahedra ([`icosahedron`]), each turned about its faces or its vertices.
 //!
 //! The JSON that crosses a bridge is defined in [`protocol`] and nowhere else, so the WASM
 //! exports and the solver service speak exactly the same format.
@@ -27,8 +28,10 @@ pub mod definition;
 pub mod enumerate;
 pub mod geometry;
 pub mod group;
+pub mod icosahedron;
 pub mod megaminx;
 pub mod notation;
+pub mod octahedron;
 pub mod perm;
 pub mod protocol;
 pub mod pyraminx;
