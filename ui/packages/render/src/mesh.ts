@@ -22,6 +22,7 @@ import {
   polytope,
   scale,
   sub,
+  unitPlane,
   type Plane,
   type Vec3,
 } from "./vec";
@@ -75,7 +76,7 @@ export function styleFor(size: number, pieceCount: number): PieceStyle {
 /** The width of a cell: twice the distance from its centre to its nearest face. */
 export function cellWidth(cell: readonly CellFace[]): number {
   const centre = mean(cell.flatMap((f) => f.vertices));
-  return 2 * Math.min(...cell.map((f) => f.offset - dot(f.normal, centre)));
+  return 2 * Math.min(...cell.map(unitPlane).map((f) => f.offset - dot(f.normal, centre)));
 }
 
 class Builder {
@@ -117,34 +118,52 @@ class Builder {
 }
 
 /**
+ * Body corners closer than this are one corner. Wire rounding moves a corner by a few 10⁻⁷; the
+ * shortest true edge of any body is thousands of times longer.
+ */
+const WELD = 1e-5;
+
+/**
  * A rounded body for a convex cell. Falls back to a sharp-edged (but still gapped) body when the
  * rounding would swallow the cell.
  */
 export function roundedCell(cell: readonly CellFace[], style: PieceStyle): MeshData {
   let radius = style.radius;
-  let faces = polytope(cell.map((f) => ({ normal: f.normal, offset: f.offset - style.gap - radius })));
+  // Offsets move by the gap and radius in true distance, and the flat faces' normals light
+  // correctly, only with unit normals.
+  const planes = cell.map(unitPlane);
+  let faces = polytope(planes.map((f) => ({ normal: f.normal, offset: f.offset - style.gap - radius })));
   if (faces.length < 4) {
     radius = 0;
-    faces = polytope(cell.map((f) => ({ normal: f.normal, offset: f.offset - style.gap })));
+    faces = polytope(planes.map((f) => ({ normal: f.normal, offset: f.offset - style.gap })));
   }
   const s = radius > 0 ? style.segments : 0;
   const out = new Builder();
 
-  // Corners shared by faces, so edges and vertices can be found.
+  // Corners shared by faces, so edges and vertices can be found. Where four or more faces meet
+  // (a Pyraminx's octahedra), planes rounded on the wire no longer meet in one point but in a
+  // few, a fraction of a micron apart: they are welded into one corner, and the face rings lose
+  // the repeats and slivers that leaves.
   const corners: Vec3[] = [];
   const cornerOf = (p: Vec3) => {
-    const found = corners.findIndex((q) => length(sub(p, q)) < 1e-6);
+    const found = corners.findIndex((q) => length(sub(p, q)) < WELD);
     if (found >= 0) return found;
     corners.push(p);
     return corners.length - 1;
   };
-  const rings = faces.map((f) => f.polygon.map(cornerOf));
-  const normals = faces.map((f) => f.plane.normal);
+  const rings: number[][] = [];
+  const normals: Vec3[] = [];
+  for (const f of faces) {
+    const ring = f.polygon.map(cornerOf).filter((c, k, all) => c !== all[(k + 1) % all.length]);
+    if (new Set(ring).size < 3) continue;
+    rings.push(ring);
+    normals.push(f.plane.normal);
+  }
 
-  // Flat faces, pushed out by the radius.
-  faces.forEach((f, i) => {
+  // Flat faces, pushed out by the radius, on the welded corners so the strips meet them exactly.
+  rings.forEach((ring, i) => {
     const n = normals[i]!;
-    const ids = f.polygon.map((p) => out.vertex(add(p, scale(n, radius)), n));
+    const ids = ring.map((c) => out.vertex(add(corners[c]!, scale(n, radius)), n));
     for (let k = 1; k + 1 < ids.length; k++) out.triangle(ids[0]!, ids[k]!, ids[k + 1]!);
   });
   if (s === 0) return out.data;
@@ -201,7 +220,7 @@ export function roundedCell(cell: readonly CellFace[], style: PieceStyle): MeshD
  */
 export function stickerTile(face: CellFace, style: PieceStyle): MeshData {
   const out = new Builder();
-  const n = face.normal;
+  const n = normalize(face.normal);
   const origin = mean(face.vertices);
   const u = normalize(sub(face.vertices[0]!, origin));
   const w = cross(n, u);

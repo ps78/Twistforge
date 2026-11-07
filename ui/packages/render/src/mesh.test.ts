@@ -19,6 +19,26 @@ function volume(m: MeshData): number {
   return v;
 }
 
+/**
+ * Edges used by one triangle and not by a neighbour wound the other way: holes, which show as
+ * see-through seams. Corners are compared at a micron, as the welding in `roundedCell` does.
+ */
+function openEdges(m: MeshData): number {
+  const key = (i: number) => point(m, i).map((x) => Math.round(x * 1e6)).join(",");
+  const count = new Map<string, number>();
+  for (let t = 0; t < m.indices.length; t += 3) {
+    const v = [0, 1, 2].map((k) => key(m.indices[t + k]!));
+    for (let k = 0; k < 3; k++) {
+      const [a, b] = [v[k]!, v[(k + 1) % 3]!];
+      if (a === b) continue;
+      const twin = count.get(`${b}|${a}`) ?? 0;
+      if (twin > 0) count.set(`${b}|${a}`, twin - 1);
+      else count.set(`${a}|${b}`, (count.get(`${a}|${b}`) ?? 0) + 1);
+    }
+  }
+  return [...count.values()].reduce((n, c) => n + c, 0);
+}
+
 describe("piece bodies", () => {
   it("are the cell shrunk by the gap with rounded edges: closed, outward, the right volume", () => {
     for (const size of [2, 3, 10]) {
@@ -54,24 +74,36 @@ describe("piece bodies", () => {
 
 describe("every family's pieces", () => {
   it("mesh as closed bodies inside their cells, with a tile on each sticker", () => {
+    // Megaminx and Pyraminx planes are irrational and arrive rounded: the sizes that once left
+    // seams open, a Pyraminx's octahedra (four faces to a corner) and every Megaminx size.
     for (const spec of [
       { family: "pyraminx", size: 3 },
+      { family: "pyraminx", size: 10 },
       { family: "megaminx", size: 3 },
+      { family: "megaminx", size: 9 },
     ] as const) {
       const p = compileSync(spec);
       // Pieces differ in size (a Megaminx's centre is a thin wedge); the style follows the smallest.
       const width = Math.min(...p.pieces.map((piece) => cellWidth(piece.cell)));
       expect(width).toBeGreaterThan(0.05);
       const style = styleFor(width, p.pieces.length);
-      for (const piece of p.pieces) {
+      for (const [index, piece] of p.pieces.entries()) {
+        const where = `${spec.family} ${spec.size} piece ${index}`;
         const body = roundedCell(piece.cell, style);
-        expect(volume(body)).toBeGreaterThan(0);
+        expect(volume(body), where).toBeGreaterThan(0);
+        expect(openEdges(body), where).toBe(0);
+        // The worst case over all vertices, so a thousand pieces stay one expectation each.
+        let outside = -Infinity;
+        let skew = 0;
         for (let i = 0; i < body.positions.length / 3; i++) {
+          skew = Math.max(skew, Math.abs(length(normal(body, i)) - 1));
           for (const f of piece.cell) {
-            // Coordinates cross the wire rounded to six decimals, which irrational cuts show.
-            expect(dot(f.normal, point(body, i))).toBeLessThanOrEqual(f.offset - style.gap + 1e-5);
+            outside = Math.max(outside, dot(f.normal, point(body, i)) - (f.offset - style.gap));
           }
         }
+        expect(skew, where).toBeLessThan(1e-9);
+        // Coordinates cross the wire rounded to six decimals, which irrational cuts show.
+        expect(outside, where).toBeLessThanOrEqual(1e-5);
         for (const face of piece.cell) {
           if (face.sticker === undefined) continue;
           expect(stickerTile(face, style).indices.length).toBeGreaterThan(0);

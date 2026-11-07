@@ -40,6 +40,17 @@ export interface Plane {
   offset: number;
 }
 
+/**
+ * The same plane with a unit normal. Planes cross the wire rounded to six decimals, so a normal
+ * such as a Megaminx's `(0.850651, 0.447214, 0.276393)` arrives about 3 × 10⁻⁷ too long; built
+ * on as it is, each face of a body lands a little off its neighbours and the seams between them
+ * fail to weld.
+ */
+export function unitPlane(plane: Plane): Plane {
+  const l = length(plane.normal);
+  return { normal: scale(plane.normal, 1 / l), offset: plane.offset / l };
+}
+
 /** Points closer than this are one point. Cells are about 0.2 across on a 10×10×10. */
 export const EPSILON = 1e-7;
 
@@ -79,7 +90,8 @@ export function polytope(planes: readonly Plane[], size = 16): { plane: Plane; p
   planes.forEach((plane, i) => {
     const u = perpendicular(plane.normal);
     const v = cross(plane.normal, u);
-    const centre = scale(plane.normal, plane.offset);
+    // On the plane whatever the normal's length (`normal · centre = offset`).
+    const centre = scale(plane.normal, plane.offset / dot(plane.normal, plane.normal));
     let polygon: Vec3[] = [
       [1, 1],
       [-1, 1],

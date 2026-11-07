@@ -472,3 +472,22 @@ Teraminx, Petaminx), in engine, both bridges, solver and Play page.
   click on a corner or edge does not say which of its faces is meant. A touch tap counts as a
   click, and so turns clockwise.
 
+## 2026-11-07 — Piece bodies: unit planes and welded corners, so no seam is open
+
+- **The renderer makes every plane a unit plane on arrival** (`unitPlane` in `vec.ts`). Planes
+  cross the wire rounded to six decimals, which leaves an irrational normal such as a Megaminx's
+  `(0.850651, 0.447214, 0.276393)` about 3 × 10⁻⁷ too long. `polytope` started each face on
+  `normal × offset`, which lies on the plane only for a unit normal. So each face of a body sat
+  about a micron off its neighbours, their shared corners failed to weld, and the edge strips and
+  corner patches between them were left out. That showed as see-through seams on 56 of the 62
+  Megaminx pieces (and most pieces of every larger size). Cube normals are exact, so cubes were
+  unaffected. `polytope` now also starts each face on the plane whatever its normal's length.
+- **Body corners within 10⁻⁵ are welded into one**, and the face rings drop the repeats and
+  slivers this leaves. Where four faces meet at a corner (a Pyraminx's octahedra), rounded
+  planes meet in a few points a fraction of a micron apart instead of in one. The shortest true
+  edge of any body, over every family and size, is at least 0.1, so the weld cannot merge real
+  corners. Flat faces are now built on the welded corners, so the strips meet them exactly.
+- The wire format keeps its six decimals: making the renderer tolerate rounding is cheaper and
+  covers any future irrational family. `mesh.test.ts` now checks that every body of a Pyraminx (3, 10)
+  and a Megaminx (3, 9) is closed, with no edge lacking its twin.
+
