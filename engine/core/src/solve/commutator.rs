@@ -29,6 +29,13 @@
 //! (a Pyraminx's tip) is left out of the first search and twisted home last
 //! ([`Library::twist_alone`]).
 //!
+//! **Relative purity.** Where an orbit has no pure 3-cycle and too many arrangements for the
+//! parity stage (an icosahedron's corners, tips, and several of its edge and centre orbits),
+//! its 3-cycles need only leave alone the orbits solved before it: `relative.rs` finds such
+//! seeds and an order for those orbits, which are then solved first, in that order
+//! ([`Library::stages`]). An orbit carried by the frame whose twist shows gets twist pairs
+//! instead, after the parity stage has placed it with the solved twist sum.
+//!
 //! The solutions are long (each 3-cycle is eight moves or more), but they are always found.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -41,6 +48,8 @@ use crate::notation::Turn;
 use crate::state::{OrbitState, State};
 
 use super::moves::{TurnMove, inverse};
+
+mod relative;
 
 /// The most states the parity stage may visit.
 const MAX_PARITY_STATES: usize = 2_000_000;
@@ -72,8 +81,9 @@ pub enum CommutatorError {
     /// The puzzle has a part these methods cannot reach. A message for a developer.
     Unsolvable(String),
     /// The puzzle has a part these methods are known not to reach: an orbit with no pure
-    /// 3-cycle of the forms the library finds and too many arrangements to search (the
-    /// icosahedra's five-sticker pieces). Not a bug; a limit, said before searching.
+    /// 3-cycle of the forms the library finds, not even one relative to the orbits solved
+    /// before it, and too many arrangements to search. No puzzle offered has one now. Not a
+    /// bug; a limit, said before searching.
     OutOfReach(String),
 }
 
@@ -179,6 +189,16 @@ impl CycleIndex {
     }
 }
 
+/// A twist pair: the pieces at `pos` twisted in place by `twist`, smaller position first. Only
+/// for orbits carried by the frame whose twist shows (relative.rs), which have no 3-cycles.
+#[derive(Clone, Debug)]
+struct PairNode {
+    pos: [u16; 2],
+    twist: [u8; 2],
+    len: u32,
+    origin: Origin,
+}
+
 /// The pure 3-cycles of one orbit.
 #[derive(Clone, Debug, Default)]
 struct OrbitLibrary {
@@ -188,6 +208,9 @@ struct OrbitLibrary {
     by_cycle: CycleIndex,
     /// The shortest node for each cycle of positions, whatever its twists.
     shortest: HashMap<[u16; 3], u32>,
+    /// Twist pairs, where the orbit has no 3-cycles but its twist must still be fixed.
+    pairs: Vec<PairNode>,
+    pair_index: HashMap<([u16; 2], [u8; 2]), u32>,
 }
 
 /// Every pure 3-cycle of a puzzle that a set of moves can make.
@@ -205,6 +228,10 @@ pub struct Library {
     /// one per rotation for an orbit carried by the frame, `n!` for any other. The parity stage
     /// uses it to tell, before searching, a rigid orbit it cannot place.
     arrangements: Vec<f64>,
+    /// The orbits whose 3-cycles (or twist pairs) are pure only relative to the orbits solved
+    /// before them, in the order they must be solved (relative.rs). Empty where every orbit
+    /// with 3-cycles has pure ones.
+    order: Vec<usize>,
 }
 
 impl Library {
@@ -521,6 +548,78 @@ impl Library {
             }
         }
 
+        // Orbits still without 3-cycles, too big for the parity stage to place: look for
+        // 3-cycles that are pure relative to the orbits solved before them (relative.rs).
+        let limit = (RIGID_SLACK * MAX_PARITY_STATES as f64).ln();
+        let mut hard = Vec::new();
+        let mut twisty = Vec::new();
+        let mut rigid = Vec::new();
+        for o in 0..orbits.len() {
+            if !orbits[o].nodes.is_empty() {
+                continue;
+            }
+            let twists = if k[o] > 1 && lone[o].iter().any(Option::is_none) {
+                (puzzle.orbits[o].pieces.len() - 1) as f64 * f64::from(k[o]).ln()
+            } else {
+                0.0
+            };
+            if arrangements[o] + twists <= limit {
+                rigid.push(o);
+            } else if carried[o] {
+                twisty.push(o);
+            } else {
+                hard.push(o);
+            }
+        }
+        let mut order = Vec::new();
+        if !hard.is_empty() || !twisty.is_empty() {
+            let parity_shows: Vec<bool> = appearance
+                .alike_pieces(puzzle)
+                .iter()
+                .map(Vec::is_empty)
+                .collect();
+            let ctx = relative::Context {
+                puzzle,
+                moves,
+                effects: &effects,
+                inverse: &inverse_of,
+                k: &k,
+                parity_shows: &parity_shows,
+                hard: &hard,
+                twisty: &twisty,
+                rigid: &rigid,
+            };
+            if let Some(plan) = relative::plan(&ctx, on_progress)? {
+                for (o, seeds) in plan.seeds.into_iter().enumerate() {
+                    let lib = &mut orbits[o];
+                    for seed in seeds {
+                        let len = seed.moves.len() as u32;
+                        let origin = Origin::Seed(seed.moves.iter().map(|&m| m as u16).collect());
+                        match seed.effect {
+                            relative::Effect::Cycle(cycle) => {
+                                if !lib.by_cycle.contains_key(&cycle) {
+                                    lib.by_cycle.insert(cycle, lib.nodes.len() as u32);
+                                    lib.nodes.push(Node { cycle, len, origin });
+                                }
+                            }
+                            relative::Effect::Pair { pos, twist } => {
+                                if !lib.pair_index.contains_key(&(pos, twist)) {
+                                    lib.pair_index.insert((pos, twist), lib.pairs.len() as u32);
+                                    lib.pairs.push(PairNode {
+                                        pos,
+                                        twist,
+                                        len,
+                                        origin,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                order = plan.order;
+            }
+        }
+
         // Close each orbit's cycles under conjugation by every move, breadth first.
         for (o, lib) in orbits.iter_mut().enumerate() {
             let kk = lib.k.max(1);
@@ -572,6 +671,35 @@ impl Library {
                     return Err(CommutatorError::Cancelled);
                 }
             }
+            // Twist pairs likewise: conjugating moves the positions and keeps the twists.
+            let mut queue: VecDeque<u32> = (0..lib.pairs.len() as u32).collect();
+            while let Some(id) = queue.pop_front() {
+                let node = lib.pairs[id as usize].clone();
+                for &g in &touching {
+                    let ti = &effects[inverse_of[g]].orbits[o];
+                    let to = |p: u16| ti.targets[p as usize] as u16;
+                    let (p, q) = (to(node.pos[0]), to(node.pos[1]));
+                    let key = if p < q {
+                        ([p, q], node.twist)
+                    } else {
+                        ([q, p], [node.twist[1], node.twist[0]])
+                    };
+                    if lib.pair_index.contains_key(&key) {
+                        continue;
+                    }
+                    lib.pair_index.insert(key, lib.pairs.len() as u32);
+                    lib.pairs.push(PairNode {
+                        pos: key.0,
+                        twist: key.1,
+                        len: node.len + 2,
+                        origin: Origin::Conjugate {
+                            parent: id,
+                            g: g as u16,
+                        },
+                    });
+                    queue.push_back(lib.pairs.len() as u32 - 1);
+                }
+            }
             for (id, node) in lib.nodes.iter().enumerate() {
                 let key = node.cycle.pos;
                 let better = match lib.shortest.get(&key) {
@@ -590,7 +718,19 @@ impl Library {
             invariants,
             lone,
             arrangements,
+            order,
         })
+    }
+
+    /// The orbits to solve with 3-cycles, in the order [`Library::solve_orbits`] must take them:
+    /// those whose 3-cycles or twist pairs are only relatively pure first, in their order, then
+    /// the rest of `others`.
+    pub fn stages(&self, others: &[usize]) -> Vec<usize> {
+        self.order
+            .iter()
+            .copied()
+            .chain(others.iter().copied().filter(|o| !self.order.contains(o)))
+            .collect()
     }
 
     /// The moves, by index.
@@ -619,6 +759,17 @@ impl Library {
         }
     }
 
+    fn pair_sequence(&self, orbit: usize, id: u32, out: &mut Vec<usize>) {
+        match &self.orbits[orbit].pairs[id as usize].origin {
+            Origin::Seed(moves) => out.extend(moves.iter().map(|&m| m as usize)),
+            Origin::Conjugate { parent, g } => {
+                out.push(*g as usize);
+                self.pair_sequence(orbit, *parent, out);
+                out.push(self.inverse[*g as usize]);
+            }
+        }
+    }
+
     fn apply_node(
         &self,
         puzzle: &CompiledPuzzle,
@@ -639,7 +790,26 @@ impl Library {
     /// have (a Pyraminx's tips) are twisted last, by [`Library::twist_alone`]; leaving them out
     /// keeps the search small.
     fn twist_counts(&self, orbit: usize) -> bool {
-        self.orbits[orbit].k > 1 && self.lone[orbit].iter().any(Option::is_none)
+        self.orbits[orbit].k > 1
+            && self.lone[orbit].iter().any(Option::is_none)
+            && self.orbits[orbit].pairs.is_empty()
+    }
+
+    /// Whether the parity stage must give a rigid orbit's twists the solved sum, and no more:
+    /// its twist pairs fix the rest later, and keep the sum.
+    fn twist_sum_counts(&self, orbit: usize) -> bool {
+        self.orbits[orbit].k > 1 && !self.orbits[orbit].pairs.is_empty()
+    }
+
+    /// The sum of an orbit's twists, modulo the orientations that show.
+    fn twist_sum(&self, orbit: usize, state: &OrbitState) -> u16 {
+        let k = u32::from(self.orbits[orbit].k);
+        (state
+            .orientations
+            .iter()
+            .map(|&x| u32::from(x))
+            .sum::<u32>()
+            % k) as u16
     }
 
     /// Twists home every piece that has a move turning it alone, once everything else is solved.
@@ -681,12 +851,14 @@ impl Library {
     ) -> Result<Vec<usize>, CommutatorError> {
         // A search over more rigid arrangements than it may visit cannot succeed: say so now
         // rather than after millions of states (the corners of a face-turning icosahedron,
-        // 12!·5¹¹, have no pure 3-cycle of the forms the library finds).
+        // 12!·5¹¹, would be such an orbit without their relatively pure 3-cycles).
         let size: f64 = rigid
             .iter()
             .map(|&o| {
                 let twists = if self.twist_counts(o) {
                     (puzzle.orbits[o].pieces.len() - 1) as f64 * f64::from(self.orbits[o].k).ln()
+                } else if self.twist_sum_counts(o) {
+                    f64::from(self.orbits[o].k).ln()
                 } else {
                     0.0
                 };
@@ -726,6 +898,8 @@ impl Library {
                 f.extend_from_slice(&s.orbits[o].pieces);
                 if self.twist_counts(o) {
                     f.extend(s.orbits[o].orientations.iter().map(|&x| u16::from(x)));
+                } else if self.twist_sum_counts(o) {
+                    f.push(self.twist_sum(o, &s.orbits[o]));
                 }
             }
             for &o in &parity_orbits {
@@ -758,6 +932,8 @@ impl Library {
                 f.extend_from_slice(&n.rigid[i].pieces);
                 if self.twist_counts(o) {
                     f.extend(n.rigid[i].orientations.iter().map(|&x| u16::from(x)));
+                } else if self.twist_sum_counts(o) {
+                    f.push(self.twist_sum(o, &n.rigid[i]));
                 }
             }
             f.extend(n.bits.iter().map(|&b| u16::from(b)));
@@ -849,7 +1025,11 @@ impl Library {
                 }
             }
             self.permute(puzzle, state, o, &class, &mut out)?;
-            self.orient(puzzle, state, o, &mut out)?;
+            if self.orbits[o].nodes.is_empty() && !self.orbits[o].pairs.is_empty() {
+                self.orient_pairs(puzzle, state, o, &mut out)?;
+            } else {
+                self.orient(puzzle, state, o, &mut out)?;
+            }
         }
         Ok(out)
     }
@@ -899,6 +1079,98 @@ impl Library {
                 )));
             };
             self.apply_node(puzzle, state, o, id, out);
+        }
+    }
+
+    /// Fixes an orbit's twists with twist pairs, once its pieces are in place (an orbit carried
+    /// by the frame, which the parity stage places with the solved twist sum). Pairs join only
+    /// some positions (a rotation keeps the distance between two tips, so no pair joins
+    /// opposite ones), so the positions are ranked leaves first along a breadth-first tree of
+    /// the pairs: each twisted piece is fixed with a pair whose other piece ranks after it, and
+    /// the root, last, is fixed by the sum.
+    fn orient_pairs(
+        &self,
+        puzzle: &CompiledPuzzle,
+        state: &mut State,
+        o: usize,
+        out: &mut Vec<usize>,
+    ) -> Result<(), CommutatorError> {
+        let lib = &self.orbits[o];
+        let k = lib.k;
+        let n = puzzle.orbits[o].pieces.len();
+        let mut next: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for node in &lib.pairs {
+            let (p, q) = (node.pos[0] as usize, node.pos[1] as usize);
+            next[p].push(q);
+            next[q].push(p);
+        }
+        let mut tree = Vec::with_capacity(n);
+        let mut reached = vec![false; n];
+        for root in 0..n {
+            if reached[root] {
+                continue;
+            }
+            reached[root] = true;
+            let first = tree.len();
+            tree.push(root);
+            let mut at = first;
+            while at < tree.len() {
+                for &q in &next[tree[at]] {
+                    if !reached[q] {
+                        reached[q] = true;
+                        tree.push(q);
+                    }
+                }
+                at += 1;
+            }
+            tree[first..].reverse();
+        }
+        let mut rank = vec![0; n];
+        for (r, &p) in tree.iter().enumerate() {
+            rank[p] = r;
+        }
+        loop {
+            let ori = &state.orbits[o].orientations;
+            let Some(&p) = tree.iter().find(|&&i| ori[i] % k != 0) else {
+                return Ok(());
+            };
+            let want = (k - ori[p] % k) % k;
+            // The pair, how often to apply it, whether that fixes its other piece too, and the
+            // length: fixing both first, then the shortest.
+            let mut best: Option<(u32, u8, bool, u32)> = None;
+            for (id, node) in lib.pairs.iter().enumerate() {
+                let (there, a, b) = if node.pos[0] as usize == p {
+                    (1, node.twist[0], node.twist[1])
+                } else if node.pos[1] as usize == p {
+                    (0, node.twist[1], node.twist[0])
+                } else {
+                    continue;
+                };
+                let q = node.pos[there] as usize;
+                if rank[q] < rank[p] {
+                    continue;
+                }
+                let Some(times) = (1..k).find(|&j| (j * a) % k == want) else {
+                    continue;
+                };
+                let fixes = (ori[q] + times * b) % k == 0;
+                let len = node.len * u32::from(times);
+                if best.is_none_or(|(_, _, f, l)| (fixes && !f) || (fixes == f && len < l)) {
+                    best = Some((id as u32, times, fixes, len));
+                }
+            }
+            let Some((id, times, _, _)) = best else {
+                return Err(CommutatorError::Unsolvable(format!(
+                    "no twist pair fixes position {p} of orbit {o}"
+                )));
+            };
+            for _ in 0..times {
+                let start = out.len();
+                self.pair_sequence(o, id, out);
+                for &m in &out[start..] {
+                    self.moves[m].apply(puzzle, state);
+                }
+            }
         }
     }
 

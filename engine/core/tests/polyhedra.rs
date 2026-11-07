@@ -25,7 +25,7 @@ use twistforge_core::octahedron::{
 use twistforge_core::rng::Rng;
 use twistforge_core::scramble::scramble;
 use twistforge_core::solve::moves::apply_turns;
-use twistforge_core::solve::{Method, SolveError, Solvers};
+use twistforge_core::solve::{Method, Solvers};
 use twistforge_core::state::{SolvedLooks, State};
 
 type Generator = fn(u32) -> Result<PuzzleDefinition, String>;
@@ -344,29 +344,32 @@ fn every_bigger_octahedron_is_solved() {
     }
 }
 
-/// The icosahedra are not solved yet, and say so at once rather than search in vain. Their
-/// corners (face-turning) and tips (vertex-turning) show five orientations and have no pure
-/// 3-cycle or lone twist of the forms the commutator library finds; neither do several of the
-/// face-turning puzzle's edge and centre orbits. When a stronger solver arrives, this test turns
-/// into the solving test above.
+/// The smallest icosahedra, solved and checked. None of them has pure 3-cycles for every orbit:
+/// the corners and some edge and centre orbits of the face-turning ones, the tips (and, at even
+/// sizes, face centres and wings) of the vertex-turning ones get 3-cycles that are pure only
+/// relative to the orbits solved before them, and the odd vertex-turning tips twist pairs
+/// (`solve/commutator/relative.rs`).
 #[test]
-fn the_icosahedra_say_they_need_a_stronger_solver() {
-    for d in [face_icosahedron(3), vertex_icosahedron(3)] {
-        let p = compile(&d.unwrap()).unwrap();
-        let look = Appearance::plain(&p);
-        let mut state = State::solved(&p);
-        notation::apply(&p, &mut state, &scramble(&p, 1, 20));
-        let started = Instant::now();
-        let answer = Solvers::new().solve(&p, &look, &state, Method::Auto, &mut |_| {
-            ControlFlow::Continue(())
-        });
-        match answer {
-            Err(SolveError::Unavailable(message)) => {
-                assert!(message.contains("stronger solver"), "{}: {message}", p.name)
-            }
-            other => panic!("{}: {other:?}", p.name),
-        }
-        // The 3-cycle library is built first; the parity stage then gives up without searching.
-        assert!(started.elapsed().as_secs() < 30, "{}", p.name);
+fn the_smallest_icosahedra_are_solved() {
+    for d in [
+        face_icosahedron(2),
+        face_icosahedron(3),
+        vertex_icosahedron(2),
+        vertex_icosahedron(3),
+    ] {
+        solve_all(&compile(&d.unwrap()).unwrap(), 3);
+    }
+}
+
+/// Every bigger icosahedron, solved and checked. Slow in debug builds, so this runs with
+/// `--ignored` (CI runs it in release).
+#[test]
+#[ignore]
+fn every_bigger_icosahedron_is_solved() {
+    for n in 4..=MAX_FACE_ICOSAHEDRON_SIZE {
+        solve_all(&compile(&face_icosahedron(n).unwrap()).unwrap(), 3);
+    }
+    for n in 4..=MAX_VERTEX_ICOSAHEDRON_SIZE {
+        solve_all(&compile(&vertex_icosahedron(n).unwrap()).unwrap(), 3);
     }
 }

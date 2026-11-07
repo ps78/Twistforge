@@ -17,8 +17,8 @@ of a list of special cases:
 (solve a cube) are built, and M4 (all families) is started with the Pyraminx from 3 to 10
 layers (the classic solved optimally, the rest by commutators) and the Megaminx, Gigaminx,
 Teraminx and Petaminx (by commutators), then the octahedra (the Skewb Diamond and FTO family,
-Trajber's Octahedron and bigger, solved by commutators) and icosahedra (playable, not yet
-solved), all playable on the same page: the three toolchains, both engine bridges, Docker Compose and CI; an
+Trajber's Octahedron and bigger) and icosahedra, all solved by commutators and all playable on
+the same page: the three toolchains, both engine bridges, Docker Compose and CI; an
 engine that compiles any N×N×N from 2 to 10 from its geometry, applies and names its moves, and
 counts its states exactly as published; a Play page where any of those cubes can be turned in 3D
 by dragging, by keys or by typed notation, scrambled, undone and reset; and solvers for all of

@@ -17,9 +17,9 @@ solver, the 2×2×2 optimal table, two-phase, staged big-cube solving and soluti
 layers) and the Megaminx at 3, 5, 7, 9 (commutators) through engine, bridges, renderer and Play
 page, each size's count checked against a published formula ([docs/m4-plan.md](docs/m4-plan.md));
 then the octahedra and icosahedra, each turned by faces and by vertices, counts checked against
-closed formulas derived orbit by orbit; the octahedra solve by commutators, the icosahedra do not
-yet (the solver says so).
-What is left of M3 is **true N×N reduction**. What is left of M4 is solving the icosahedra, the cuboids, bandaged cubes and
+closed formulas derived orbit by orbit, all solved by commutators (the icosahedra with 3-cycles
+that are pure relative to an order of their orbits).
+What is left of M3 is **true N×N reduction**. What is left of M4 is the cuboids, bandaged cubes and
 the even Megaminx sizes (Kilominx, Master Kilominx), which need axes other than face axes; see
 [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
 Do not settle one silently. Record the outcome in [docs/decisions.md](docs/decisions.md).

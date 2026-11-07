@@ -338,7 +338,8 @@ Trajber's Octahedron's 40 503 019 070 029 824 000).
 ### The solver
 
 The octahedra are solved by the generic commutator solver, and needed one change; the icosahedra
-are not solved yet.
+were not solved in this slice (they are now: see
+[Solving the icosahedra](#solving-the-icosahedra-2026-11-07)).
 
 - **The parity stage works in stages.** The FTO's corners and the 4-layer FTO's two sets of four
   on-axis centres have no pure 3-cycle of the forms the library finds, so they are *rigid*, and
@@ -399,11 +400,103 @@ icosahedron and 1.1 s for the 9-layer vertex-turning one.
 
 ### Still not done
 
-- **Solving the icosahedra.** They need pure 3-cycles of longer forms (commutators whose halves
-  are themselves short pure-ish sequences, found by a deeper search), and, for the vertex-turning
-  puzzles' tips, pure twists, which no commutator gives: a twist macro (turn the tip's cap, then
-  solve everything else by 3-cycles) and a linear solve over ℤ₅ for the twists that remain. The
-  other families' solvers are unaffected.
+- ~~Solving the icosahedra.~~ Done, [below](#solving-the-icosahedra-2026-11-07).
 - Even vertex-turning octahedra (every piece one sticker) and the corner-turning octahedron with
   equal slabs (its face centres are points) are not offered.
 - **Not verified:** a real phone, Docker Compose, CI.
+
+## Solving the icosahedra (2026-11-07)
+
+Every face-turning (2 … 5) and vertex-turning (2 … 9) icosahedron is now solved by the generic
+solver and checked by look, with no code for either family: the new part,
+`solve/commutator/relative.rs`, works from the compiled moves like the rest of the library.
+`Solvers::solve` no longer reports them unavailable.
+
+### What was missing
+
+Measured per orbit with the existing library (the slice above): the orbits without a pure
+3-cycle, and too big for the parity stage to place by search.
+
+| Puzzle | Orbits | Without pure 3-cycles |
+| --- | --- | --- |
+| Face-turning 2 | 3 | all three: 20 face centres, 60 two-sticker pieces, 12 corners |
+| Face-turning 3 | 5 | corners, 30 middle edges, one 60-centre orbit (the 20 face centres are carried by the frame and placed by the parity stage) |
+| Face-turning 4 | 10 | corners, the 20 face centres, two 60-centre orbits, one wing orbit |
+| Face-turning 5 | 14 | corners, the 30 middle edges, one 60-centre orbit |
+| Vertex-turning 2 | 2 | both: 12 tips, 20 face centres |
+| Vertex-turning odd | 3 … 18 | the 12 tips only |
+| Vertex-turning 4, 6, 8 | 5, 10, 17 | the tips, the 20 face centres (4, 6) or a 60-centre orbit (8), one wing orbit |
+
+The tips of the odd vertex-turning puzzles are not fixed in place, as the slice above assumed:
+the middle slab holds the ten tips round its axis (a cut lies between `2/3` and `1` of the way
+from a vertex to its neighbours, so the neighbours sit inside the slab) and moves them as a
+rotation would. So they are carried by the frame, and their twist shows.
+
+### Relative purity
+
+An orbit's 3-cycles only have to leave alone the orbits solved *before* it; whatever they do to
+the orbits solved after it is put right there. The orbits that have pure 3-cycles are solved last,
+so the hard orbits only have to protect each other and the orbits the parity stage places. The
+same overlap argument as for pure 3-cycles applies orbit by orbit: if the footprints of `A` and
+`B` meet in one piece of orbit `o` and not at all in the orbits to protect, `[A, B]` is a 3-cycle
+in `o` that leaves them alone, since moves keep each orbit to itself. Conjugates keep that
+property, so the conjugation closure works unchanged. Every seed is commutator-shaped, so it keeps
+the parity and twist sums the parity stage sets; each is still applied and checked before use.
+
+- **First tier**: `A`, `B` among single-layer turns and their conjugates `x y x⁻¹` (`B` a single
+  turn where the pairs pass the second search's limit), overlap counted per orbit. That gives
+  every size but the two 2-layer puzzles an order, with seeds of 8 to 12 turns.
+- **Second tier**, only where the first leaves no order: `A = Y = wᵐ`, a power of a short word
+  (`x y` or `[x, y]`) whose exponent is a multiple of the word's order on each orbit to protect,
+  so `Y` vanishes there (the power trick), and `[Y, z]` vanishes there too. On the 2-layer
+  puzzles, whose every turn is half the puzzle, this gives seeds of 22 to 86 turns where the
+  plain power trick (`[A, B]ᵐ`) needed 420.
+- **The order** is chosen by branch and bound over the hard orbits: each needs seeds that leave
+  alone every orbit before it, and the order with the least sum of orbit size times shortest seed
+  wins. There are at most five hard orbits on any size offered, so every order is looked at.
+- **Twist pairs** for orbits carried by the frame whose twist shows (the odd tips): the parity
+  stage places their positions and gives them the solved twist sum (5¹² arrangements are
+  otherwise far too many to search); commutators that twist two of them in place, found by the
+  first tier and closed under conjugation, fix the rest. Pairs join only tips at the same
+  distance (a rotation keeps distances), never opposite ones, so the tips are fixed leaves first
+  along a breadth-first tree of the pairs, the root last by the sum.
+
+The suggested twist macros with a linear solve over ℤ₅ were not needed: the tips move, so
+commutators twist them in pairs. Only orbits that would otherwise make the parity stage give up
+take part (more than eight times its limit of arrangements), so every other puzzle builds and
+solves exactly as before: their libraries, parity stages and solutions are unchanged.
+
+### Measurements
+
+Native release build, three random-move scrambles each
+(`cargo test --release -p twistforge-core --test polyhedra -- --include-ignored --nocapture`).
+"First solve" includes building the library.
+
+| Puzzle | Turns, mean | Turns, max | First solve | All three |
+| --- | --- | --- | --- | --- |
+| Face-turning icosahedron 2 | 1 740 | 1 822 | 0.30 s | 0.31 s |
+| Face-turning icosahedron 3 | 1 181 | 1 275 | 0.51 s | 0.52 s |
+| Face-turning icosahedron 4 | 3 199 | 3 216 | 3 s | 3 s |
+| Face-turning icosahedron 5 | 4 141 | 4 188 | 4 s | 4 s |
+| Vertex-turning icosahedron 2 | 356 | 397 | 0.22 s | 0.22 s |
+| Vertex-turning icosahedron 3 | 501 | 550 | 0.33 s | 0.33 s |
+| Vertex-turning icosahedron 4 | 1 280 | 1 307 | 0.93 s | 0.93 s |
+| Vertex-turning icosahedron 5 | 1 472 | 1 530 | 0.79 s | 0.80 s |
+| Vertex-turning icosahedron 6 | 2 691 | 2 759 | 8 s | 8 s |
+| Vertex-turning icosahedron 7 | 2 828 | 2 901 | 3 s | 3 s |
+| Vertex-turning icosahedron 8 | 4 381 | 4 399 | 48 s | 48 s |
+| Vertex-turning icosahedron 9 | 4 627 | 4 651 | 7 s | 7 s |
+
+The solutions are as long as the commutator solver's elsewhere for the same number of pieces
+(the vertex-turning 3 has the Megaminx's pieces: 501 turns against 564; the 9 the Petaminx's:
+4 627 against 4 195). The 2-layer face-turning puzzle is the odd one out: 92 pieces, 1 740 turns,
+because its wings' seeds are second-tier (38 turns before conjugation). Of the vertex-turning
+8's 48 s, 32 s are its library's first two searches, measured before this change too.
+
+### Still not done
+
+- Shorter solutions. No commutator solution is simplified yet (two turns of one layer in a row are
+  not merged), on any puzzle; doing it would change every family's solutions, so it is a task of
+  its own.
+- **Not verified:** the icosahedra solved in the browser (WASM); the bigger ones' library builds
+  take seconds there too.

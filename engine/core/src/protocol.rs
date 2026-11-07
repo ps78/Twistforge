@@ -1356,20 +1356,19 @@ mod tests {
             "moves": "U F' G H"
         }));
         assert_eq!(a["moves"], "U F' G H");
-        // The octahedra are solved by commutators.
-        let solved = done(json!({
-            "kind": "solve", "puzzle": {"family": "faceOctahedron", "size": 3}, "moves": "U F' G"
-        }));
-        assert_eq!(solved["method"], "commutator");
+        // The octahedra and icosahedra are solved by commutators.
+        for family in ["faceOctahedron", "faceIcosahedron", "vertexIcosahedron"] {
+            let solved = done(json!({
+                "kind": "solve", "puzzle": {"family": family, "size": 3}, "moves": "U F' U"
+            }));
+            assert_eq!(solved["method"], "commutator", "{family}");
+        }
         for request in [
             json!({"kind": "compile", "puzzle": {"family": "faceOctahedron", "size": 1}}),
             json!({"kind": "compile", "puzzle": {"family": "faceOctahedron", "size": 11}}),
             json!({"kind": "compile", "puzzle": {"family": "vertexOctahedron", "size": 4}}),
             json!({"kind": "compile", "puzzle": {"family": "faceIcosahedron", "size": 6}}),
             json!({"kind": "compile", "puzzle": {"family": "vertexIcosahedron", "size": 10}}),
-            // No solver reaches the icosahedra yet, and the job says so.
-            json!({"kind": "solve", "puzzle": {"family": "vertexIcosahedron", "size": 3},
-                   "moves": "R U"}),
         ] {
             let event = run_job_json(&request.to_string(), keep_going);
             assert!(

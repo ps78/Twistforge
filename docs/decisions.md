@@ -534,3 +534,32 @@ geometry, the formulas and the measurements.
 - **The renderer's sliver floor drops to 0.02.** The bigger icosahedra have pieces 0.024 to 0.042
   thick; the view's style follows the thinnest piece, so their seams are hairlines. Making the
   style robust to a few slivers is left for later.
+
+## 2026-11-07 — The icosahedra solved: 3-cycles pure relative to an order of the orbits
+
+Built: every face-turning (2 … 5) and vertex-turning (2 … 9) icosahedron is solved by the generic
+solver and checked by look. [m4-plan.md](m4-plan.md#solving-the-icosahedra-2026-11-07) has the
+measurements.
+
+- **Relative purity instead of a deeper search for pure 3-cycles.** Where an orbit has no pure
+  3-cycle and too many arrangements for the parity stage, its 3-cycles only need to leave alone
+  the orbits solved before it. The library finds such seeds (commutators whose footprints meet in
+  one piece of that orbit and nowhere in the orbits to protect) and an order of those orbits,
+  which are solved first; the orbits with pure 3-cycles come last, as before. Reason: with ten or
+  six axes, turns' footprints almost never meet in one piece of the whole puzzle, but they often
+  do once only a few orbits count; this needed no new kind of search, only the overlap counted
+  per orbit. Alternative not taken: longer pure seeds (commutators of commutators), which the
+  previous slice found almost nothing with and which would be longer.
+- **The power trick, only where the plain commutators leave no order** (the 2-layer puzzles, whose
+  every turn is half the puzzle): `[wᵐ, z]` with `wᵐ` the identity on the orbits to protect. Its
+  seeds are 22 to 86 turns; `[A, B]ᵐ` alone needed 420.
+- **Twist pairs, not twist macros, for the odd vertex-turning tips.** The suggested approach (a
+  macro per tip and a linear solve over ℤ₅) assumed the tips never move; the middle slab moves
+  them as a rotation would, so commutators twist them in pairs, and the parity stage gives them
+  the solved twist sum. Same order of turns, no linear algebra, no per-family assumption.
+- **Only orbits that would make the parity stage give up take part.** An orbit without pure
+  3-cycles that the parity stage can still place (an FTO's corners) stays rigid, so every puzzle
+  that solved before builds the same library and gets the same solutions. `OutOfReach` stays for
+  a puzzle where neither tier finds an order; none offered has one.
+- **Solutions are not simplified**, on any puzzle (two turns of one layer in a row are not
+  merged). Doing so would change every family's solutions, so it is left for a task of its own.

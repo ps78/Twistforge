@@ -77,7 +77,8 @@ for the Pyraminx, Megaminx, octahedron and icosahedron families.
 | `group.rs`, `count.rs`, `bigint.rs`, `rng.rs` | Schreier–Sims, state counts, big integers, seeded randomness. |
 | `enumerate.rs`, `perm.rs` | The M0 brute-force enumeration and its permutation type. |
 | `solve/mod.rs` | Which solver runs, big cubes in stages, the check that every answer looks solved, the fallback to commutators, random states, and the rigid orbits placed one after another (`place_rigid`). |
-| `solve/commutator.rs` | The generic solver: pure 3-cycles as commutators (a second search, with both halves conjugated, for orbits the first leaves empty), closed under conjugation; the parity stage, which also places orbits carried by the frame, and says at once when a rigid orbit is too big to search (`OutOfReach`: the icosahedra); orbit by orbit; pieces a move twists alone, last. |
+| `solve/commutator.rs` | The generic solver: pure 3-cycles as commutators (a second search, with both halves conjugated, for orbits the first leaves empty), closed under conjugation; the parity stage, which also places orbits carried by the frame, and says at once when a rigid orbit is too big to search (`OutOfReach`); orbit by orbit; pieces a move twists alone, last. |
+| `solve/commutator/relative.rs` | For orbits with no pure 3-cycle and too big to place by search (the icosahedra's): 3-cycles pure only relative to the orbits solved before them, from commutators of turns and of powers that vanish on those orbits, and the order to solve them in; twist pairs for orbits carried by the frame whose twist shows. |
 | `solve/table.rs` | Optimal solving from a complete distance table (the 2×2×2, an even cube's corners, the Pyraminx's edges and axial pieces). |
 | `solve/twophase.rs` | Kociemba's two-phase, from the engine's own orbits (the 3×3×3, an odd cube's corners and middle edges). |
 | `solve/moves.rs`, `solve/coord.rs` | Precomputed turns, whole-puzzle rotations and renaming through them; permutation and combination ranks. |
@@ -89,7 +90,7 @@ octahedra and icosahedra and matched to the published figures where there are so
 solvers, for every Pyraminx and Megaminx), `core/tests/polyhedra.rs` (the same for the octahedra
 and icosahedra, and that nudging any cut changes no piece), and `core/tests/solvers.rs` (every
 solver on every cube size, checked by look, with bounds on length). The biggest cubes, and the
-bigger Pyraminxes, Megaminxes and octahedra, are `#[ignore]`d in debug builds; CI runs them in
+bigger Pyraminxes, Megaminxes, octahedra and icosahedra, are `#[ignore]`d in debug builds; CI runs them in
 release:
 
 ```bash
