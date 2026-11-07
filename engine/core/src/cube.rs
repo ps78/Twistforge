@@ -5,7 +5,8 @@
 //! same way it will for every other family.
 
 use crate::definition::{
-    AxisDefinition, FaceDefinition, NamedTurn, NotationTable, PuzzleDefinition,
+    AxisDefinition, FaceDefinition, NamedTurn, NotationStyle, NotationTable, PuzzleDefinition,
+    ScrambleBlocks,
 };
 use crate::geometry::{Plane, Vec3};
 
@@ -93,6 +94,7 @@ pub fn cube(n: u32) -> Result<PuzzleDefinition, String> {
         ],
         slices: vec![turn('M', 0, false), turn('E', 1, false), turn('S', 2, true)],
         rotations: vec![turn('x', 0, true), turn('y', 1, true), turn('z', 2, true)],
+        style: NotationStyle::Sign,
     };
     Ok(PuzzleDefinition {
         name: format!("{n}×{n}×{n}"),
@@ -100,5 +102,6 @@ pub fn cube(n: u32) -> Result<PuzzleDefinition, String> {
         axes,
         notation,
         scramble_length: scramble_length(n),
+        scramble_blocks: ScrambleBlocks::EitherEnd,
     })
 }

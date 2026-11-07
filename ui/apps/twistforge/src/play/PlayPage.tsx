@@ -1,4 +1,4 @@
-// The Play page: one cube in 3D, turned by dragging, by keys or by typed notation, with scramble,
+// The Play page: one puzzle in 3D, turned by dragging, by keys or by typed notation, with scramble,
 // undo, redo, reset, and a solver whose solution can be played move by move.
 //
 // Who knows what: the view animates and knows which pieces a layer holds; the engine reads and
@@ -21,7 +21,21 @@ interface Entry {
 }
 
 const SIZES = [2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+/** The puzzles on offer, by family. Cubes have sizes; the others are one puzzle each so far. */
+const FAMILIES: readonly { family: PuzzleSpec["family"]; label: string; first: PuzzleSpec }[] = [
+  { family: "cube", label: "Cube", first: { family: "cube", size: 3 } },
+  { family: "pyraminx", label: "Pyraminx", first: { family: "pyraminx", size: 3 } },
+  { family: "megaminx", label: "Megaminx", first: { family: "megaminx", size: 3 } },
+];
+const PUZZLE_KEY = "twistforge.play.puzzle";
+/** What an earlier version stored: the cube's size alone. */
 const SIZE_KEY = "twistforge.play.size";
+/** An example for the notation field, per family. */
+const EXAMPLES: Record<PuzzleSpec["family"], string> = {
+  cube: "R U R' U'",
+  pyraminx: "R U' L' r",
+  megaminx: "R++ D-- U",
+};
 const SPEED_KEY = "twistforge.play.speed";
 /** A scramble plays in about this long, whatever its length. */
 const SCRAMBLE_MS = 1800;
@@ -35,12 +49,39 @@ function stored(key: string, fallback: number, valid: (n: number) => boolean): n
   }
 }
 
-function store(key: string, value: number) {
+function store(key: string, value: number | string) {
   try {
     localStorage.setItem(key, String(value));
   } catch {
     // Private windows may refuse; the setting just is not remembered.
   }
+}
+
+const specKey = (s: PuzzleSpec) => `${s.family}:${s.size}`;
+const sameSpec = (a: PuzzleSpec, b: PuzzleSpec) => specKey(a) === specKey(b);
+
+/** The puzzle played last, or the 3×3×3. */
+function storedSpec(): PuzzleSpec {
+  try {
+    const [family, size] = (localStorage.getItem(PUZZLE_KEY) ?? "").split(":");
+    const n = Number(size);
+    if (family === "cube" && n >= 2 && n <= 10) return { family, size: n };
+    if ((family === "pyraminx" || family === "megaminx") && n === 3) return { family, size: n };
+    const old = Number(localStorage.getItem(SIZE_KEY));
+    if (old >= 2 && old <= 10) return { family: "cube", size: old };
+  } catch {
+    // No storage: the default.
+  }
+  return { family: "cube", size: 3 };
+}
+
+/** The letters the keyboard turns, as the puzzle's notation lists them. */
+function keyLetters(puzzle: CompiledPuzzle): string {
+  const { faces, slices, rotations } = puzzle.notation;
+  return [faces, slices, rotations]
+    .filter((list) => list.length > 0)
+    .map((list) => list.map((t) => t.letter).join(" "))
+    .join(", ");
 }
 
 /** A seed below 2⁵³, from the browser's randomness: the engine has none of its own. */
@@ -78,7 +119,14 @@ const JUMP_MS = 1200;
 export function PlayPage({ active }: { active: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<PuzzleView | null>(null);
-  const [size, setSize] = useState(() => stored(SIZE_KEY, 3, (n) => n >= 2 && n <= 10));
+  const [spec, setSpec] = useState<PuzzleSpec>(storedSpec);
+  /** The cube to come back to when the Cube button is pressed again. */
+  const lastCube = useRef<PuzzleSpec>(spec.family === "cube" ? spec : { family: "cube", size: 3 });
+  const choose = (next: PuzzleSpec) => {
+    if (next.family === "cube") lastCube.current = next;
+    setSpec((now) => (sameSpec(now, next) ? now : next));
+    store(PUZZLE_KEY, specKey(next));
+  };
   const [speed, setSpeed] = useState(() => stored(SPEED_KEY, 1, (n) => n >= 0.25 && n <= 4));
   const [puzzle, setPuzzle] = useState<CompiledPuzzle | null>(null);
   const [scramble, setScramble] = useState<Entry[]>([]);
@@ -91,7 +139,6 @@ export function PlayPage({ active }: { active: boolean }) {
   const [solution, setSolution] = useState<Solved | null>(null);
   const [playing, setPlaying] = useState(false);
 
-  const spec: PuzzleSpec = { family: "cube", size };
   const step =
     solution && solution.scramble === scramble
       ? solutionStep(history.done, solution.base, solution.entries, sameEntry)
@@ -116,13 +163,13 @@ export function PlayPage({ active }: { active: boolean }) {
 
   useEffect(() => view.current?.setSpeed(speed), [speed]);
 
-  // A new size: compile it and start solved.
+  // A new puzzle: compile it and start solved.
   useEffect(() => {
     let current = true;
     setPuzzle(null);
     setSolution(null);
     setPlaying(false);
-    engine.compile({ kind: "compile", puzzle: { family: "cube", size } }).then(
+    engine.compile({ kind: "compile", puzzle: spec }).then(
       (p) => {
         if (!current) return;
         view.current?.setPuzzle(p);
@@ -137,7 +184,7 @@ export function PlayPage({ active }: { active: boolean }) {
     return () => {
       current = false;
     };
-  }, [size]);
+  }, [spec]);
 
   // After every move: ask the engine whether the puzzle looks solved, and for the names of moves
   // that came from drags. Keyed on the turns alone, so filling in names does not ask again.
@@ -170,7 +217,7 @@ export function PlayPage({ active }: { active: boolean }) {
     const { spec } = latest.current;
     try {
       const result = await engine.result({ kind: "algorithm", puzzle: spec, moves: text }, "algorithm");
-      if (latest.current.spec.size !== spec.size) return false;
+      if (!sameSpec(latest.current.spec, spec)) return false;
       const entries = result.turns.map(entry);
       for (const e of entries) view.current?.play(e.turn);
       setHistory((h) => entries.reduce(record, h));
@@ -203,7 +250,7 @@ export function PlayPage({ active }: { active: boolean }) {
       // The solver worker: a random-state scramble solves a random state, with its tables.
       const result = await solver.result({ kind: "scramble", puzzle: spec, seed: randomSeed() }, "scramble");
       const now = latest.current;
-      if (now.spec.size !== spec.size) return;
+      if (!sameSpec(now.spec, spec)) return;
       const entries = result.turns.map(entry);
       // Scramble from where the puzzle is: no reset. Everything stays a list of turns from the
       // solved state (that is what the solved check and the solver read), so the earlier scramble
@@ -252,7 +299,7 @@ export function PlayPage({ active }: { active: boolean }) {
     if (event.result.kind !== "solve") return;
     const now = latest.current;
     const still = JSON.stringify([...now.scramble, ...now.history.done].map((e) => e.turn));
-    if (now.spec.size !== spec.size || still !== asked) {
+    if (!sameSpec(now.spec, spec) || still !== asked) {
       setError("The puzzle changed while it was being solved. Solve again.");
       return;
     }
@@ -347,23 +394,34 @@ export function PlayPage({ active }: { active: boolean }) {
 
   return (
     <main className="play" hidden={!active}>
-      <div className="stage" ref={host} aria-label={puzzle ? `${puzzle.name} cube, drag a sticker to turn` : "Loading"} />
+      <div className="stage" ref={host} aria-label={puzzle ? `${puzzle.name}, drag a sticker to turn` : "Loading"} />
       <aside className="panel">
-        <div className="row sizes" role="group" aria-label="Cube size">
-          {SIZES.map((n) => (
+        <div className="row families" role="group" aria-label="Puzzle">
+          {FAMILIES.map((f) => (
             <button
-              key={n}
-              className={n === size ? "primary" : undefined}
-              aria-pressed={n === size}
-              onClick={() => {
-                setSize(n);
-                store(SIZE_KEY, n);
-              }}
+              key={f.family}
+              className={f.family === spec.family ? "primary" : undefined}
+              aria-pressed={f.family === spec.family}
+              onClick={() => choose(f.family === "cube" ? lastCube.current : f.first)}
             >
-              {n}
+              {f.label}
             </button>
           ))}
         </div>
+        {spec.family === "cube" && (
+          <div className="row sizes" role="group" aria-label="Cube size">
+            {SIZES.map((n) => (
+              <button
+                key={n}
+                className={n === spec.size ? "primary" : undefined}
+                aria-pressed={n === spec.size}
+                onClick={() => choose({ family: "cube", size: n })}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+        )}
 
         <p className={`verdict ${solved && scrambled && history.done.length > 0 ? "ok" : ""}`} aria-live="polite">
           {status}
@@ -397,7 +455,7 @@ export function PlayPage({ active }: { active: boolean }) {
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Type moves: R U R' U'"
+            placeholder={`Type moves: ${EXAMPLES[spec.family]}`}
             aria-label="Moves to play"
             spellCheck={false}
             autoCapitalize="off"
@@ -456,8 +514,8 @@ export function PlayPage({ active }: { active: boolean }) {
         </label>
 
         <p className="hint">
-          Drag a sticker to turn its layer; drag the background to look around. Keys: R L U D F B, M E S, x y z, with
-          Shift to turn back. Ctrl+Z undo, Ctrl+Y redo.
+          Drag a sticker to turn its layer; drag the background to look around. Keys: {puzzle ? keyLetters(puzzle) : "…"},
+          with Shift to turn back. Ctrl+Z undo, Ctrl+Y redo.
         </p>
         {stats && (
           <p className="stats">

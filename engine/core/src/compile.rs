@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::TAU;
 use std::fmt;
 
-use crate::definition::{NotationTable, PuzzleDefinition};
+use crate::definition::{NotationTable, PuzzleDefinition, ScrambleBlocks};
 use crate::geometry::{POINT_TOLERANCE, Plane, Polygon, Rotation, Vec3, signed_angle};
 use crate::perm::Permutation;
 
@@ -74,6 +74,8 @@ pub struct CompiledPuzzle {
     pub notation: NotationTable,
     /// How many random moves a scramble takes (from the definition).
     pub scramble_length: u32,
+    /// Which blocks of layers a scramble turns (from the definition).
+    pub scramble_blocks: ScrambleBlocks,
 }
 
 /// A face of the outer solid.
@@ -310,11 +312,17 @@ pub fn compile(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileE
         order_stickers(list, &stickers)?;
     }
 
-    // Layer moves on stickers.
+    // Layer moves on stickers. A spin only means something for a piece with one sticker, whose
+    // shape is then as symmetric as its turns need; the odd shapes of a piece's several stickers
+    // (a kite, a trapezoid) have no spin, and their first vertices need not correspond.
+    let alone: Vec<bool> = stickers
+        .iter()
+        .map(|s| piece_stickers[s.piece].len() == 1)
+        .collect();
     let mut sticker_moves = Vec::new();
     for (axis_id, axis) in axes.iter().enumerate() {
         for layer in 0..axis.layer_count() {
-            let (perm, spins) = sticker_move(axis, axis_id, layer, &stickers, &signatures)?;
+            let (perm, spins) = sticker_move(axis, axis_id, layer, &stickers, &signatures, &alone)?;
             sticker_moves.push((axis_id, layer, perm, spins));
         }
     }
@@ -402,6 +410,7 @@ pub fn compile(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileE
         reference_piece,
         notation: definition.notation.clone(),
         scramble_length: definition.scramble_length,
+        scramble_blocks: definition.scramble_blocks,
     };
     puzzle.rotations = whole_rotations(&puzzle);
     Ok(puzzle)
@@ -585,6 +594,7 @@ fn sticker_move(
     layer: usize,
     stickers: &[Sticker],
     signatures: &[Vec<usize>],
+    alone: &[bool],
 ) -> Result<(Permutation, Vec<u8>), CompileError> {
     let rotation = Rotation::about(axis.direction, -TAU / f64::from(axis.order));
     let in_layer: Vec<usize> = (0..stickers.len())
@@ -605,6 +615,9 @@ fn sticker_move(
             ));
         };
         images[s] = target as u32;
+        if !alone[s] {
+            continue;
+        }
         let turned = rotation.apply(stickers[s].tangent);
         let angle = signed_angle(stickers[target].tangent, turned, stickers[target].normal);
         let units = angle / TAU * f64::from(SPIN_UNITS);

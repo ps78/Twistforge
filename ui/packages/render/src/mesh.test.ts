@@ -52,6 +52,35 @@ describe("piece bodies", () => {
   });
 });
 
+describe("every family's pieces", () => {
+  it("mesh as closed bodies inside their cells, with a tile on each sticker", () => {
+    for (const spec of [
+      { family: "pyraminx", size: 3 },
+      { family: "megaminx", size: 3 },
+    ] as const) {
+      const p = compileSync(spec);
+      // Pieces differ in size (a Megaminx's centre is a thin wedge); the style follows the smallest.
+      const width = Math.min(...p.pieces.map((piece) => cellWidth(piece.cell)));
+      expect(width).toBeGreaterThan(0.05);
+      const style = styleFor(width, p.pieces.length);
+      for (const piece of p.pieces) {
+        const body = roundedCell(piece.cell, style);
+        expect(volume(body)).toBeGreaterThan(0);
+        for (let i = 0; i < body.positions.length / 3; i++) {
+          for (const f of piece.cell) {
+            // Coordinates cross the wire rounded to six decimals, which irrational cuts show.
+            expect(dot(f.normal, point(body, i))).toBeLessThanOrEqual(f.offset - style.gap + 1e-5);
+          }
+        }
+        for (const face of piece.cell) {
+          if (face.sticker === undefined) continue;
+          expect(stickerTile(face, style).indices.length).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
+});
+
 describe("sticker tiles", () => {
   it("sit inside their sticker, on the body's flat face, standing proud of it", () => {
     const p = cube(3);

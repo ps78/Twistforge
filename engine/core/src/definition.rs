@@ -22,6 +22,22 @@ pub struct PuzzleDefinition {
     /// How many random moves a scramble takes. The family knows how long it takes to mix its
     /// puzzles (WCA lengths for cubes); the scrambler does not, so it is part of the definition.
     pub scramble_length: u32,
+    /// Which blocks of layers a scramble may turn: the ones a hand can turn.
+    pub scramble_blocks: ScrambleBlocks,
+}
+
+/// The blocks of layers that are real turns of a puzzle, as opposed to turns of the whole puzzle
+/// minus something. The scrambler draws only these (see [`crate::scramble`]); every block is
+/// still a legal move.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ScrambleBlocks {
+    /// Blocks of up to half the layers, counted from either end of the axis: cubes and
+    /// dodecahedra, whose faces turn from both sides.
+    #[default]
+    EitherEnd,
+    /// Blocks of one up to all but the last layer, counted from the tip: a tetrahedron's
+    /// vertices turn, and the base layer is the rest of the puzzle.
+    FromTip,
 }
 
 /// One face of the outer solid, and the colour its stickers have when solved.
@@ -62,6 +78,20 @@ pub struct NotationTable {
     pub slices: Vec<NamedTurn>,
     /// Whole-puzzle rotations: `x` turns every layer the way its reference face turns.
     pub rotations: Vec<NamedTurn>,
+    /// How a letter's case and a layer number are read.
+    pub style: NotationStyle,
+}
+
+/// How the parser reads a face letter without a layer number.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum NotationStyle {
+    /// SiGN, for cubes and dodecahedra: `R` is the outer layer, `Rw` or `r` the outer two, `2R`
+    /// the second layer, and a range needs `w` (`2-3Rw`).
+    #[default]
+    Sign,
+    /// WCA Pyraminx: `R` is every layer but the base, `r` the tip alone, `2R` the second layer
+    /// and `2-3R` a range, with no `w`.
+    Pyraminx,
 }
 
 /// One name in a [`NotationTable`].

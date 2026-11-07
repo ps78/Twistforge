@@ -11,10 +11,20 @@ use twistforge_core::bigint::BigUint;
 use twistforge_core::compile::{CompiledPuzzle, compile};
 use twistforge_core::count::{StateCount, count_states};
 use twistforge_core::cube::cube;
+use twistforge_core::definition::PuzzleDefinition;
 use twistforge_core::group::DEFAULT_SEED;
+use twistforge_core::megaminx::megaminx;
+use twistforge_core::pyraminx::pyraminx;
 
 fn count(n: u32, appearance: fn(&CompiledPuzzle) -> Appearance) -> StateCount {
-    let puzzle = compile(&cube(n).unwrap()).unwrap();
+    count_definition(&cube(n).unwrap(), appearance)
+}
+
+fn count_definition(
+    definition: &PuzzleDefinition,
+    appearance: fn(&CompiledPuzzle) -> Appearance,
+) -> StateCount {
+    let puzzle = compile(definition).unwrap();
     count_states(&puzzle, &appearance(&puzzle), DEFAULT_SEED, |_| {
         ControlFlow::Continue(())
     })
@@ -104,4 +114,40 @@ fn the_supercube_counts_centre_spins() {
     assert_eq!(c.order.to_string(), "88580102706155225088000");
     // Every piece is distinguishable, so the two counts agree.
     assert_eq!(c.distinct, Some(c.order));
+}
+
+#[test]
+fn the_pyraminx_has_the_published_number_of_states() {
+    // 6!/2 edge arrangements, 2⁵ flips, 3⁴ axial twists: 933 120. The four tips twist freely
+    // (3⁴), and no tip is ever out of place: 75 582 720 in all.
+    let edges = BigUint::factorial(6).div_small(2).0.mul(&big(2).pow(5));
+    let expected = edges.mul(&big(3).pow(4)).mul(&big(3).pow(4));
+    assert_eq!(expected.to_string(), "75582720");
+    let c = count_definition(&pyraminx(3).unwrap(), Appearance::plain);
+    assert_eq!(c.order, expected);
+    assert_eq!(c.distinct, Some(expected));
+}
+
+/// A Megaminx turns corners and edges by 5-cycles, which are even, so each orbit's permutation
+/// is even on its own: 20!/2 · 3¹⁹ for the corners, 30!/2 · 2²⁹ for the edges. Centres never
+/// change place relative to each other.
+fn megaminx_states() -> BigUint {
+    let corners = BigUint::factorial(20).div_small(2).0.mul(&big(3).pow(19));
+    let edges = BigUint::factorial(30).div_small(2).0.mul(&big(2).pow(29));
+    corners.mul(&edges)
+}
+
+#[test]
+fn the_formula_matches_the_megaminx_figure_everyone_quotes() {
+    assert_eq!(
+        megaminx_states().to_string(),
+        "100669616553523347122516032313645505168688116411019768627200000000000"
+    );
+}
+
+#[test]
+fn the_megaminx_has_the_published_number_of_states() {
+    let c = count_definition(&megaminx(3).unwrap(), Appearance::plain);
+    assert_eq!(c.order, megaminx_states());
+    assert_eq!(c.distinct, Some(megaminx_states()));
 }

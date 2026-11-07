@@ -63,27 +63,30 @@ echo '{"kind":"algorithm","puzzle":{"family":"cube","size":3},"moves":"R U R'"'"
 
 Read [docs/m1-plan.md](../docs/m1-plan.md) for how the pieces fit together,
 [docs/m2-plan.md](../docs/m2-plan.md) for what M2 added for the renderer, and
-[docs/m3-plan.md](../docs/m3-plan.md) for the solvers.
+[docs/m3-plan.md](../docs/m3-plan.md) for the solvers, and [docs/m4-plan.md](../docs/m4-plan.md)
+for the Pyraminx and Megaminx.
 
 | Module | What it does |
 | --- | --- |
-| `definition.rs`, `cube.rs` | A puzzle definition (solid, axes, cuts, move names) and the N×N×N generator. |
+| `definition.rs`, `cube.rs`, `pyraminx.rs`, `megaminx.rs` | A puzzle definition (solid, axes, cuts, move names, how notation reads and how a scramble turns) and the generators: the N×N×N cube, the Pyraminx, the Megaminx. |
 | `geometry.rs` | Vectors, planes, polygon clipping, rotations, with the tolerances in one place. |
 | `compile.rs` | Definition → compiled puzzle: stickers, pieces (with their cells), orbits, layer moves, rotations. |
 | `appearance.rs`, `state.rs` | What the puzzle looks like; states, applying moves, "solved" by look. |
-| `notation.rs` | WCA/SiGN parse, print, invert, simplify, metrics, and the canonical name of any turn. |
+| `notation.rs` | WCA/SiGN parse (WCA Pyraminx style, `R++` for fifths), print, invert, simplify, metrics, and the canonical name of any turn. |
 | `scramble.rs` | Random-move scrambles, seeded by the caller, their length from the definition. |
 | `group.rs`, `count.rs`, `bigint.rs`, `rng.rs` | Schreier–Sims, state counts, big integers, seeded randomness. |
 | `enumerate.rs`, `perm.rs` | The M0 brute-force enumeration and its permutation type. |
 | `solve/mod.rs` | Which solver runs, big cubes in stages, the check that every answer looks solved, the fallback to commutators, random states. |
-| `solve/commutator.rs` | The generic solver: pure 3-cycles as commutators, closed under conjugation; the parity stage; orbit by orbit. |
-| `solve/table.rs` | Optimal solving from a complete distance table (the 2×2×2, an even cube's corners). |
+| `solve/commutator.rs` | The generic solver: pure 3-cycles as commutators (a second search, with both halves conjugated, for orbits the first leaves empty), closed under conjugation; the parity stage; orbit by orbit. |
+| `solve/table.rs` | Optimal solving from a complete distance table (the 2×2×2, an even cube's corners, the Pyraminx's edges and axial pieces). |
 | `solve/twophase.rs` | Kociemba's two-phase, from the engine's own orbits (the 3×3×3, an odd cube's corners and middle edges). |
 | `solve/moves.rs`, `solve/coord.rs` | Precomputed turns, whole-puzzle rotations and renaming through them; permutation and combination ranks. |
 
-The tests that matter most are `core/tests/group_orders.rs` (every cube size against its
-published number of states), `core/tests/move_algebra.rs`, and `core/tests/solvers.rs` (every
-solver on every size, checked by look, with bounds on length). The biggest cubes there are
+The tests that matter most are `core/tests/group_orders.rs` (every cube size, the Pyraminx and the
+Megaminx against their published numbers of states), `core/tests/move_algebra.rs`,
+`core/tests/families.rs` (the same, and notation, scrambles and solvers, for the Pyraminx and the
+Megaminx), and `core/tests/solvers.rs` (every solver on every cube size, checked by look, with
+bounds on length). The biggest cubes there are
 `#[ignore]`d in debug builds; CI runs them in release:
 
 ```bash

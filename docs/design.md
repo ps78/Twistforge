@@ -1,6 +1,6 @@
 # Twistforge — high-level design
 
-**Status: 2026-11-06. M0 (skeleton), M1 (engine core: cubes), M2 (play a cube) and M3 (solve a cube), except true N×N reduction, are built.** This is the map for the whole project, not a
+**Status: 2026-11-06. M0 (skeleton), M1 (engine core: cubes), M2 (play a cube) and M3 (solve a cube), except true N×N reduction, are built, and M4 is started: the classic Pyraminx and Megaminx.** This is the map for the whole project, not a
 specification of any one part. Every milestone below gets its own `docs/<area>-plan.md` once it is
 about to start. Decisions taken along the way go into [decisions.md](decisions.md).
 
@@ -42,8 +42,8 @@ project images onto it, and later design whole new mechanisms and print them.
 | --- | --- | --- |
 | Cubes | 2×2×2 … 10×10×10 | Odd sizes have fixed centres, even sizes do not. |
 | Cuboids | n×m×k, n, m, k ∈ {2…10} | A face that is not square turns only 180°. Shape-shifting (a 90° turn that leaves the cuboid's outline) is out of scope. |
-| Pyraminx | 3 layers (classic) and up: Master (4), Professor (5), … | Tips are trivial pieces but are part of the state. |
-| Megaminx | Kilominx (2), Megaminx (3), Master Kilominx (4), Gigaminx (5), … Teraminx (7) | Even sizes have no fixed centres. |
+| Pyraminx | 3 layers (classic) and up: Master (4), Professor (5), … | Tips are trivial pieces but are part of the state. **Built: the classic.** The bigger ones wait for a state count to check them against ([m4-plan.md](m4-plan.md)). |
+| Megaminx | Kilominx (2), Megaminx (3), Master Kilominx (4), Gigaminx (5), … Teraminx (7) | Even sizes have no fixed centres. **Built: the Megaminx.** The Kilominx cannot be described by cuts perpendicular to face axes (it needs axes through edges); the bigger ones wait for a count. |
 | Bandaged cubes | Any of the above with pieces fused together | Read as **bandaged** (fused pieces block some turns), see [open decisions](#open-decisions). |
 | Builder variants | Any of the above with a new outer shape or images | Same mechanism, new appearance. |
 | New mechanisms | Optional | User-defined cut planes and axes. |
@@ -388,7 +388,7 @@ Twistforge/
 ├── docs/
 │   ├── design.md             this file
 │   ├── decisions.md          append-only decision log
-│   └── m1-plan.md … m3-plan.md one plan per milestone, from M1 on
+│   └── m1-plan.md … m4-plan.md one plan per milestone, from M1 on
 ├── engine/                   Rust crates
 │   ├── core/                 model, geometry compiler, state, notation, group theory; the JSON protocol;
 │   │                         solve/: commutator solver, distance tables, two-phase (a module, not a crate:
@@ -451,7 +451,7 @@ Each one ships something usable.
 | **M1** | Engine core: cubes | Geometry compiler, state, moves, notation for N×N×N. Group-order tests pass for 2…10. **Done 2026-11-06**, see [m1-plan.md](m1-plan.md). |
 | **M2** | Play a cube | Three.js renderer at the realism bar, drag-to-turn, animation, scramble, undo. 2×2 … 10×10. **Done 2026-11-06**, see [m2-plan.md](m2-plan.md). |
 | **M3** | Solve a cube | Generic commutator solver; 2×2 optimal; 3×3 two-phase; solution playback. Then N×N reduction. **Built 2026-11-06 except true reduction** (big cubes are solved in stages meanwhile), see [m3-plan.md](m3-plan.md). |
-| **M4** | All families | Cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes in engine, renderer and solvers. |
+| **M4** | All families | Cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes in engine, renderer and solvers. **Started 2026-11-06: the classic Pyraminx (optimal solver) and Megaminx (commutators), in engine, both bridges, renderer and Play page**, see [m4-plan.md](m4-plan.md). |
 | **M5** | Optimal 3×3 | Table generation (CLI), server solve jobs with progress and cancel; measure on target hardware. |
 | **M6** | Camera scan | Guided capture, colour classification, validation, correction UI — cubes first. |
 | **M7** | Builder studio | Shape mods, cut-plane offsets, image projection, appearance-derived solved state, projects. |

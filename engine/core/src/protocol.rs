@@ -22,8 +22,10 @@ use crate::cube;
 use crate::definition::NamedTurn;
 use crate::enumerate::{self, EnumerateError, Progress};
 use crate::group::DEFAULT_SEED;
+use crate::megaminx;
 use crate::notation::{self, Move, Turn};
 use crate::perm::Permutation;
+use crate::pyraminx;
 use crate::scramble;
 use crate::solve::{self, Solvers};
 use crate::state::{SolvedLooks, State};
@@ -64,6 +66,16 @@ pub enum JobRequest {
 pub enum PuzzleSpec {
     /// The N×N×N cube, `size` from 2 to 10.
     Cube {
+        /// Layers per axis.
+        size: u32,
+    },
+    /// The Pyraminx, `size` layers per vertex axis (3 is the classic).
+    Pyraminx {
+        /// Layers per axis.
+        size: u32,
+    },
+    /// The Megaminx, `size` layers per face axis (3 is the classic).
+    Megaminx {
         /// Layers per axis.
         size: u32,
     },
@@ -156,9 +168,9 @@ impl MoveWire {
 
 /// Make a scramble.
 ///
-/// Without a `length`, the 2×2×2 and 3×3×3 are scrambled the way WCA scrambles them: a uniformly
-/// random state, solved, and the solution inverted. Every other puzzle, and any request with a
-/// `length`, gets random moves.
+/// Without a `length`, the 2×2×2, 3×3×3 and Pyraminx are scrambled the way WCA scrambles them: a
+/// uniformly random state, solved, and the solution inverted. Every other puzzle, and any
+/// request with a `length`, gets random moves.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScrambleRequest {
@@ -201,7 +213,7 @@ pub enum SolveMethod {
     /// The best this puzzle has. Never the answer's method.
     #[default]
     Auto,
-    /// Optimal, from a complete distance table (the 2×2×2).
+    /// Optimal, from a complete distance table (the 2×2×2 and the Pyraminx).
     Optimal,
     /// Kociemba's two-phase algorithm (the 3×3×3): about 21 moves.
     TwoPhase,
@@ -790,6 +802,8 @@ fn compile_spec(spec: &PuzzleSpec) -> Result<Rc<CompiledPuzzle>, JobError> {
     }
     let definition = match spec {
         PuzzleSpec::Cube { size } => cube::cube(*size).map_err(JobError::Invalid)?,
+        PuzzleSpec::Pyraminx { size } => pyraminx::pyraminx(*size).map_err(JobError::Invalid)?,
+        PuzzleSpec::Megaminx { size } => megaminx::megaminx(*size).map_err(JobError::Invalid)?,
     };
     let puzzle = Rc::new(
         compiler::compile(&definition).map_err(|e| JobError::Invalid(format!("compile: {e}")))?,
@@ -1345,6 +1359,60 @@ mod tests {
         );
         assert_eq!(fixed["randomState"], false);
         assert_eq!(fixed["turns"].as_array().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn the_pyraminx_and_megaminx_go_through_the_protocol() {
+        let p = done(json!({"kind": "compile", "puzzle": {"family": "pyraminx", "size": 3}}));
+        assert_eq!(p["name"], "Pyraminx");
+        assert_eq!(p["stickers"].as_array().unwrap().len(), 36);
+        assert_eq!(p["axes"].as_array().unwrap().len(), 4);
+        assert_eq!(p["axes"][0]["order"], 3);
+        let m = done(json!({"kind": "compile", "puzzle": {"family": "megaminx", "size": 3}}));
+        assert_eq!(m["name"], "Megaminx");
+        assert_eq!(m["stickers"].as_array().unwrap().len(), 132);
+        assert_eq!(m["faces"].as_array().unwrap().len(), 12);
+        assert_eq!(m["axes"][0]["order"], 5);
+        // Moves are named in each family's own way, and read back.
+        let a = done(json!({
+            "kind": "algorithm", "puzzle": {"family": "pyraminx", "size": 3},
+            "moves": "U L' r", "turns": [{"axis": 2, "layers": [0, 1], "amount": 1}]
+        }));
+        assert_eq!(a["moves"], "U L' r R");
+        let a = done(json!({
+            "kind": "algorithm", "puzzle": {"family": "megaminx", "size": 3}, "moves": "R++ D--"
+        }));
+        assert_eq!(a["moves"], "R2 D2'");
+        // The Pyraminx solves optimally and scrambles from a random state; the Megaminx by
+        // commutators.
+        let solved = done(json!({
+            "kind": "solve", "puzzle": {"family": "pyraminx", "size": 3}, "moves": "U L' r"
+        }));
+        assert_eq!(solved["method"], "optimal");
+        assert_eq!(solved["optimal"], true);
+        assert!(solved["turns"].as_array().unwrap().len() <= 3);
+        let scramble = done(json!({
+            "kind": "scramble", "puzzle": {"family": "pyraminx", "size": 3}, "seed": 4
+        }));
+        assert_eq!(scramble["randomState"], true);
+        let solved = done(json!({
+            "kind": "solve", "puzzle": {"family": "megaminx", "size": 3}, "moves": "R U' F2"
+        }));
+        assert_eq!(solved["method"], "commutator");
+        for request in [
+            json!({"kind": "compile", "puzzle": {"family": "pyraminx", "size": 2}}),
+            json!({"kind": "compile", "puzzle": {"family": "pyraminx", "size": 4}}),
+            json!({"kind": "compile", "puzzle": {"family": "megaminx", "size": 2}}),
+            json!({"kind": "algorithm", "puzzle": {"family": "pyraminx", "size": 3}, "moves": "F"}),
+            json!({"kind": "solve", "puzzle": {"family": "megaminx", "size": 3}, "moves": "R",
+                   "method": "optimal"}),
+        ] {
+            let event = run_job_json(&request.to_string(), keep_going);
+            assert!(
+                matches!(event, JobEvent::Failed { .. }),
+                "{request} gave {event:?}"
+            );
+        }
     }
 
     #[test]

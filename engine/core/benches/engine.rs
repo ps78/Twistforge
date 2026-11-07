@@ -3,7 +3,8 @@
 //! - applying moves to a state: the inner loop of every solver;
 //! - compiling a puzzle: paid once per puzzle, but on the phone, before anything shows;
 //! - counting states: the compiler's oracle, run in CI for every size;
-//! - solving: building each solver's tables (once per puzzle) and solving fixed scrambles.
+//! - solving: building each solver's tables (once per puzzle) and solving fixed scrambles;
+//! - the Pyraminx and Megaminx, through all of the above.
 //!
 //! Run with `cargo bench -p twistforge-core`.
 
@@ -19,7 +20,9 @@ use twistforge_core::compile::compile;
 use twistforge_core::count::count_states;
 use twistforge_core::cube::cube;
 use twistforge_core::group::DEFAULT_SEED;
+use twistforge_core::megaminx::megaminx;
 use twistforge_core::notation;
+use twistforge_core::pyraminx::pyraminx;
 use twistforge_core::scramble::scramble;
 use twistforge_core::solve::{Method, Solvers};
 use twistforge_core::state::State;
@@ -102,11 +105,57 @@ fn solve_cubes(c: &mut Criterion) {
     group.finish();
 }
 
+/// The Pyraminx and the Megaminx: compiling, counting, and the solvers they have.
+fn other_families(c: &mut Criterion) {
+    let definitions = [pyraminx(3).unwrap(), megaminx(3).unwrap()];
+    let mut group = c.benchmark_group("pyraminx and megaminx");
+    group.sample_size(10);
+    for definition in &definitions {
+        let name = &definition.name;
+        group.bench_function(format!("compile {name}"), |b| {
+            b.iter(|| compile(black_box(definition)).unwrap());
+        });
+        let puzzle = compile(definition).unwrap();
+        let appearance = Appearance::plain(&puzzle);
+        group.bench_function(format!("count {name}"), |b| {
+            b.iter(|| {
+                count_states(&puzzle, &appearance, DEFAULT_SEED, |_| {
+                    ControlFlow::Continue(())
+                })
+                .unwrap()
+            });
+        });
+        let mut state = State::solved(&puzzle);
+        notation::apply(
+            &puzzle,
+            &mut state,
+            &scramble(&puzzle, 1, puzzle.scramble_length),
+        );
+        let solve = |solvers: &Solvers| {
+            solvers
+                .solve(&puzzle, &appearance, &state, Method::Auto, &mut |_| {
+                    ControlFlow::Continue(())
+                })
+                .unwrap()
+        };
+        group.bench_function(format!("solve {name}, tables and solve"), |b| {
+            b.iter(|| solve(&Solvers::new()));
+        });
+        let warm = Solvers::new();
+        solve(&warm);
+        group.bench_function(format!("solve {name}, solve"), |b| {
+            b.iter(|| solve(black_box(&warm)));
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     apply_moves,
     compile_cubes,
     count_cubes,
-    solve_cubes
+    solve_cubes,
+    other_families
 );
 criterion_main!(benches);

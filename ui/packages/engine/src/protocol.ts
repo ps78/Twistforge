@@ -20,7 +20,10 @@ export interface EnumerateRequest {
 }
 
 /** Which puzzle, by family and size. */
-export type PuzzleSpec = { family: "cube"; /** 2 to 10. */ size: number };
+export type PuzzleSpec =
+  | { family: "cube"; /** 2 to 10. */ size: number }
+  | { family: "pyraminx"; /** 3, the classic. */ size: number }
+  | { family: "megaminx"; /** 3, the classic. */ size: number };
 
 /** Compile a puzzle into the contract the renderer and runtime consume. */
 export interface CompileRequest {
@@ -52,9 +55,9 @@ export interface AlgorithmRequest {
 }
 
 /**
- * Make a scramble. Without `length`, the 2×2×2 and 3×3×3 get a random-state scramble (a uniformly
- * random state, solved, the solution inverted, as WCA does); everything else, and any request
- * with a `length`, gets random moves.
+ * Make a scramble. Without `length`, the 2×2×2, 3×3×3 and Pyraminx get a random-state scramble (a
+ * uniformly random state, solved, the solution inverted, as WCA does); everything else, and any
+ * request with a `length`, gets random moves.
  */
 export interface ScrambleRequest {
   kind: "scramble";

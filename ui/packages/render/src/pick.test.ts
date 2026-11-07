@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compileSync } from "@twistforge/engine/node";
 import { applyTurn, positions, solvedState } from "@twistforge/runtime";
 import { chooseCandidate, dragAngle, dragCandidates, snapSteps, type Screen } from "./pick";
-import type { Vec3 } from "./vec";
+import { cross, dot, type Vec3 } from "./vec";
 
 const p3 = compileSync({ family: "cube", size: 3 });
 
@@ -24,6 +24,37 @@ function pick(x: number, y: number, drag: Screen, state = solvedState(p3)) {
   const chosen = chooseCandidate(candidates, drag)!;
   return { axis: chosen.axis, layer: chosen.layer, angle: dragAngle(chosen, drag), candidates };
 }
+
+describe("drag to turn on other families", () => {
+  it("offers every axis but the one pointing out of the touched face", () => {
+    for (const spec of [
+      { family: "pyraminx", size: 3 },
+      { family: "megaminx", size: 3 },
+    ] as const) {
+      const p = compileSync(spec);
+      for (const face of p.faces) {
+        // Look straight at the face: its normal towards the viewer, any two directions across.
+        const n = face.normal;
+        const helper: Vec3 = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+        const u = cross(helper, n);
+        const ul = Math.hypot(...u);
+        const across: Vec3 = [u[0] / ul, u[1] / ul, u[2] / ul];
+        const up = cross(n, across);
+        const project = (q: Vec3): Screen => [
+          100 * (q[0] * across[0] + q[1] * across[1] + q[2] * across[2]),
+          -100 * (q[0] * up[0] + q[1] * up[1] + q[2] * up[2]),
+        ];
+        // A point near the face's middle, a little off-centre.
+        const sticker = p.stickers.find((s) => p.faces[s.face] === face)!;
+        const candidates = dragCandidates(p, sticker.centroid, n, () => 0, project);
+        expect(candidates.length, `${p.name} ${face.name}`).toBe(p.axes.length - 1);
+        for (const c of candidates) {
+          expect(Math.abs(dot(p.axes[c.axis]!.direction, n))).toBeLessThan(0.8);
+        }
+      }
+    }
+  });
+});
 
 describe("drag to turn", () => {
   it("never offers the axis that points out of the touched face", () => {

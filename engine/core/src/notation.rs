@@ -16,7 +16,7 @@ use std::fmt;
 use std::ops::RangeInclusive;
 
 use crate::compile::CompiledPuzzle;
-use crate::definition::NamedTurn;
+use crate::definition::{NamedTurn, NotationStyle};
 use crate::state::State;
 
 /// Which part of the notation table a move's letter comes from.
@@ -142,19 +142,36 @@ impl Move {
 
     /// Prints the move in canonical spelling.
     pub fn format(&self, puzzle: &CompiledPuzzle) -> String {
-        let order = puzzle.axes[self.axis(puzzle)].order;
+        let axis = &puzzle.axes[self.axis(puzzle)];
+        let order = axis.order;
         let mut out = String::new();
-        if self.kind == MoveKind::Face {
+        if self.kind == MoveKind::Face && puzzle.notation.style == NotationStyle::Pyraminx {
+            // R is all but the base layer, r the tip; anything else names its layers.
+            let upper = (self.first, self.last) == (1, axis.layer_count() as u32 - 1);
+            let tip = (self.first, self.last) == (1, 1);
             match (self.first, self.last) {
-                (1, 1) | (1, 2) => {}
+                _ if upper || tip => {}
                 (a, b) if a == b => out.push_str(&a.to_string()),
-                (1, b) => out.push_str(&b.to_string()),
                 (a, b) => out.push_str(&format!("{a}-{b}")),
             }
-        }
-        out.push(self.letter);
-        if self.kind == MoveKind::Face && self.last > self.first {
-            out.push('w');
+            out.push(if tip && !upper {
+                self.letter.to_ascii_lowercase()
+            } else {
+                self.letter
+            });
+        } else {
+            if self.kind == MoveKind::Face {
+                match (self.first, self.last) {
+                    (1, 1) | (1, 2) => {}
+                    (a, b) if a == b => out.push_str(&a.to_string()),
+                    (1, b) => out.push_str(&b.to_string()),
+                    (a, b) => out.push_str(&format!("{a}-{b}")),
+                }
+            }
+            out.push(self.letter);
+            if self.kind == MoveKind::Face && self.last > self.first {
+                out.push('w');
+            }
         }
         let (steps, prime) = if self.amount * 2 <= order {
             (self.amount, false)
@@ -232,7 +249,13 @@ pub fn parse(puzzle: &CompiledPuzzle, text: &str) -> Result<Vec<Move>, NotationE
         let names = named(puzzle, kind, letter).unwrap();
         let axis = &puzzle.axes[names.axis];
         let n = axis.layer_count() as u32;
+        let pyraminx = puzzle.notation.style == NotationStyle::Pyraminx;
         let (first, last) = match (kind, low, high, wide) {
+            // WCA Pyraminx: R is every layer but the base, r the tip.
+            (MoveKind::Face, None, None, false) if pyraminx => (1, n - 1),
+            (MoveKind::Face, None, None, true) if pyraminx => (1, 1),
+            (MoveKind::Face, Some(a), None, _) if pyraminx => (a, a),
+            (MoveKind::Face, Some(a), Some(b), _) if pyraminx => (a, b),
             (MoveKind::Face, None, None, false) => (1, 1),
             (MoveKind::Face, Some(a), None, false) => (a, a),
             (MoveKind::Face, None, None, true) => (1, 2),
@@ -259,8 +282,17 @@ pub fn parse(puzzle: &CompiledPuzzle, text: &str) -> Result<Vec<Move>, NotationE
                 format!("layers {first} to {last} do not exist; there are {n}"),
             );
         }
-        let steps = number(&mut i).unwrap_or(1);
-        let prime = matches!(chars.get(i), Some('\'') | Some('’'));
+        // Megaminx scrambles write two fifths as `++` and minus two fifths as `--`.
+        let pochmann =
+            axis.order >= 5 && matches!(chars.get(i..i + 2), Some(['+', '+'] | ['-', '-']));
+        let steps = if pochmann {
+            let plus = chars[i] == '+';
+            i += 2;
+            if plus { 2 } else { axis.order - 2 }
+        } else {
+            number(&mut i).unwrap_or(1)
+        };
+        let prime = !pochmann && matches!(chars.get(i), Some('\'') | Some('’'));
         if prime {
             i += 1;
         }

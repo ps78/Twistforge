@@ -99,6 +99,28 @@ async fn a_cube_is_counted_through_the_service() {
 }
 
 #[tokio::test]
+async fn a_pyraminx_is_counted_and_solved_through_the_service() {
+    let app = app();
+    let id = start(
+        &app,
+        json!({"kind": "countStates", "puzzle": {"family": "pyraminx", "size": 3}}),
+    )
+    .await;
+    let counted = events(&app, &id).await;
+    assert_eq!(counted.last().unwrap().1["result"]["distinct"], "75582720");
+    let id = start(
+        &app,
+        json!({"kind": "solve", "puzzle": {"family": "pyraminx", "size": 3}, "moves": "U L' r"}),
+    )
+    .await;
+    let solved = events(&app, &id).await;
+    let (name, last) = solved.last().unwrap();
+    assert_eq!(name, "done");
+    assert_eq!(last["result"]["method"], "optimal");
+    assert!(last["result"]["metrics"]["htm"].as_u64().unwrap() <= 3);
+}
+
+#[tokio::test]
 async fn a_cube_is_solved_through_the_service() {
     let app = app();
     let id = start(

@@ -7,13 +7,15 @@
 //! - no two moves in a row turn the same axis, since moves on one axis commute and would merge or
 //!   cancel (this also rules out `R L R`);
 //! - a move turns a block of up to half the layers from one end of its axis (`R`, `Rw`, `3Lw`),
-//!   like WCA's outer-block scrambles, so no move is a whole-puzzle rotation;
+//!   like WCA's outer-block scrambles, so no move is a whole-puzzle rotation; a tetrahedron's
+//!   vertices turn blocks from the tip instead, and never the base ([`ScrambleBlocks`]);
 //! - every amount is equally likely.
 //!
 //! The length is the definition's [`scramble_length`](crate::compile::CompiledPuzzle::scramble_length),
 //! and the randomness is seeded by the caller, since the engine has no entropy of its own.
 
 use crate::compile::CompiledPuzzle;
+use crate::definition::ScrambleBlocks;
 use crate::notation::{Move, Turn, name_turn};
 use crate::rng::Rng;
 
@@ -34,11 +36,16 @@ pub fn scramble(puzzle: &CompiledPuzzle, seed: u64, length: u32) -> Vec<Move> {
         };
         let info = &puzzle.axes[axis];
         let n = info.layer_count();
-        let depth = 1 + rng.below((n / 2).max(1));
-        let layers = if rng.coin() {
-            0..=depth - 1
-        } else {
-            n - depth..=n - 1
+        let layers = match puzzle.scramble_blocks {
+            ScrambleBlocks::EitherEnd => {
+                let depth = 1 + rng.below((n / 2).max(1));
+                if rng.coin() {
+                    0..=depth - 1
+                } else {
+                    n - depth..=n - 1
+                }
+            }
+            ScrambleBlocks::FromTip => 0..=rng.below((n - 1).max(1)),
         };
         let amount = 1 + rng.below(info.order as usize - 1) as u32;
         let turn = Turn {

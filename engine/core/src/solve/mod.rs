@@ -5,7 +5,8 @@
 //!
 //! - [`commutator`]: the generic solver, for any puzzle whose moves form a group. Long solutions,
 //!   always found.
-//! - [`table`]: optimal solutions from a complete distance table, for small puzzles (the 2×2×2).
+//! - [`table`]: optimal solutions from a complete distance table, for small puzzles (the 2×2×2,
+//!   and the Pyraminx's edges and axial pieces, searched together with its tips).
 //! - [`twophase`]: Kociemba's two-phase algorithm for the 3×3×3: about twenty moves.
 //!
 //! Big cubes are solved in stages: the commutator library's parity stage first, then the cube's
@@ -35,7 +36,7 @@ use crate::rng::Rng;
 use crate::state::{SolvedLooks, State};
 
 use commutator::{CommutatorError, Library};
-use moves::{Rotation, apply_turns, find_frame, inverse, rotations, single};
+use moves::{Rotation, TurnMove, apply_turns, block, find_frame, inverse, rotations, single};
 use table::{DistanceTable, TableOrbit};
 use twophase::{CubeParts, TwoPhase};
 
@@ -128,6 +129,66 @@ impl CubeShape {
     }
 }
 
+/// The parts of a puzzle that make it a classic Pyraminx, found from its structure: four axes of
+/// order 3 with three layers, and orbits of six edges, four axial pieces and four tips.
+#[derive(Clone, Copy, Debug)]
+struct PyraminxShape {
+    edges: usize,
+    axials: usize,
+    tips: usize,
+}
+
+impl PyraminxShape {
+    fn of(puzzle: &CompiledPuzzle) -> Option<Self> {
+        if puzzle.axes.len() != 4
+            || puzzle
+                .axes
+                .iter()
+                .any(|a| a.order != 3 || a.layer_count() != 3)
+            || puzzle.orbits.len() != 3
+        {
+            return None;
+        }
+        let edges = puzzle
+            .orbits
+            .iter()
+            .position(|o| o.pieces.len() == 6 && o.stickers_per_piece == 2)?;
+        // A tip lies in the first layer of one axis, an axial piece in the second.
+        let holds = |orbit: usize, layer: usize| {
+            puzzle.orbits[orbit]
+                .pieces
+                .iter()
+                .all(|&p| puzzle.pieces[p].layers.contains(&layer))
+        };
+        let of_four = |layer: usize| {
+            (0..3).find(|&o| {
+                puzzle.orbits[o].pieces.len() == 4
+                    && puzzle.orbits[o].stickers_per_piece == 3
+                    && holds(o, layer)
+            })
+        };
+        Some(Self {
+            edges,
+            axials: of_four(1)?,
+            tips: of_four(0)?,
+        })
+    }
+}
+
+/// What the Pyraminx's optimal solver needs: a table of its edges and axial pieces under the four
+/// vertex turns, and the sixteen turns it searches with.
+#[derive(Debug)]
+struct PyraminxParts {
+    shape: PyraminxShape,
+    table: DistanceTable,
+    /// The four vertex turns and four tip turns, each both ways. The first `table_moves` are the
+    /// table's own, in its order.
+    moves: Vec<TurnMove>,
+    table_moves: usize,
+    /// What each move does to each tip's twist.
+    tip_twists: Vec<[u8; 4]>,
+}
+
 /// The solvers' tables for one puzzle, built the first time they are needed and kept.
 ///
 /// They hold no reference to the puzzle: every call passes the same compiled puzzle in. Built
@@ -139,6 +200,7 @@ pub struct Solvers {
     library: OnceLock<Arc<Library>>,
     table: OnceLock<Result<Arc<DistanceTable>, String>>,
     two_phase: OnceLock<Result<Arc<TwoPhase>, String>>,
+    pyraminx: OnceLock<Result<Arc<PyraminxParts>, String>>,
 }
 
 impl Solvers {
@@ -192,9 +254,74 @@ impl Solvers {
                 let spec = TableOrbit {
                     orbit: shape.corners,
                     fixed: vec![reference.index_in_orbit],
+                    pinned: Vec::new(),
                     orientation: true,
                 };
                 DistanceTable::build(puzzle, &[spec], &moves).map(Arc::new)
+            })
+            .clone()
+            .map_err(SolveError::Unavailable)
+    }
+
+    /// The Pyraminx's table, over its edges (every arrangement and flip) and axial pieces (which
+    /// only twist) under the turns of the two upper layers of each vertex. Its tips are not in
+    /// it: they twist apart from everything, and the search looks after them.
+    fn pyraminx(&self, puzzle: &CompiledPuzzle) -> Result<Arc<PyraminxParts>, SolveError> {
+        self.pyraminx
+            .get_or_init(|| {
+                let shape = PyraminxShape::of(puzzle).ok_or("not a Pyraminx")?;
+                let turns = |layers: std::ops::RangeInclusive<usize>| -> Vec<Turn> {
+                    (0..4)
+                        .flat_map(|axis| {
+                            let layers = layers.clone();
+                            (1..3).map(move |a| block(axis, layers.clone(), a))
+                        })
+                        .collect()
+                };
+                let upper = turns(0..=1);
+                let specs = [
+                    TableOrbit {
+                        orbit: shape.edges,
+                        fixed: Vec::new(),
+                        pinned: Vec::new(),
+                        orientation: true,
+                    },
+                    TableOrbit {
+                        orbit: shape.axials,
+                        fixed: Vec::new(),
+                        pinned: (0..4).collect(),
+                        orientation: true,
+                    },
+                ];
+                let table = DistanceTable::build(puzzle, &specs, &upper)?;
+                let table_moves = upper.len();
+                let moves: Vec<TurnMove> = upper
+                    .into_iter()
+                    .chain(turns(0..=0))
+                    .map(|t| TurnMove::new(puzzle, t))
+                    .collect();
+                // Tips never change place; a turn only twists them.
+                let tip_twists = moves
+                    .iter()
+                    .map(|m| {
+                        let t = &m.orbits[shape.tips];
+                        let mut twists = [0u8; 4];
+                        for (p, twist) in twists.iter_mut().enumerate() {
+                            if t.targets[p] as usize != p {
+                                return Err("a tip changed place".to_owned());
+                            }
+                            *twist = t.twists[p];
+                        }
+                        Ok(twists)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Arc::new(PyraminxParts {
+                    shape,
+                    table,
+                    moves,
+                    table_moves,
+                    tip_twists,
+                }))
             })
             .clone()
             .map_err(SolveError::Unavailable)
@@ -231,6 +358,7 @@ impl Solvers {
                 Some(2) => Method::Optimal,
                 Some(3) => Method::TwoPhase,
                 Some(_) => Method::Staged,
+                None if PyraminxShape::of(puzzle).is_some() => Method::Optimal,
                 None => Method::Commutator,
             },
             m => m,
@@ -261,7 +389,7 @@ impl Solvers {
         };
         let attempt = match chosen {
             Method::Optimal => self
-                .solve_with_table(puzzle, state)
+                .solve_with_table(puzzle, state, on_progress)
                 .and_then(|t| verify(t, Method::Optimal, true)),
             Method::TwoPhase => self
                 .solve_two_phase(puzzle, state, on_progress)
@@ -305,13 +433,79 @@ impl Solvers {
         turns.iter().map(|t| r.rename(t)).collect()
     }
 
+    /// The Pyraminx, optimally in its eight turns (the four vertices' upper layers and tips, both
+    /// ways each): iterative deepening, with the table's exact distance for the edges and axial
+    /// pieces as the bound, and the number of wrong tips (a move fixes at most one) as another.
+    fn solve_pyraminx(
+        &self,
+        puzzle: &CompiledPuzzle,
+        state: &State,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Vec<Turn>, SolveError> {
+        let parts = self.pyraminx(puzzle)?;
+        let axials = parts.shape.axials;
+        // Hands never turn the base, so the axial pieces stay put; the frame makes them so.
+        let (r, framed) = find_frame(puzzle, self.rotations(puzzle), state, |s| {
+            s.orbits[axials]
+                .pieces
+                .iter()
+                .enumerate()
+                .all(|(i, &p)| p as usize == i)
+        })
+        .expect("some rotation brings the axial pieces home");
+
+        let tips = &framed.orbits[parts.shape.tips];
+        if tips
+            .pieces
+            .iter()
+            .enumerate()
+            .any(|(i, &p)| p as usize != i)
+        {
+            return Err(SolveError::Failed("a tip is out of place".into()));
+        }
+        let root = PyraminxNode {
+            index: parts.table.index(&framed).ok_or_else(|| {
+                SolveError::Failed("the Pyraminx's edges are not in its table".into())
+            })?,
+            tips: std::array::from_fn(|i| tips.orientations[i]),
+        };
+        let h0 = pyraminx_bound(&parts, &root).ok_or_else(|| {
+            SolveError::Failed("the Pyraminx's edges are not in its table".into())
+        })?;
+        let mut nodes = 0u64;
+        let mut found = Vec::new();
+        for depth in h0.. {
+            if on_progress(Progress { depth, nodes }).is_break() {
+                return Err(SolveError::Cancelled);
+            }
+            found.clear();
+            if pyraminx_search(
+                &parts,
+                root,
+                depth,
+                usize::MAX,
+                &mut found,
+                &mut nodes,
+                on_progress,
+            )? {
+                break;
+            }
+        }
+        let turns: Vec<Turn> = found.iter().map(|&m| parts.moves[m].turn.clone()).collect();
+        Ok(self.unframe(puzzle, r, &turns))
+    }
+
     fn solve_with_table(
         &self,
         puzzle: &CompiledPuzzle,
         state: &State,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
     ) -> Result<Vec<Turn>, SolveError> {
+        if PyraminxShape::of(puzzle).is_some() {
+            return self.solve_pyraminx(puzzle, state, on_progress);
+        }
         let shape = CubeShape::of(puzzle).ok_or(SolveError::Unavailable(
-            "optimal solving is for the 2×2×2".into(),
+            "optimal solving is for the 2×2×2 and the Pyraminx".into(),
         ))?;
         if shape.n != 2 {
             return Err(SolveError::Unavailable(
@@ -418,10 +612,25 @@ impl Solvers {
     }
 
     /// A uniformly random state, where a solver can then solve it quickly: every state of the
-    /// 2×2×2 and of the 3×3×3. `None` for other puzzles, which are scrambled by random moves.
+    /// 2×2×2, the 3×3×3 and the Pyraminx. `None` for other puzzles, which are scrambled by random moves.
     pub fn random_state(&self, puzzle: &CompiledPuzzle, seed: u64) -> Option<State> {
-        let shape = CubeShape::of(puzzle)?;
         let mut rng = Rng::new(seed);
+        if PyraminxShape::of(puzzle).is_some() {
+            // Edges and axial pieces from a random reachable index, and every tip twisted at
+            // random: uniform over the Pyraminx's 75 582 720 states.
+            let parts = self.pyraminx(puzzle).ok()?;
+            let mut state = loop {
+                let index = rng.next_u64() % parts.table.size();
+                if parts.table.reachable(index) {
+                    break parts.table.state(puzzle, index);
+                }
+            };
+            for o in &mut state.orbits[parts.shape.tips].orientations {
+                *o = rng.below(3) as u8;
+            }
+            return Some(state);
+        }
+        let shape = CubeShape::of(puzzle)?;
         match shape.n {
             2 => {
                 let table = self.table(puzzle).ok()?;
@@ -478,6 +687,87 @@ impl Solvers {
             return Some(best);
         }
     }
+}
+
+/// A Pyraminx position in the search: the table's index for the edges and axial pieces, and the
+/// twist of each tip (a tip never leaves its place).
+#[derive(Clone, Copy)]
+struct PyraminxNode {
+    index: u64,
+    tips: [u8; 4],
+}
+
+/// A lower bound on the turns left: the table's exact distance for the edges and axial pieces, or
+/// the wrong tips, which a turn fixes one of at most. `None` for an index the table cannot reach.
+fn pyraminx_bound(parts: &PyraminxParts, node: &PyraminxNode) -> Option<u32> {
+    let core = u32::from(parts.table.distance_at(node.index)?);
+    let tips = node.tips.iter().filter(|&&o| o != 0).count() as u32;
+    Some(core.max(tips))
+}
+
+/// Depth-first search for [`Solvers::solve_pyraminx`]: whether `node` can be solved in `left`
+/// turns, leaving the turns in `path`.
+fn pyraminx_search(
+    parts: &PyraminxParts,
+    node: PyraminxNode,
+    left: u32,
+    last: usize,
+    path: &mut Vec<usize>,
+    nodes: &mut u64,
+    on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+) -> Result<bool, SolveError> {
+    let Some(h) = pyraminx_bound(parts, &node) else {
+        return Ok(false);
+    };
+    if h == 0 {
+        return Ok(true);
+    }
+    if h > left {
+        return Ok(false);
+    }
+    for (m, mv) in parts.moves.iter().enumerate() {
+        // Two turns of the same layers in a row are one turn, which a shorter solution has.
+        if last != usize::MAX {
+            let before = &parts.moves[last].turn;
+            if before.axis == mv.turn.axis && before.layers == mv.turn.layers {
+                continue;
+            }
+        }
+        *nodes += 1;
+        if *nodes % 65_536 == 0
+            && on_progress(Progress {
+                depth: left,
+                nodes: *nodes,
+            })
+            .is_break()
+        {
+            return Err(SolveError::Cancelled);
+        }
+        // The first eight turns are the table's own; a tip turn leaves the table's part alone.
+        let index = if m < parts.table_moves {
+            parts.table.step_index(node.index, m)
+        } else {
+            node.index
+        };
+        let mut tips = node.tips;
+        for (tip, twist) in tips.iter_mut().zip(parts.tip_twists[m]) {
+            *tip = (*tip + twist) % 3;
+        }
+        path.push(m);
+        if pyraminx_search(
+            parts,
+            PyraminxNode { index, tips },
+            left - 1,
+            m,
+            path,
+            nodes,
+            on_progress,
+        )? {
+            return Ok(true);
+        }
+        path.pop();
+    }
+    Ok(false)
 }
 
 /// The generic solver's moves: every single-layer turn. Moves that turn the reference piece are

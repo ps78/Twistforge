@@ -13,7 +13,8 @@ of a list of special cases:
   optionally, design new mechanisms and export printable pieces.
 
 **Status:** milestones M0 (the skeleton), M1 (the engine core for cubes), M2 (play a cube) and M3
-(solve a cube) are built: the three toolchains, both engine bridges, Docker Compose and CI; an
+(solve a cube) are built, and M4 (all families) is started with the Pyraminx (solved optimally)
+and the Megaminx (solved by commutators), both playable on the same page: the three toolchains, both engine bridges, Docker Compose and CI; an
 engine that compiles any N×N×N from 2 to 10 from its geometry, applies and names its moves, and
 counts its states exactly as published; a Play page where any of those cubes can be turned in 3D
 by dragging, by keys or by typed notation, scrambled, undone and reset; and solvers for all of

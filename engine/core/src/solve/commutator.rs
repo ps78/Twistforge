@@ -26,7 +26,7 @@
 //!
 //! The solutions are long (each 3-cycle is eight moves or more), but they are always found.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::ControlFlow;
 
 use crate::appearance::Appearance;
@@ -39,6 +39,11 @@ use super::moves::{TurnMove, inverse};
 
 /// The most states the parity stage may visit.
 const MAX_PARITY_STATES: usize = 2_000_000;
+
+/// The most pairs of conjugated turns the second search may try, for orbits the first leaves
+/// empty. A 5×5×5 has far more (its middle centres are rigid, and no search would change that);
+/// a Megaminx has about a third of this.
+const MAX_PAIRS: u64 = 40_000_000;
 
 /// Why the generic solver gave up.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -258,6 +263,85 @@ impl Library {
                                 lib.nodes.push(Node {
                                     cycle,
                                     len: 8,
+                                    origin: Origin::Seed(
+                                        sequence.iter().map(|&m| m as u16).collect(),
+                                    ),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Orbits that found nothing may still have 3-cycles of a richer form, `[x y x⁻¹, z w z⁻¹]`
+        // (a Megaminx's edges need both halves conjugated). Pairs of such elements are many, so
+        // this runs only for the orbits left empty, and only where the pairs stay few.
+        let empty: Vec<bool> = orbits.iter().map(|l| l.nodes.is_empty()).collect();
+        if empty.iter().any(|&e| e) {
+            let mut seen: HashSet<State> = HashSet::from([solved.clone()]);
+            let mut elements: Vec<(Vec<u64>, Vec<usize>)> = Vec::new();
+            let mut consider = |sequence: Vec<usize>, scratch: &mut State| {
+                scratch.clone_from(&solved);
+                for &m in &sequence {
+                    effects[m].apply(puzzle, scratch);
+                }
+                if seen.insert(scratch.clone()) {
+                    elements.push((support(scratch), sequence));
+                }
+            };
+            for x in 0..moves.len() {
+                consider(vec![x], &mut scratch);
+                for y in 0..moves.len() {
+                    if moves[x].axis != moves[y].axis {
+                        consider(vec![x, y, inverse_of[x]], &mut scratch);
+                    }
+                }
+            }
+            if (elements.len() as u64).pow(2) <= MAX_PAIRS {
+                let inverse_sequence = |s: &[usize]| -> Vec<usize> {
+                    s.iter().rev().map(|&m| inverse_of[m]).collect()
+                };
+                for (support_a, a) in &elements {
+                    let a_inverse = inverse_sequence(a);
+                    for (support_b, b) in &elements {
+                        let meet: u32 = support_a
+                            .iter()
+                            .zip(support_b)
+                            .map(|(p, q)| (p & q).count_ones())
+                            .sum();
+                        if meet != 1 {
+                            continue;
+                        }
+                        let sequence: Vec<usize> = a
+                            .iter()
+                            .chain(b)
+                            .chain(&a_inverse)
+                            .chain(&inverse_sequence(b))
+                            .copied()
+                            .collect();
+                        scratch.clone_from(&solved);
+                        for &m in &sequence {
+                            effects[m].apply(puzzle, &mut scratch);
+                        }
+                        evaluated += 1;
+                        if evaluated % 4096 == 0
+                            && on_progress(Progress {
+                                depth: 0,
+                                nodes: evaluated,
+                            })
+                            .is_break()
+                        {
+                            return Err(CommutatorError::Cancelled);
+                        }
+                        if let Some((o, cycle)) = pure_cycle(&scratch, &k) {
+                            let lib = &mut orbits[o];
+                            if empty[o] && !lib.by_cycle.contains_key(&cycle) {
+                                let id = lib.nodes.len() as u32;
+                                lib.by_cycle.insert(cycle, id);
+                                lib.nodes.push(Node {
+                                    cycle,
+                                    len: sequence.len() as u32,
                                     origin: Origin::Seed(
                                         sequence.iter().map(|&m| m as u16).collect(),
                                     ),

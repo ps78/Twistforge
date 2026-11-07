@@ -3,7 +3,7 @@
 // the compiled cube; both bridges must arrive at the published number of states. The solves (M3)
 // search by node budget, not by time, so both bridges must find the very same solution.
 
-import type { EnumerateRequest, JobRequest } from "@twistforge/engine";
+import type { EnumerateRequest, JobRequest, PuzzleSpec } from "@twistforge/engine";
 
 /** The symmetric group on `n` points, as the group a full n-cycle and one swap generate. */
 export function symmetricGroup(n: number): EnumerateRequest {
@@ -15,6 +15,11 @@ export function symmetricGroup(n: number): EnumerateRequest {
 /** Count the states of the n×n×n cube. */
 function cubeCount(size: number): JobRequest {
   return { kind: "countStates", puzzle: { family: "cube", size } };
+}
+
+/** Count the states of a puzzle of another family. */
+function countOf(puzzle: PuzzleSpec): JobRequest {
+  return { kind: "countStates", puzzle };
 }
 
 /** Solve a fixed scramble of the n×n×n. */
@@ -38,6 +43,8 @@ export const SAMPLES: readonly Sample[] = [
   { id: "cube3", label: "3×3×3 · count its states", request: cubeCount(3) },
   { id: "cube7", label: "7×7×7 · count its states", request: cubeCount(7) },
   { id: "cube10", label: "10×10×10 · count its states", request: cubeCount(10) },
+  { id: "pyraminx", label: "Pyraminx · count its states", request: countOf({ family: "pyraminx", size: 3 }) },
+  { id: "megaminx", label: "Megaminx · count its states", request: countOf({ family: "megaminx", size: 3 }) },
   {
     id: "solve2",
     label: "2×2×2 · solve optimally",
@@ -47,6 +54,11 @@ export const SAMPLES: readonly Sample[] = [
     id: "solve3",
     label: "3×3×3 · solve by two-phase",
     request: cubeSolve(3, "D2 F' L2 U R2 B L' D' F2 R U2 L D B2 R' F U' L2 B D' R2 F2 U L'"),
+  },
+  {
+    id: "solvePyraminx",
+    label: "Pyraminx · solve optimally",
+    request: { kind: "solve", puzzle: { family: "pyraminx", size: 3 }, moves: "U L' R B' u l' r b R' U" },
   },
   {
     id: "solve7",

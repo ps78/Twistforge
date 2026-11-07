@@ -1,7 +1,7 @@
 // The runtime against the real engine: the same turns must give the same state in both.
 
 import { describe, expect, it } from "vitest";
-import type { AlgorithmResult, CompiledPuzzle, Turn } from "@twistforge/engine";
+import type { AlgorithmResult, CompiledPuzzle, PuzzleSpec, Turn } from "@twistforge/engine";
 import { compileSync, resultSync } from "@twistforge/engine/node";
 import {
   applyTurn,
@@ -47,6 +47,23 @@ function randomTurns(puzzle: CompiledPuzzle, count: number, seed: number): Turn[
 }
 
 describe("the runtime state", () => {
+  it("matches the engine after random turns on the Pyraminx and the Megaminx", () => {
+    const specs: PuzzleSpec[] = [
+      { family: "pyraminx", size: 3 },
+      { family: "megaminx", size: 3 },
+    ];
+    for (const spec of specs) {
+      const p = compileSync(spec);
+      for (const seed of [1, 2, 3]) {
+        const turns = randomTurns(p, 40, seed);
+        const state = solvedState(p);
+        for (const t of turns) applyTurn(p, state, t);
+        const engine = resultSync({ kind: "algorithm", puzzle: spec, turns }) as AlgorithmResult;
+        expect(state.orbits).toEqual(engine.state);
+      }
+    }
+  });
+
   it("matches the engine after random turns, for every size", () => {
     for (const size of [2, 3, 4, 5, 7]) {
       const p = cube(size);

@@ -9,6 +9,9 @@
 //! fills in each index's distance, at four bits an entry; solving is then walking downhill, one
 //! move at a time, which gives an optimal solution in the given moves' metric.
 //!
+//! A *pinned* position never changes place, only orientation (a Pyraminx's axial pieces): it
+//! has an orientation coordinate but no part in the permutation.
+//!
 //! The 2×2×2 has 7! · 3⁶ = 3 674 160 indices (1.8 MB), and every one is a reachable state, so the
 //! published distance distribution is the test.
 
@@ -34,8 +37,12 @@ struct Part {
     orbit: usize,
     /// The positions that move, ascending.
     free: Vec<usize>,
-    /// Position → its index in `free`, or `usize::MAX` for a fixed one.
+    /// Position → its index in `free`, or `usize::MAX` for a fixed or pinned one.
     index_of: Vec<usize>,
+    /// The positions whose orientation counts: the free and the pinned, ascending.
+    tracked: Vec<usize>,
+    /// Position → its index in `tracked`, or `usize::MAX` for a fixed one.
+    tracked_of: Vec<usize>,
     /// Orientations per piece; 1 when they are not tracked.
     k: u8,
     /// Whether the last free position's orientation follows from the others.
@@ -67,6 +74,8 @@ pub struct TableOrbit {
     pub orbit: usize,
     /// Positions (indices in the orbit) that no move may touch.
     pub fixed: Vec<usize>,
+    /// Positions that no move may take a piece away from or bring one to, but moves may twist.
+    pub pinned: Vec<usize>,
     /// Whether to track orientation (false for a centre whose spin does not show).
     pub orientation: bool,
 }
@@ -98,10 +107,17 @@ impl DistanceTable {
         for spec in orbits {
             let orbit = &puzzle.orbits[spec.orbit];
             let n = orbit.pieces.len();
-            let free: Vec<usize> = (0..n).filter(|i| !spec.fixed.contains(i)).collect();
+            let free: Vec<usize> = (0..n)
+                .filter(|i| !spec.fixed.contains(i) && !spec.pinned.contains(i))
+                .collect();
+            let tracked: Vec<usize> = (0..n).filter(|i| !spec.fixed.contains(i)).collect();
             let mut index_of = vec![usize::MAX; n];
             for (j, &p) in free.iter().enumerate() {
                 index_of[p] = j;
+            }
+            let mut tracked_of = vec![usize::MAX; n];
+            for (j, &p) in tracked.iter().enumerate() {
+                tracked_of[p] = j;
             }
             for e in &effects {
                 let t = &e.orbits[spec.orbit];
@@ -112,6 +128,12 @@ impl DistanceTable {
                 {
                     return Err(format!(
                         "a move touches a fixed position of orbit {}",
+                        spec.orbit
+                    ));
+                }
+                if spec.pinned.iter().any(|&p| t.targets[p] as usize != p) {
+                    return Err(format!(
+                        "a move relocates a pinned position of orbit {}",
                         spec.orbit
                     ));
                 }
@@ -128,9 +150,9 @@ impl DistanceTable {
             let drop_last = k > 1
                 && effects.iter().all(|e| {
                     let t = &e.orbits[spec.orbit];
-                    free.iter().map(|&p| u32::from(t.twists[p])).sum::<u32>() % u32::from(k) == 0
+                    tracked.iter().map(|&p| u32::from(t.twists[p])).sum::<u32>() % u32::from(k) == 0
                 });
-            let digits = free.len() - usize::from(drop_last);
+            let digits = tracked.len() - usize::from(drop_last);
             let perm_size = factorial(free.len());
             let ori_size = u32::from(k).pow(digits as u32);
             size = size.saturating_mul(u64::from(perm_size) * u64::from(ori_size));
@@ -143,6 +165,8 @@ impl DistanceTable {
                 orbit: spec.orbit,
                 free,
                 index_of,
+                tracked,
+                tracked_of,
                 k,
                 drop_last,
                 perm_size,
@@ -163,14 +187,14 @@ impl DistanceTable {
                     part.perm_moves[coord as usize * m + mi] = rank_permutation(&moved);
                 }
             }
-            let mut ori = vec![0u8; f];
-            let mut turned = vec![0u8; f];
+            let mut ori = vec![0u8; part.tracked.len()];
+            let mut turned = vec![0u8; part.tracked.len()];
             for coord in 0..ori_size {
                 part.decode_orientation(coord, &mut ori);
                 for (mi, e) in effects.iter().enumerate() {
                     let t = &e.orbits[spec.orbit];
-                    for (&p, &o) in part.free.iter().zip(&ori) {
-                        turned[part.index_of[t.targets[p] as usize]] = (o + t.twists[p]) % k;
+                    for (&p, &o) in part.tracked.iter().zip(&ori) {
+                        turned[part.tracked_of[t.targets[p] as usize]] = (o + t.twists[p]) % k;
                     }
                     part.ori_moves[coord as usize * m + mi] = part.encode_orientation(&turned);
                 }
@@ -295,25 +319,29 @@ impl DistanceTable {
         let mut stride = 1u64;
         for part in &self.parts {
             let o = &state.orbits[part.orbit];
-            let f = part.free.len();
-            let mut arrangement = vec![0u8; f];
-            let mut ori = vec![0u8; f];
+            let mut arrangement = vec![0u8; part.free.len()];
+            let mut ori = vec![0u8; part.tracked.len()];
             for (position, (&piece, &orientation)) in
                 o.pieces.iter().zip(&o.orientations).enumerate()
             {
-                match part.index_of[position] {
-                    usize::MAX => {
-                        if piece as usize != position || (part.k > 1 && orientation != 0) {
-                            return None;
-                        }
+                let tracked = part.tracked_of[position];
+                if tracked == usize::MAX {
+                    if piece as usize != position || (part.k > 1 && orientation != 0) {
+                        return None;
                     }
+                    continue;
+                }
+                ori[tracked] = if part.k > 1 { orientation % part.k } else { 0 };
+                match part.index_of[position] {
+                    // Pinned: the piece must be the one that belongs here.
+                    usize::MAX if piece as usize != position => return None,
+                    usize::MAX => {}
                     j => {
                         let home = part.index_of[piece as usize];
                         if home == usize::MAX {
                             return None;
                         }
                         arrangement[j] = home as u8;
-                        ori[j] = if part.k > 1 { orientation % part.k } else { 0 };
                     }
                 }
             }
@@ -329,6 +357,17 @@ impl DistanceTable {
             stride *= u64::from(part.ori_size);
         }
         Some(index)
+    }
+
+    /// The index after move `m` (an index into the moves the table was built with).
+    pub fn step_index(&self, index: u64, m: usize) -> u64 {
+        self.step(index, m)
+    }
+
+    /// The distance of an index from solved, or `None` if it is not reachable.
+    pub fn distance_at(&self, index: u64) -> Option<u8> {
+        let d = self.get(index);
+        (d != UNSEEN).then_some(d)
     }
 
     /// The distance of a state from solved in the table's moves, or `None` if it is not covered
@@ -373,15 +412,16 @@ impl DistanceTable {
             rest /= u64::from(part.perm_size);
             let ori = (rest % u64::from(part.ori_size)) as u32;
             rest /= u64::from(part.ori_size);
-            let f = part.free.len();
-            let mut arrangement = vec![0u8; f];
-            let mut orientation = vec![0u8; f];
+            let mut arrangement = vec![0u8; part.free.len()];
+            let mut orientation = vec![0u8; part.tracked.len()];
             unrank_permutation(perm, &mut arrangement);
             part.decode_orientation(ori, &mut orientation);
             let o = &mut state.orbits[part.orbit];
-            for j in 0..f {
-                o.pieces[part.free[j]] = part.free[arrangement[j] as usize] as u16;
-                o.orientations[part.free[j]] = orientation[j];
+            for (j, &position) in part.free.iter().enumerate() {
+                o.pieces[position] = part.free[arrangement[j] as usize] as u16;
+            }
+            for (j, &position) in part.tracked.iter().enumerate() {
+                o.orientations[position] = orientation[j];
             }
         }
         state
@@ -446,6 +486,7 @@ mod tests {
         let spec = TableOrbit {
             orbit,
             fixed: vec![reference.index_in_orbit],
+            pinned: Vec::new(),
             orientation: true,
         };
         let table = DistanceTable::build(&p, &[spec], &moves).unwrap();

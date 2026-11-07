@@ -55,6 +55,28 @@ fn counts_and_compiles_a_cube() {
 }
 
 #[wasm_bindgen_test]
+fn counts_a_pyraminx_and_a_megaminx() {
+    let callback = Closure::<dyn FnMut(JsValue)>::new(|_| {});
+    let run = |request: &str| -> serde_json::Value {
+        serde_json::from_str(&twistforge_wasm::run_job(
+            request,
+            callback.as_ref().unchecked_ref(),
+        ))
+        .unwrap()
+    };
+    let pyraminx = run(r#"{"kind":"countStates","puzzle":{"family":"pyraminx","size":3}}"#);
+    assert_eq!(pyraminx["result"]["distinct"], "75582720");
+    let solved =
+        run(r#"{"kind":"solve","puzzle":{"family":"pyraminx","size":3},"moves":"U L' r"}"#);
+    assert_eq!(solved["result"]["method"], "optimal");
+    let megaminx = run(r#"{"kind":"countStates","puzzle":{"family":"megaminx","size":3}}"#);
+    assert_eq!(
+        megaminx["result"]["distinct"],
+        "100669616553523347122516032313645505168688116411019768627200000000000"
+    );
+}
+
+#[wasm_bindgen_test]
 fn returning_false_cancels() {
     let callback = Closure::<dyn FnMut(JsValue) -> bool>::new(|_| false);
     let event = twistforge_wasm::run_job(S4, callback.as_ref().unchecked_ref());

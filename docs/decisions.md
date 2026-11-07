@@ -342,3 +342,61 @@ big cubes is not built; see the last points.
   moves, solution and the typed text survive a visit to Status. Its keys are ignored while hidden
   (`active`), and the view skips a zero-sized stage, so nothing resizes or draws. Status still
   mounts fresh each visit, since it re-runs its checks.
+
+---
+
+## 2026-11-06 — M4, first slice: the Pyraminx and the Megaminx
+
+Built: the two generators, their notation, the Pyraminx's optimal solver, the Megaminx through the
+generic solver, and the Play page's puzzle picker. [m4-plan.md](m4-plan.md) is the plan and the
+record, with the measurements. Both state counts match the published figures
+(75 582 720 and 1.0067 × 10⁶⁸), and neither family has a code path outside its generator.
+
+- **Only the classic sizes are offered**: Pyraminx 3 and Megaminx 3. The generators take a size and
+  compile for more, but the group-order tests are the oracle (AGENTS.md) and no size past the
+  classic has a figure to compare with. The Master Pyraminx counts 217 225 462 874 112 000 here;
+  sources quote 2.68 × 10¹⁵, "about 217 quadrillion" and 4.33 × 10¹⁹. That is not an oracle, so
+  the sizes wait.
+- **The Kilominx is not offered, and cannot be built from face-axis cuts.** Its faces are five
+  corner stickers meeting in the middle; the lines between them lie in planes through a face's
+  axis and an edge midpoint, which no face axis is perpendicular to. A cut at the edge middles
+  gives the Megaminx's pieces instead, and a cut through the face centre splits each corner by
+  how many neighbours' caps cover it. It waits for axes through edges (the studio's mechanisms).
+  This amends the design's table (which lists the Kilominx under the Megaminx family).
+- **Cut depths.** The Pyraminx's cuts are equal thirds. The Megaminx's are at `1 − j(√5 − 2)` of the
+  inradius (0.764 for the first): where they cross each edge that leaves a corner, at `cos 72°` of
+  its length from the corner, which is how a real one is cut. Any cut between the second and
+  third rings of vertices gives the same group; this one gives the real proportions.
+- **A definition says how its notation reads and how it is scrambled.** `NotationStyle` (SiGN, or
+  WCA Pyraminx where `R` is the upper layers and `r` the tip) and `ScrambleBlocks` (from either
+  end, or from the tip) are data on the definition, read by the one parser and the one
+  scrambler. Alternatives that were not taken: a rule keyed on the family (against AGENTS.md),
+  or SiGN for the Pyraminx (`r` would then be two layers, against what every Pyraminx player
+  types).
+- **The Pyraminx's base layer and middle layers are legal turns**, as a cube's slices are, so every
+  state is "a hand-turnable state, turned as a whole". Solvers rotate the state back first.
+  The notation prints them as layer numbers (`3R`, `2L`).
+- **`++` and `--`** are read for any axis of order five or more (`R++` is two fifths clockwise,
+  `R--` two fifths back), because that is how Megaminx scrambles are written. They print as `R2`
+  and `R2'`.
+- **Megaminx move letters are for typing, not for meaning**: `U D F B R L N G K H J M`, each axis
+  listing the face at its tip and then its opposite. The table is in `megaminx.rs`. Names such
+  as `DBR` do not fit a one-character letter, and the wire format has a `char`.
+- **Spin is measured for one-sticker pieces only.** It is only used there, and the odd stickers of
+  a Megaminx edge or corner have no spin to measure. Previously any sticker whose spin was not
+  a whole unit failed the compile.
+- **The commutator search got a second form**, `[x y x⁻¹, z w z⁻¹]`, for orbits the first form
+  leaves without a 3-cycle. A Megaminx's edges need it. It is bounded by a pair count (40 million)
+  so that big cubes, whose odd centres stay rigid whatever is tried, do not pay for it. The cubes'
+  solver output is unchanged.
+- **The Pyraminx is solved optimally in its eight moves** (the four vertex turns and four tip
+  turns, each both ways), by iterative deepening: a table over the edges and axial pieces
+  (1 866 240 indices, four bits each), plus the four tips as separate twists, bounded by the
+  table's exact distance and by the number of wrong tips. A full table with tips would have 75 M
+  entries. Table positions can now be *pinned* (never moved, but twisted), which the axial
+  pieces need. The answer is flagged `optimal`; it is optimal in those eight moves, the ones
+  WCA uses.
+- **Random-state scrambles for the Pyraminx**, as WCA does: a uniformly random reachable table
+  index and four random tips, solved, inverted.
+- **Not verified:** a real phone, Docker Compose, CI. The WASM smoke tests, the service tests and
+  the UI tests pass locally; the Play page was driven in the app's browser pane.
