@@ -3,7 +3,11 @@
 //! A Pyraminx of `n` layers is a regular tetrahedron with four axes of order 3, one through each
 //! vertex, each cut into `n` slabs of equal thickness. As for the cube, this file only *describes*
 //! that; pieces, orbits and moves are the compiler's. For `n = 3` they come out as the classic
-//! puzzle: four tips and four axial pieces with three stickers, six edges with two.
+//! puzzle: four tips and four axial pieces with three stickers, six edges with two. Bigger sizes
+//! (4 the Master Pyraminx, 5 the Professor) add wings along the edges and centres on the faces,
+//! as a big cube does: the cuts parallel to the faces split the solid into small tetrahedra and
+//! octahedra, and every one of those that shows is a piece. Their state counts are the published
+//! ones for every size offered (tests/group_orders.rs).
 //!
 //! The base slab of an axis (the layer farthest from its vertex) is a legal turn, as the middle
 //! layers alone are: they equal a turn of the upper layers combined with a rotation of the whole
@@ -20,8 +24,9 @@ use crate::geometry::{Plane, Vec3};
 /// and the tips are one and the same.
 pub const MIN_PYRAMINX_SIZE: u32 = 3;
 
-/// The largest Pyraminx the generator makes.
-pub const MAX_PYRAMINX_SIZE: u32 = 3;
+/// The largest Pyraminx the generator makes, as big as the largest cube. A 10-layer Pyraminx has
+/// 400 stickers on 294 pieces (a 10×10×10 has 600 on 488).
+pub const MAX_PYRAMINX_SIZE: u32 = 10;
 
 /// The distance of each vertex from the centre. A cube of half-size 1 reaches 1.73; this keeps a
 /// Pyraminx about as big on screen, and inside the ball of radius 2 the compiler assumes.
@@ -108,10 +113,11 @@ pub fn pyraminx(n: u32) -> Result<PuzzleDefinition, String> {
         style: NotationStyle::Pyraminx,
     };
     Ok(PuzzleDefinition {
-        name: if n == 3 {
-            "Pyraminx".to_owned()
-        } else {
-            format!("Pyraminx {n}")
+        name: match n {
+            3 => "Pyraminx".to_owned(),
+            4 => "Master Pyraminx".to_owned(),
+            5 => "Professor Pyraminx".to_owned(),
+            _ => format!("Pyraminx {n}"),
         },
         faces,
         axes,

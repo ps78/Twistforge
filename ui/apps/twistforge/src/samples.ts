@@ -45,6 +45,7 @@ export const SAMPLES: readonly Sample[] = [
   { id: "cube10", label: "10×10×10 · count its states", request: cubeCount(10) },
   { id: "pyraminx", label: "Pyraminx · count its states", request: countOf({ family: "pyraminx", size: 3 }) },
   { id: "megaminx", label: "Megaminx · count its states", request: countOf({ family: "megaminx", size: 3 }) },
+  { id: "petaminx", label: "Petaminx · count its states", request: countOf({ family: "megaminx", size: 9 }) },
   {
     id: "solve2",
     label: "2×2×2 · solve optimally",
@@ -59,6 +60,11 @@ export const SAMPLES: readonly Sample[] = [
     id: "solvePyraminx",
     label: "Pyraminx · solve optimally",
     request: { kind: "solve", puzzle: { family: "pyraminx", size: 3 }, moves: "U L' R B' u l' r b R' U" },
+  },
+  {
+    id: "solveMasterPyraminx",
+    label: "Master Pyraminx · solve by commutators",
+    request: { kind: "solve", puzzle: { family: "pyraminx", size: 4 }, moves: "U 2R' b 3L u' 2B R" },
   },
   {
     id: "solve7",

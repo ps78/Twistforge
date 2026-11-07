@@ -22,8 +22,8 @@ export interface EnumerateRequest {
 /** Which puzzle, by family and size. */
 export type PuzzleSpec =
   | { family: "cube"; /** 2 to 10. */ size: number }
-  | { family: "pyraminx"; /** 3, the classic. */ size: number }
-  | { family: "megaminx"; /** 3, the classic. */ size: number };
+  | { family: "pyraminx"; /** 3 (the classic) to 10. */ size: number }
+  | { family: "megaminx"; /** 3 (the classic), 5, 7 or 9. */ size: number };
 
 /** Compile a puzzle into the contract the renderer and runtime consume. */
 export interface CompileRequest {

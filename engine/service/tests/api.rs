@@ -118,6 +118,17 @@ async fn a_pyraminx_is_counted_and_solved_through_the_service() {
     assert_eq!(name, "done");
     assert_eq!(last["result"]["method"], "optimal");
     assert!(last["result"]["metrics"]["htm"].as_u64().unwrap() <= 3);
+    // The Master Pyraminx, by commutators.
+    let id = start(
+        &app,
+        json!({"kind": "solve", "puzzle": {"family": "pyraminx", "size": 4},
+               "moves": "U 2R' b 3L"}),
+    )
+    .await;
+    let solved = events(&app, &id).await;
+    let (name, last) = solved.last().unwrap();
+    assert_eq!(name, "done");
+    assert_eq!(last["result"]["method"], "commutator");
 }
 
 #[tokio::test]

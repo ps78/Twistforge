@@ -607,6 +607,7 @@ impl Solvers {
             (0..puzzle.orbits.len()).partition(|&o| lib.is_rigid(o));
         let mut indices = lib.parity_stage(puzzle, appearance, &mut s, &rigid, &others, &[])?;
         indices.extend(lib.solve_orbits(puzzle, appearance, &mut s, &others)?);
+        indices.extend(lib.twist_alone(puzzle, &mut s));
         let turns: Vec<Turn> = indices.into_iter().map(|m| lib.turn(m).clone()).collect();
         Ok(self.unframe(puzzle, r, &turns))
     }

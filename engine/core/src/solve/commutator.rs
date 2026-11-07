@@ -10,7 +10,10 @@
 //! takes `A = x y x⁻¹` for any two single-layer turns `x`, `y` on different axes and `B` any
 //! single-layer turn, which is enough for the corners, edges, wings and every kind of centre of a
 //! cube (`[R' D' R, U]`, `[U R' U', 2R]`, `[2R U 2R', 2D]` are of that form). Every candidate is
-//! applied and kept only if it really is a pure 3-cycle.
+//! applied and kept only if it really is a pure 3-cycle. Orbits that form leaves empty (every
+//! Megaminx's middle edges) get a second search with both halves conjugated. Orbits *carried by
+//! the frame*, whose places every move moves as some rotation of the whole puzzle does (a
+//! Megaminx's face centres, a Pyraminx's tips), get no search at all.
 //!
 //! **Covering every 3-cycle.** If `X` is a pure 3-cycle, so is `g X g⁻¹` for every move `g`.
 //! A breadth-first search over such conjugates, from all the commutators found, reaches every
@@ -22,7 +25,9 @@
 //! small breadth-first search first puts the rigid orbits home and makes those invariants
 //! right ([`Library::parity_stage`]); then each orbit's pieces are cycled home, choosing among
 //! pieces that look alike so that each cycle places as many as it can; then orientation is
-//! fixed with pairs of 3-cycles that together only twist.
+//! fixed with pairs of 3-cycles that together only twist. A piece that some move twists alone
+//! (a Pyraminx's tip) is left out of the first search and twisted home last
+//! ([`Library::twist_alone`]).
 //!
 //! The solutions are long (each 3-cycle is eight moves or more), but they are always found.
 
@@ -40,10 +45,19 @@ use super::moves::{TurnMove, inverse};
 /// The most states the parity stage may visit.
 const MAX_PARITY_STATES: usize = 2_000_000;
 
-/// The most pairs of conjugated turns the second search may try, for orbits the first leaves
-/// empty. A 5×5×5 has far more (its middle centres are rigid, and no search would change that);
-/// a Megaminx has about a third of this.
+/// Up to this many pairs of conjugated turns, the second search (for orbits the first leaves
+/// empty) tries them all, which gives the most and shortest seeds. A Megaminx has about a third
+/// of this.
 const MAX_PAIRS: u64 = 40_000_000;
+
+/// Beyond [`MAX_PAIRS`], the second search stops once every orbit it looks for has this many
+/// seeds: conjugation makes every other 3-cycle from them, and a few more keep the conjugates
+/// short.
+const ENOUGH_SEEDS: usize = 64;
+
+/// The most pairs the second search tests in any case (a bit test each, cheap). A Petaminx, the
+/// biggest puzzle offered, needs far fewer to find its seeds.
+const MAX_PAIR_TESTS: u64 = 2_000_000_000;
 
 /// Why the generic solver gave up.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -93,13 +107,76 @@ struct Node {
     origin: Origin,
 }
 
+/// The node of each 3-cycle found, by the cycle. The closure looks every conjugate up here, which
+/// makes this the hottest map of the build: where the orbit is small enough (a Petaminx's sixty
+/// pieces make 216 000 ordered triples), it is a plain array indexed by the positions and twists.
+#[derive(Clone, Debug, Default)]
+struct CycleIndex {
+    /// Positions in the orbit, and orientations that count.
+    n: usize,
+    k: usize,
+    dense: Vec<u32>,
+    sparse: HashMap<Cycle, u32>,
+}
+
+/// The largest dense index, in entries of 4 bytes: 8 MB, which a Petaminx's wings (sixty pieces
+/// with two orientations) just fit. Bigger orbits fall back to a hash map.
+const MAX_DENSE: usize = 1 << 21;
+
+impl CycleIndex {
+    fn new(n: usize, k: u8) -> Self {
+        let k = usize::from(k.max(1));
+        let size = n.pow(3) * k.pow(3);
+        Self {
+            n,
+            k,
+            dense: if size <= MAX_DENSE {
+                vec![u32::MAX; size]
+            } else {
+                Vec::new()
+            },
+            sparse: HashMap::new(),
+        }
+    }
+
+    fn slot(&self, c: &Cycle) -> usize {
+        let p = c.pos.map(usize::from);
+        let t = c.twist.map(usize::from);
+        (((p[0] * self.n + p[1]) * self.n + p[2]) * self.k + t[0]) * self.k * self.k
+            + t[1] * self.k
+            + t[2]
+    }
+
+    fn get(&self, c: &Cycle) -> Option<&u32> {
+        if self.dense.is_empty() {
+            self.sparse.get(c)
+        } else {
+            let v = &self.dense[self.slot(c)];
+            (*v != u32::MAX).then_some(v)
+        }
+    }
+
+    fn contains_key(&self, c: &Cycle) -> bool {
+        self.get(c).is_some()
+    }
+
+    fn insert(&mut self, c: Cycle, id: u32) {
+        if self.dense.is_empty() {
+            self.sparse.insert(c, id);
+        } else {
+            let slot = self.slot(&c);
+            self.dense[slot] = id;
+        }
+    }
+}
+
 /// The pure 3-cycles of one orbit.
 #[derive(Clone, Debug, Default)]
 struct OrbitLibrary {
     /// Orientations that count here: 1 where they do not show.
     k: u8,
     nodes: Vec<Node>,
-    by_cycle: HashMap<Cycle, u32>,
+    by_cycle: CycleIndex,
     /// The shortest node for each cycle of positions, whatever its twists.
     shortest: HashMap<[u16; 3], u32>,
 }
@@ -112,6 +189,9 @@ pub struct Library {
     orbits: Vec<OrbitLibrary>,
     /// Per move and orbit: the parity of its permutation and the sum of its twists.
     invariants: Vec<Vec<(u8, u8)>>,
+    /// Per orbit and position: a move that twists the piece there and changes nothing else that
+    /// shows (a Pyraminx's tip), if there is one.
+    lone: Vec<Vec<Option<usize>>>,
 }
 
 impl Library {
@@ -141,8 +221,10 @@ impl Library {
             .collect();
         let mut orbits: Vec<OrbitLibrary> = k
             .iter()
-            .map(|&k| OrbitLibrary {
+            .zip(&puzzle.orbits)
+            .map(|(&k, orbit)| OrbitLibrary {
                 k,
+                by_cycle: CycleIndex::new(orbit.pieces.len(), k),
                 ..Default::default()
             })
             .collect();
@@ -185,6 +267,42 @@ impl Library {
             bits
         };
         let solved = State::solved(puzzle);
+        // Orbits carried by the frame: every move moves their positions the way some rotation of
+        // the whole puzzle does (or not at all), like a Megaminx's face centres or a Pyraminx's
+        // tips. The parity stage puts them home; no 3-cycle search is spent on them.
+        let carried: Vec<bool> = (0..puzzle.orbits.len())
+            .map(|o| {
+                let maps = rotation_maps(puzzle, o);
+                effects
+                    .iter()
+                    .all(|e| maps.iter().any(|m| *m == e.orbits[o].targets))
+            })
+            .collect();
+        // Lone twists: a move whose only visible change is one piece's orientation.
+        let mut lone: Vec<Vec<Option<usize>>> = puzzle
+            .orbits
+            .iter()
+            .map(|o| vec![None; o.pieces.len()])
+            .collect();
+        for (m, e) in effects.iter().enumerate() {
+            let mut s = solved.clone();
+            e.apply(puzzle, &mut s);
+            let changed = support(&s);
+            if changed.iter().map(|w| w.count_ones()).sum::<u32>() != 1 {
+                continue;
+            }
+            let bit = changed
+                .iter()
+                .enumerate()
+                .find(|(_, w)| **w != 0)
+                .map(|(i, w)| i * 64 + w.trailing_zeros() as usize)
+                .expect("one bit is set");
+            let o = offsets.partition_point(|&start| start <= bit) - 1;
+            let position = bit - offsets[o];
+            if lone[o][position].is_none() && s.orbits[o].pieces[position] as usize == position {
+                lone[o][position] = Some(m);
+            }
+        }
         // Distinct layers, by their quarter turn's support.
         let mut layers: Vec<(usize, usize, Vec<u64>)> = Vec::new();
         for (i, t) in moves.iter().enumerate() {
@@ -275,10 +393,15 @@ impl Library {
         }
 
         // Orbits that found nothing may still have 3-cycles of a richer form, `[x y x⁻¹, z w z⁻¹]`
-        // (a Megaminx's edges need both halves conjugated). Pairs of such elements are many, so
-        // this runs only for the orbits left empty, and only where the pairs stay few.
-        let empty: Vec<bool> = orbits.iter().map(|l| l.nodes.is_empty()).collect();
-        if empty.iter().any(|&e| e) {
+        // (the edges of every Megaminx need both halves conjugated). Pairs of such elements are
+        // many, so this runs only for the orbits left empty and not carried by the frame, and
+        // only pairs whose one shared position lies in such an orbit are applied. Where the
+        // pairs are few it tries them all; on bigger puzzles it stops once each wanted orbit has
+        // enough seeds.
+        let wanted: Vec<bool> = (0..orbits.len())
+            .map(|o| orbits[o].nodes.is_empty() && !carried[o])
+            .collect();
+        if wanted.iter().any(|&w| w) {
             let mut seen: HashSet<State> = HashSet::from([solved.clone()]);
             let mut elements: Vec<(Vec<u64>, Vec<usize>)> = Vec::new();
             let mut consider = |sequence: Vec<usize>, scratch: &mut State| {
@@ -298,54 +421,72 @@ impl Library {
                     }
                 }
             }
-            if (elements.len() as u64).pow(2) <= MAX_PAIRS {
-                let inverse_sequence = |s: &[usize]| -> Vec<usize> {
-                    s.iter().rev().map(|&m| inverse_of[m]).collect()
-                };
-                for (support_a, a) in &elements {
-                    let a_inverse = inverse_sequence(a);
-                    for (support_b, b) in &elements {
-                        let meet: u32 = support_a
-                            .iter()
-                            .zip(support_b)
-                            .map(|(p, q)| (p & q).count_ones())
-                            .sum();
-                        if meet != 1 {
-                            continue;
-                        }
-                        let sequence: Vec<usize> = a
-                            .iter()
-                            .chain(b)
-                            .chain(&a_inverse)
-                            .chain(&inverse_sequence(b))
-                            .copied()
-                            .collect();
-                        scratch.clone_from(&solved);
-                        for &m in &sequence {
-                            effects[m].apply(puzzle, &mut scratch);
-                        }
-                        evaluated += 1;
-                        if evaluated % 4096 == 0
-                            && on_progress(Progress {
-                                depth: 0,
-                                nodes: evaluated,
-                            })
-                            .is_break()
-                        {
-                            return Err(CommutatorError::Cancelled);
-                        }
-                        if let Some((o, cycle)) = pure_cycle(&scratch, &k) {
-                            let lib = &mut orbits[o];
-                            if empty[o] && !lib.by_cycle.contains_key(&cycle) {
-                                let id = lib.nodes.len() as u32;
-                                lib.by_cycle.insert(cycle, id);
-                                lib.nodes.push(Node {
-                                    cycle,
-                                    len: sequence.len() as u32,
-                                    origin: Origin::Seed(
-                                        sequence.iter().map(|&m| m as u16).collect(),
-                                    ),
-                                });
+            // The positions of the wanted orbits, as a mask over the support bits.
+            let mut target = vec![0u64; words];
+            for o in (0..orbits.len()).filter(|&o| wanted[o]) {
+                for g in offsets[o]..offsets[o] + puzzle.orbits[o].pieces.len() {
+                    target[g / 64] |= 1 << (g % 64);
+                }
+            }
+            let exhaustive = (elements.len() as u64).pow(2) <= MAX_PAIRS;
+            let inverse_sequence =
+                |s: &[usize]| -> Vec<usize> { s.iter().rev().map(|&m| inverse_of[m]).collect() };
+            let mut tests = 0u64;
+            'pairs: for (support_a, a) in &elements {
+                if !exhaustive && support_a.iter().zip(&target).all(|(p, t)| p & t == 0) {
+                    continue;
+                }
+                let a_inverse = inverse_sequence(a);
+                for (support_b, b) in &elements {
+                    tests += 1;
+                    if tests > MAX_PAIR_TESTS {
+                        break 'pairs;
+                    }
+                    let mut meet = 0u32;
+                    let mut on_target = false;
+                    for ((p, q), t) in support_a.iter().zip(support_b).zip(&target) {
+                        meet += (p & q).count_ones();
+                        on_target |= p & q & t != 0;
+                    }
+                    if meet != 1 || !on_target {
+                        continue;
+                    }
+                    let sequence: Vec<usize> = a
+                        .iter()
+                        .chain(b)
+                        .chain(&a_inverse)
+                        .chain(&inverse_sequence(b))
+                        .copied()
+                        .collect();
+                    scratch.clone_from(&solved);
+                    for &m in &sequence {
+                        effects[m].apply(puzzle, &mut scratch);
+                    }
+                    evaluated += 1;
+                    if evaluated % 4096 == 0
+                        && on_progress(Progress {
+                            depth: 0,
+                            nodes: evaluated,
+                        })
+                        .is_break()
+                    {
+                        return Err(CommutatorError::Cancelled);
+                    }
+                    if let Some((o, cycle)) = pure_cycle(&scratch, &k) {
+                        let lib = &mut orbits[o];
+                        if wanted[o] && !lib.by_cycle.contains_key(&cycle) {
+                            let id = lib.nodes.len() as u32;
+                            lib.by_cycle.insert(cycle, id);
+                            lib.nodes.push(Node {
+                                cycle,
+                                len: sequence.len() as u32,
+                                origin: Origin::Seed(sequence.iter().map(|&m| m as u16).collect()),
+                            });
+                            if !exhaustive
+                                && (0..orbits.len())
+                                    .all(|o| !wanted[o] || orbits[o].nodes.len() >= ENOUGH_SEEDS)
+                            {
+                                break 'pairs;
                             }
                         }
                     }
@@ -420,6 +561,7 @@ impl Library {
             inverse: inverse_of,
             orbits,
             invariants,
+            lone,
         })
     }
 
@@ -464,6 +606,38 @@ impl Library {
         }
     }
 
+    /// Whether the parity stage must turn the pieces of a rigid orbit the right way: they show
+    /// their orientation, and not every one of them has a move that twists it alone. Those that
+    /// have (a Pyraminx's tips) are twisted last, by [`Library::twist_alone`]; leaving them out
+    /// keeps the search small.
+    fn twist_counts(&self, orbit: usize) -> bool {
+        self.orbits[orbit].k > 1 && self.lone[orbit].iter().any(Option::is_none)
+    }
+
+    /// Twists home every piece that has a move turning it alone, once everything else is solved.
+    /// Returns move indices, already applied to `state`.
+    pub fn twist_alone(&self, puzzle: &CompiledPuzzle, state: &mut State) -> Vec<usize> {
+        let mut out = Vec::new();
+        for (o, lone) in self.lone.iter().enumerate() {
+            let k = self.orbits[o].k;
+            if k <= 1 {
+                continue;
+            }
+            for (position, m) in lone.iter().enumerate() {
+                let Some(m) = *m else { continue };
+                // At most k − 1 turns: each twists the piece by the same non-zero step.
+                for _ in 1..k {
+                    if state.orbits[o].orientations[position] % k == 0 {
+                        break;
+                    }
+                    self.moves[m].apply(puzzle, state);
+                    out.push(m);
+                }
+            }
+        }
+        out
+    }
+
     /// Puts the `rigid` orbits home and gives every orbit in `others` the permutation parity and
     /// orientation sum of the solved puzzle, so that pure 3-cycles can finish them. A breadth-
     /// first search over just those features, with the moves that leave every `(orbit,
@@ -501,7 +675,7 @@ impl Library {
             let mut f = Vec::new();
             for &o in rigid {
                 f.extend_from_slice(&s.orbits[o].pieces);
-                if self.orbits[o].k > 1 {
+                if self.twist_counts(o) {
                     f.extend(s.orbits[o].orientations.iter().map(|&x| u16::from(x)));
                 }
             }
@@ -533,7 +707,7 @@ impl Library {
             let mut f = Vec::new();
             for (i, &o) in rigid.iter().enumerate() {
                 f.extend_from_slice(&n.rigid[i].pieces);
-                if self.orbits[o].k > 1 {
+                if self.twist_counts(o) {
                     f.extend(n.rigid[i].orientations.iter().map(|&x| u16::from(x)));
                 }
             }
@@ -747,6 +921,26 @@ impl Library {
             self.apply_node(puzzle, state, o, y, out);
         }
     }
+}
+
+/// How each whole-puzzle rotation moves the positions of `orbit`, in the form of
+/// [`crate::compile::OrbitTransform::targets`]: the piece at position `i` goes to `map[i]`.
+fn rotation_maps(puzzle: &CompiledPuzzle, orbit: usize) -> Vec<Vec<u32>> {
+    puzzle
+        .rotations
+        .iter()
+        .map(|r| {
+            puzzle.orbits[orbit]
+                .pieces
+                .iter()
+                .map(|&piece| {
+                    let first = puzzle.pieces[piece].stickers[0];
+                    let image = r.images()[first] as usize;
+                    puzzle.pieces[puzzle.stickers[image].piece].index_in_orbit as u32
+                })
+                .collect()
+        })
+        .collect()
 }
 
 /// The orientations of an orbit that show: all of them for pieces with several stickers, a

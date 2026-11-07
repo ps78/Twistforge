@@ -1,6 +1,7 @@
-//! The Pyraminx and the Megaminx through the whole engine: move algebra, notation, scrambles and
-//! solvers, the way `move_algebra.rs` and `solvers.rs` treat the cubes. Neither family has code
-//! of its own outside its generator; these tests are what shows the generic parts really are.
+//! The Pyraminx and the Megaminx families through the whole engine, every size offered: move
+//! algebra, notation, scrambles and solvers, the way `move_algebra.rs` and `solvers.rs` treat the
+//! cubes. Neither family has code of its own outside its generator; these tests are what shows
+//! the generic parts really are.
 //!
 //! `cargo test --release -p twistforge-core --test families -- --nocapture` prints the solution
 //! lengths and times that docs/m4-plan.md records.
@@ -10,10 +11,10 @@ use std::time::Instant;
 
 use twistforge_core::appearance::Appearance;
 use twistforge_core::compile::{CompiledPuzzle, compile};
-use twistforge_core::megaminx::megaminx;
+use twistforge_core::megaminx::{MAX_MEGAMINX_SIZE, MIN_MEGAMINX_SIZE, megaminx};
 use twistforge_core::notation::{self, Move, MoveKind};
 use twistforge_core::perm::Permutation;
-use twistforge_core::pyraminx::pyraminx;
+use twistforge_core::pyraminx::{MAX_PYRAMINX_SIZE, MIN_PYRAMINX_SIZE, pyraminx};
 use twistforge_core::rng::Rng;
 use twistforge_core::scramble::scramble;
 use twistforge_core::solve::moves::apply_turns;
@@ -25,6 +26,91 @@ fn puzzles() -> Vec<CompiledPuzzle> {
         compile(&pyraminx(3).unwrap()).unwrap(),
         compile(&megaminx(3).unwrap()).unwrap(),
     ]
+}
+
+/// Every size of both families: the Pyraminx from 3 to 10 layers, the Megaminx from 3 to 9.
+fn every_size() -> Vec<CompiledPuzzle> {
+    let pyraminxes = (MIN_PYRAMINX_SIZE..=MAX_PYRAMINX_SIZE).map(pyraminx);
+    let megaminxes = (MIN_MEGAMINX_SIZE..=MAX_MEGAMINX_SIZE)
+        .step_by(2)
+        .map(megaminx);
+    pyraminxes
+        .chain(megaminxes)
+        .map(|d| compile(&d.unwrap()).unwrap())
+        .collect()
+}
+
+/// An orbit summary: (pieces, stickers per piece, orientations) → how many such orbits.
+fn orbit_kinds(p: &CompiledPuzzle) -> Vec<((usize, usize, u32), usize)> {
+    let mut kinds = std::collections::BTreeMap::new();
+    for o in &p.orbits {
+        *kinds
+            .entry((o.pieces.len(), o.stickers_per_piece, o.orientations))
+            .or_insert(0) += 1;
+    }
+    kinds.into_iter().collect()
+}
+
+#[test]
+fn bigger_pyraminxes_have_wings_and_centres() {
+    for n in 4..=MAX_PYRAMINX_SIZE {
+        let p = compile(&pyraminx(n).unwrap()).unwrap();
+        // n² triangles on each of four faces.
+        assert_eq!(p.stickers.len() as u32, 4 * n * n, "{}", p.name);
+        assert_eq!(p.moves.len() as u32, 4 * n);
+        assert_eq!(p.rotations.len(), 12);
+        // Four tips and four axial pieces, six middle edges, n − 3 orbits of twelve wings,
+        // ⌊(n−3)²/3⌋ orbits of twelve centres and, where (n−3)² mod 3 is 1, four centres alone on
+        // their faces. No centre turns in place where anyone could see it.
+        let g = n - 3;
+        let mut expected = vec![
+            ((4, 3, 3), 2),
+            ((6, 2, 2), 1),
+            ((12, 1, 1), (g * g / 3) as usize),
+            ((12, 2, 2), g as usize),
+        ];
+        if g * g % 3 == 1 {
+            expected.push(((4, 1, 3), 1));
+        }
+        expected.retain(|&(_, count)| count > 0);
+        expected.sort();
+        assert_eq!(orbit_kinds(&p), expected, "{}", p.name);
+    }
+    let names: Vec<String> = (3..=5)
+        .map(|n| compile(&pyraminx(n).unwrap()).unwrap().name)
+        .collect();
+    assert_eq!(names, ["Pyraminx", "Master Pyraminx", "Professor Pyraminx"]);
+}
+
+#[test]
+fn bigger_megaminxes_have_wings_and_centres() {
+    for (n, name) in [(5, "Gigaminx"), (7, "Teraminx"), (9, "Petaminx")] {
+        let p = compile(&megaminx(n).unwrap()).unwrap();
+        assert_eq!(p.name, name);
+        let k = (n - 1) / 2;
+        // Twelve faces of 1 + 5k(k + 1) stickers: a pentagonal grid around the centre.
+        assert_eq!(
+            p.stickers.len() as u32,
+            12 * (1 + 5 * k * (k + 1)),
+            "{name}"
+        );
+        assert_eq!(p.moves.len() as u32, 6 * n);
+        // Corners, middle edges and fixed centres as on the Megaminx; k − 1 orbits of sixty
+        // wings; k(k − 1) orbits of sixty centres, none of which can come back turned.
+        let mut expected = vec![
+            ((12, 1, 5), 1),
+            ((20, 3, 3), 1),
+            ((30, 2, 2), 1),
+            ((60, 1, 1), (k * (k - 1)) as usize),
+            ((60, 2, 2), (k - 1) as usize),
+        ];
+        expected.sort();
+        assert_eq!(orbit_kinds(&p), expected, "{name}");
+    }
+    // Even sizes would need cuts through the face centres.
+    for n in [2, 4, 6, 11] {
+        assert!(megaminx(n).is_err(), "{n}");
+    }
 }
 
 #[test]
@@ -54,7 +140,7 @@ fn the_puzzles_have_the_right_shape() {
 #[test]
 fn both_views_of_a_move_agree_on_random_sequences() {
     let mut rng = Rng::new(2026);
-    for puzzle in puzzles() {
+    for puzzle in every_size() {
         let appearance = Appearance::plain(&puzzle);
         let mut state = State::solved(&puzzle);
         let mut stickers = Permutation::identity(puzzle.stickers.len());
@@ -76,7 +162,7 @@ fn both_views_of_a_move_agree_on_random_sequences() {
 
 #[test]
 fn every_layer_move_has_the_order_of_its_axis() {
-    for puzzle in puzzles() {
+    for puzzle in every_size() {
         for m in &puzzle.moves {
             let order = puzzle.axes[m.axis].order;
             assert_eq!(m.stickers.order(), u64::from(order), "{}", puzzle.name);
@@ -92,7 +178,7 @@ fn every_layer_move_has_the_order_of_its_axis() {
 #[test]
 fn a_random_sequence_and_its_inverse_cancel() {
     let mut rng = Rng::new(7);
-    for puzzle in puzzles() {
+    for puzzle in every_size() {
         let appearance = Appearance::plain(&puzzle);
         let solved = SolvedLooks::new(&puzzle, &appearance);
         let letters: Vec<char> = puzzle.notation.faces.iter().map(|t| t.letter).collect();
@@ -154,6 +240,24 @@ fn pyraminx_notation_is_wca() {
     for bad in ["Q", "4R", "R2'x", "0U"] {
         assert!(notation::parse(&p, bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn big_pyraminx_notation_names_inner_layers() {
+    let p = compile(&pyraminx(6).unwrap()).unwrap();
+    let turn = |text: &str| {
+        let t = notation::parse(&p, text).unwrap()[0].turn(&p);
+        (*t.layers.start(), *t.layers.end())
+    };
+    // R is everything but the base, r the tip, a number one layer, a range several.
+    assert_eq!(turn("R"), (0, 4));
+    assert_eq!(turn("r"), (0, 0));
+    assert_eq!(turn("3R"), (2, 2));
+    assert_eq!(turn("2-4R"), (1, 3));
+    assert_eq!(turn("6R"), (5, 5));
+    let read = |text: &str| notation::format(&p, &notation::parse(&p, text).unwrap());
+    assert_eq!(read("1-5U 1-1U 3L' 2-4B"), "U u 3L' 2-4B");
+    assert!(notation::parse(&p, "7R").is_err());
 }
 
 #[test]
@@ -269,6 +373,27 @@ fn the_pyraminx_scrambles_from_a_random_state() {
 fn commutators_solve_both() {
     for p in puzzles() {
         solve_all(&p, Method::Commutator, 3);
+    }
+}
+
+#[test]
+fn the_master_and_professor_pyraminx_are_solved_by_commutators() {
+    for n in [4, 5] {
+        let p = compile(&pyraminx(n).unwrap()).unwrap();
+        solve_all(&p, Method::Auto, 3);
+    }
+}
+
+/// Every bigger size, solved and checked. The Petaminx's tables take seconds even in release,
+/// so this runs with `--ignored` (CI runs it in release).
+#[test]
+#[ignore]
+fn every_bigger_size_is_solved_by_commutators() {
+    for p in every_size()
+        .into_iter()
+        .filter(|p| !["Pyraminx", "Megaminx"].contains(&p.name.as_str()))
+    {
+        solve_all(&p, Method::Auto, 3);
     }
 }
 

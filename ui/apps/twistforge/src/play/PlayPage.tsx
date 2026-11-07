@@ -20,13 +20,19 @@ interface Entry {
   text: string | null;
 }
 
-const SIZES = [2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
-/** The puzzles on offer, by family. Cubes have sizes; the others are one puzzle each so far. */
-const FAMILIES: readonly { family: PuzzleSpec["family"]; label: string; first: PuzzleSpec }[] = [
-  { family: "cube", label: "Cube", first: { family: "cube", size: 3 } },
-  { family: "pyraminx", label: "Pyraminx", first: { family: "pyraminx", size: 3 } },
-  { family: "megaminx", label: "Megaminx", first: { family: "megaminx", size: 3 } },
+type Family = PuzzleSpec["family"];
+/**
+ * The puzzles on offer: per family, the sizes the engine makes (layers per axis; 3 is the classic
+ * Pyraminx and Megaminx). A Megaminx has an odd number of layers: 3, the Gigaminx 5, the Teraminx
+ * 7, the Petaminx 9.
+ */
+const FAMILIES: readonly { family: Family; label: string; sizes: readonly number[] }[] = [
+  { family: "cube", label: "Cube", sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10] },
+  { family: "pyraminx", label: "Pyraminx", sizes: [3, 4, 5, 6, 7, 8, 9, 10] },
+  { family: "megaminx", label: "Megaminx", sizes: [3, 5, 7, 9] },
 ];
+const offered = (family: string, size: number) =>
+  FAMILIES.some((f) => f.family === family && f.sizes.includes(size));
 const PUZZLE_KEY = "twistforge.play.puzzle";
 /** What an earlier version stored: the cube's size alone. */
 const SIZE_KEY = "twistforge.play.size";
@@ -63,10 +69,9 @@ const sameSpec = (a: PuzzleSpec, b: PuzzleSpec) => specKey(a) === specKey(b);
 /** The puzzle played last, or the 3×3×3. */
 function storedSpec(): PuzzleSpec {
   try {
-    const [family, size] = (localStorage.getItem(PUZZLE_KEY) ?? "").split(":");
+    const [family = "", size] = (localStorage.getItem(PUZZLE_KEY) ?? "").split(":");
     const n = Number(size);
-    if (family === "cube" && n >= 2 && n <= 10) return { family, size: n };
-    if ((family === "pyraminx" || family === "megaminx") && n === 3) return { family, size: n };
+    if (offered(family, n)) return { family: family as Family, size: n };
     const old = Number(localStorage.getItem(SIZE_KEY));
     if (old >= 2 && old <= 10) return { family: "cube", size: old };
   } catch {
@@ -120,10 +125,15 @@ export function PlayPage({ active }: { active: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<PuzzleView | null>(null);
   const [spec, setSpec] = useState<PuzzleSpec>(storedSpec);
-  /** The cube to come back to when the Cube button is pressed again. */
-  const lastCube = useRef<PuzzleSpec>(spec.family === "cube" ? spec : { family: "cube", size: 3 });
+  /** Per family, the size to come back to when its button is pressed again. */
+  const lastSize = useRef<Record<Family, number>>({
+    cube: 3,
+    pyraminx: 3,
+    megaminx: 3,
+    [spec.family]: spec.size,
+  });
   const choose = (next: PuzzleSpec) => {
-    if (next.family === "cube") lastCube.current = next;
+    lastSize.current[next.family] = next.size;
     setSpec((now) => (sameSpec(now, next) ? now : next));
     store(PUZZLE_KEY, specKey(next));
   };
@@ -402,26 +412,26 @@ export function PlayPage({ active }: { active: boolean }) {
               key={f.family}
               className={f.family === spec.family ? "primary" : undefined}
               aria-pressed={f.family === spec.family}
-              onClick={() => choose(f.family === "cube" ? lastCube.current : f.first)}
+              onClick={() => choose({ family: f.family, size: lastSize.current[f.family] })}
             >
               {f.label}
             </button>
           ))}
         </div>
-        {spec.family === "cube" && (
-          <div className="row sizes" role="group" aria-label="Cube size">
-            {SIZES.map((n) => (
+        {FAMILIES.filter((f) => f.family === spec.family).map((f) => (
+          <div key={f.family} className="row sizes" role="group" aria-label={`${f.label} size`}>
+            {f.sizes.map((n) => (
               <button
                 key={n}
                 className={n === spec.size ? "primary" : undefined}
                 aria-pressed={n === spec.size}
-                onClick={() => choose({ family: "cube", size: n })}
+                onClick={() => choose({ family: f.family, size: n })}
               >
                 {n}
               </button>
             ))}
           </div>
-        )}
+        ))}
 
         <p className={`verdict ${solved && scrambled && history.done.length > 0 ? "ok" : ""}`} aria-live="polite">
           {status}

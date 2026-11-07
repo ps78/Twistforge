@@ -400,3 +400,53 @@ record, with the measurements. Both state counts match the published figures
   index and four random tips, solved, inverted.
 - **Not verified:** a real phone, Docker Compose, CI. The WASM smoke tests, the service tests and
   the UI tests pass locally; the Play page was driven in the app's browser pane.
+
+---
+
+## 2026-11-07 — M4, second slice: every Pyraminx and Megaminx size
+
+Built: the Pyraminx from 3 to 10 layers and the Megaminx at 3, 5, 7 and 9 (Megaminx, Gigaminx,
+Teraminx, Petaminx), in engine, both bridges, solver and Play page.
+[m4-plan.md](m4-plan.md#second-slice-every-size-2026-11-07) has the details and measurements.
+
+- **The oracle is a published closed formula, per family**, from Michael Gottlieb's "Number of
+  Positions of Generalized Twisty Polyhedra" (2008), checked orbit by orbit against the geometry.
+  The compiled count matches it exactly for every size offered. This reverses the first slice's
+  "wait for a figure": the disagreeing Master Pyraminx figures are one count with and without its
+  tips (2.17 × 10¹⁷ and 2.68 × 10¹⁵), and the formula, not a quoted decimal, is the oracle.
+- **The Pyraminx goes to 10 layers**, as the cube does; it is smaller than a cube of the same size
+  (294 pieces against 488) and solves in under half a second.
+- **The Megaminx stops at the Petaminx (9)**: four cuts below each face, the classic's one plus the
+  three more the owner asked for at least. The Examinx (11) counts correctly but its solver tables
+  take about 15 s natively; it can be added by raising `MAX_MEGAMINX_SIZE`.
+- **Even Megaminx sizes are rejected.** The Master Kilominx's centre pieces meet in the middle of
+  the face, which cuts perpendicular to the face axes cannot make (the same reason as for the
+  Kilominx). The first slice's even sizes put a cut through the solid's middle, which is no real
+  puzzle; that is gone. Alternative not taken: offer a "Master Kilominx" with a centre, which
+  would look like one and not be one.
+- **Megaminx cut depths changed past the classic.** Cut `j` crosses the edges leaving a face's
+  corners at `j · 3 cos 72° / n` of their length, so every cut stays above `1/φ` of the inradius
+  and each face shows the real puzzle's grid. The first slice's equal steps of `√5 − 2` put the
+  Gigaminx's second cut too deep (no middle edges) and the Petaminx's through the corners. The
+  classic's cut is the same as before.
+- **A one-sticker piece's spin frame comes from its shape and is aligned along the moves.** The
+  frame vertex is where the outline reads first (sides and angles), and each orbit's frames are
+  then turned so that the moves of a spanning tree spin nothing. Without both, the Gigaminx did
+  not compile (kite-shaped centres spun by fractions of a unit), and then its parallelogram centres
+  got orientations they never show. Regular stickers keep their frames, so no existing puzzle's
+  twists or counts change.
+- **The commutator solver: carried orbits, a scaled second search, lone twists last.** No 3-cycle
+  search for orbits whose places only ever move as the whole puzzle does; the second search
+  applies only pairs that meet in a wanted orbit and, past 40 million pairs, stops at 64 seeds per
+  orbit; a dense array for the cycle library; pieces that a move twists alone (a Pyraminx's tips)
+  are left out of the parity stage and twisted at the end. Cube solutions are unchanged turn for
+  turn, and so is the Megaminx's.
+- **No new solver.** The bigger sizes are solved by commutators, labelled "efficient", 84 turns
+  (Master Pyraminx) to 4 200 (Petaminx). A reduction solver would shorten them; it belongs with
+  the cubes' true N×N reduction.
+- **Names**: Master Pyraminx (4), Professor Pyraminx (5), then "Pyraminx n"; Gigaminx, Teraminx,
+  Petaminx. Big-Pyraminx notation extends WCA's (`R` all but the base, `r` the tip, `3R`, `2-4R`).
+- **The Play page** has a size row for every family and remembers each family's last size.
+- **Not verified:** a real phone, Docker Compose, CI (the new release step runs the family
+  solvers). Everything else was run locally: engine, WASM and service tests, UI tests, and the
+  Play page in the app's browser pane.

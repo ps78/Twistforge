@@ -105,9 +105,17 @@ fn solve_cubes(c: &mut Criterion) {
     group.finish();
 }
 
-/// The Pyraminx and the Megaminx: compiling, counting, and the solvers they have.
+/// The Pyraminx and the Megaminx families: compiling, counting, and the solvers they have, at the
+/// classic sizes and a few bigger ones (the Master Pyraminx, the 10-layer Pyraminx, the
+/// Gigaminx). The bigger ones measure the commutator library's build.
 fn other_families(c: &mut Criterion) {
-    let definitions = [pyraminx(3).unwrap(), megaminx(3).unwrap()];
+    let definitions = [
+        pyraminx(3).unwrap(),
+        megaminx(3).unwrap(),
+        pyraminx(4).unwrap(),
+        pyraminx(10).unwrap(),
+        megaminx(5).unwrap(),
+    ];
     let mut group = c.benchmark_group("pyraminx and megaminx");
     group.sample_size(10);
     for definition in &definitions {

@@ -69,12 +69,12 @@ pub enum PuzzleSpec {
         /// Layers per axis.
         size: u32,
     },
-    /// The Pyraminx, `size` layers per vertex axis (3 is the classic).
+    /// The Pyraminx, `size` layers per vertex axis, from 3 (the classic) to 10.
     Pyraminx {
         /// Layers per axis.
         size: u32,
     },
-    /// The Megaminx, `size` layers per face axis (3 is the classic).
+    /// The Megaminx, `size` layers per face axis: 3 (the classic), 5, 7 or 9.
     Megaminx {
         /// Layers per axis.
         size: u32,
@@ -1373,6 +1373,13 @@ mod tests {
         assert_eq!(m["stickers"].as_array().unwrap().len(), 132);
         assert_eq!(m["faces"].as_array().unwrap().len(), 12);
         assert_eq!(m["axes"][0]["order"], 5);
+        // The bigger sizes, up to the largest.
+        let big = done(json!({"kind": "compile", "puzzle": {"family": "pyraminx", "size": 10}}));
+        assert_eq!(big["name"], "Pyraminx 10");
+        assert_eq!(big["stickers"].as_array().unwrap().len(), 400);
+        let giga = done(json!({"kind": "compile", "puzzle": {"family": "megaminx", "size": 5}}));
+        assert_eq!(giga["name"], "Gigaminx");
+        assert_eq!(giga["stickers"].as_array().unwrap().len(), 372);
         // Moves are named in each family's own way, and read back.
         let a = done(json!({
             "kind": "algorithm", "puzzle": {"family": "pyraminx", "size": 3},
@@ -1401,8 +1408,10 @@ mod tests {
         assert_eq!(solved["method"], "commutator");
         for request in [
             json!({"kind": "compile", "puzzle": {"family": "pyraminx", "size": 2}}),
-            json!({"kind": "compile", "puzzle": {"family": "pyraminx", "size": 4}}),
+            json!({"kind": "compile", "puzzle": {"family": "pyraminx", "size": 11}}),
             json!({"kind": "compile", "puzzle": {"family": "megaminx", "size": 2}}),
+            json!({"kind": "compile", "puzzle": {"family": "megaminx", "size": 4}}),
+            json!({"kind": "compile", "puzzle": {"family": "megaminx", "size": 11}}),
             json!({"kind": "algorithm", "puzzle": {"family": "pyraminx", "size": 3}, "moves": "F"}),
             json!({"kind": "solve", "puzzle": {"family": "megaminx", "size": 3}, "moves": "R",
                    "method": "optimal"}),

@@ -102,8 +102,8 @@ pub struct Sticker {
     pub centroid: Vec3,
     /// Its outward normal.
     pub normal: Vec3,
-    /// A unit direction in its plane, from the centroid to the first vertex: the frame in which
-    /// its spin is measured.
+    /// A unit direction in its plane, from the centroid to a vertex chosen by the sticker's shape
+    /// (the first one, for a regular polygon): the frame in which its spin is measured.
     pub tangent: Vec3,
 }
 
@@ -279,7 +279,8 @@ pub fn compile(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileE
             &mut |polygon, signature| {
                 let polygon = polygon.deduplicated();
                 let centroid = polygon.centroid();
-                let tangent = (polygon.vertices[0] - centroid).normalized();
+                let first = frame_vertex(&polygon, faces[face].normal);
+                let tangent = (polygon.vertices[first] - centroid).normalized();
                 stickers.push(Sticker {
                     face,
                     piece: usize::MAX,
@@ -312,9 +313,10 @@ pub fn compile(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileE
         order_stickers(list, &stickers)?;
     }
 
-    // Layer moves on stickers. A spin only means something for a piece with one sticker, whose
-    // shape is then as symmetric as its turns need; the odd shapes of a piece's several stickers
-    // (a kite, a trapezoid) have no spin, and their first vertices need not correspond.
+    // Layer moves on stickers. A spin only means something for a piece with one sticker; the
+    // odd shapes of a piece's several stickers (a kite, a trapezoid) have no spin, and their first
+    // vertices need not correspond. A lone sticker's first vertex is chosen by its shape
+    // ([`frame_vertex`]), so the spin of one that cannot turn onto itself always comes out 0.
     let alone: Vec<bool> = stickers
         .iter()
         .map(|s| piece_stickers[s.piece].len() == 1)
@@ -355,6 +357,8 @@ pub fn compile(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileE
             cell,
         });
     }
+
+    align_frames(&mut stickers, &pieces, &orbits, &mut sticker_moves);
 
     // Spin orders of one-sticker orbits: the subgroup of Z_60 the spins generate.
     let mut spin_gcd = vec![SPIN_UNITS; orbits.len()];
@@ -585,6 +589,90 @@ fn order_stickers(list: &mut [usize], stickers: &[Sticker]) -> Result<(), Compil
         .unwrap_or(0);
     list.rotate_left(first);
     Ok(())
+}
+
+/// The vertex a sticker's spin is measured from: the one where its outline, read around from
+/// there, comes first (side lengths and corner angles, compared with a tolerance), the lowest
+/// index on a tie.
+///
+/// The choice depends on the shape alone, so congruent stickers get corresponding vertices, and
+/// a turn that carries one onto another spins it by a symmetry of the shape: by nothing for a
+/// shape without turn symmetry (a Gigaminx's kite- and parallelogram-shaped centres), by a whole
+/// step of the polygon for a regular one. Regular polygons tie everywhere, so they keep vertex 0.
+fn frame_vertex(polygon: &Polygon, normal: Vec3) -> usize {
+    let v = &polygon.vertices;
+    let n = v.len();
+    // Side length from each vertex to the next, and the turn of the outline at each vertex.
+    let reading: Vec<(f64, f64)> = (0..n)
+        .map(|i| {
+            let side = v[(i + 1) % n] - v[i];
+            let before = v[i] - v[(i + n - 1) % n];
+            (side.length(), signed_angle(before, side, normal))
+        })
+        .collect();
+    let tolerance = 1e-7;
+    let compare = |a: usize, b: usize| {
+        for k in 0..n {
+            let (x, y) = (reading[(a + k) % n], reading[(b + k) % n]);
+            for (p, q) in [(x.0, y.0), (x.1, y.1)] {
+                if (p - q).abs() > tolerance {
+                    return p.total_cmp(&q);
+                }
+            }
+        }
+        std::cmp::Ordering::Equal
+    };
+    (1..n).fold(0, |best, i| if compare(i, best).is_lt() { i } else { best })
+}
+
+/// Turns the frames of one-sticker pieces so that a spin counts only what a piece can come back
+/// to its place with.
+///
+/// Spins are measured against each sticker's own frame, and the frames of two places are only
+/// comparable up to the shape's symmetry (a parallelogram's two sharp corners look the same). So,
+/// per orbit, the places are walked from its first piece along the moves, and each newly reached
+/// place has its frame turned so that the move reaching it spins nothing. The spins left over
+/// are the ones a piece carries round a loop back to where it started: a cube's centre turned in
+/// place, but nothing for a Gigaminx's centres, which never return turned. This changes no
+/// group, only how its twists are written.
+fn align_frames(
+    stickers: &mut [Sticker],
+    pieces: &[Piece],
+    orbits: &[Orbit],
+    moves: &mut [(usize, usize, Permutation, Vec<u8>)],
+) {
+    let units = SPIN_UNITS as i64;
+    // The turn of each lone sticker's frame, in spin units.
+    let mut frame: Vec<Option<i64>> = vec![None; stickers.len()];
+    for orbit in orbits.iter().filter(|o| o.stickers_per_piece == 1) {
+        let root = pieces[orbit.pieces[0]].stickers[0];
+        frame[root] = Some(0);
+        let mut queue = std::collections::VecDeque::from([root]);
+        while let Some(s) = queue.pop_front() {
+            let here = frame[s].expect("queued stickers have a frame");
+            for (_, _, perm, spins) in moves.iter() {
+                let t = perm.images()[s] as usize;
+                if frame[t].is_none() {
+                    frame[t] = Some((here + i64::from(spins[s])).rem_euclid(units));
+                    queue.push_back(t);
+                }
+            }
+        }
+    }
+    for (_, _, perm, spins) in moves.iter_mut() {
+        for (s, spin) in spins.iter_mut().enumerate() {
+            if let Some(from) = frame[s] {
+                let to = frame[perm.images()[s] as usize].expect("an orbit is closed");
+                *spin = (i64::from(*spin) + from - to).rem_euclid(units) as u8;
+            }
+        }
+    }
+    for (sticker, turn) in stickers.iter_mut().zip(&frame) {
+        if let Some(turn) = turn.filter(|&t| t != 0) {
+            let angle = TAU * turn as f64 / f64::from(SPIN_UNITS);
+            sticker.tangent = Rotation::about(sticker.normal, angle).apply(sticker.tangent);
+        }
+    }
 }
 
 /// One step of one layer as a sticker permutation, with each sticker's spin.

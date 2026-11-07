@@ -8,15 +8,16 @@ conflict.
 ## State
 
 **M0 (skeleton), M1 (engine core: cubes), M2 (play a cube) and M3 (solve a cube) are built, and M4 (all families) is started**
-(2026-11-06): the three toolchains, both bridges, Docker Compose and CI; then the geometry
+(2026-11-07): the three toolchains, both bridges, Docker Compose and CI; then the geometry
 compiler, states, notation and Schreier–Sims for N×N×N, with the group-order tests passing for
 2…10 ([docs/m1-plan.md](docs/m1-plan.md)); then the Three.js renderer, drag to turn, animation,
 scramble and undo for 2×2×2 … 10×10×10 ([docs/m2-plan.md](docs/m2-plan.md)); then the commutator
 solver, the 2×2×2 optimal table, two-phase, staged big-cube solving and solution playback
-([docs/m3-plan.md](docs/m3-plan.md)); then the classic Pyraminx (optimal solver) and Megaminx
-(commutators) through engine, bridges, renderer and Play page ([docs/m4-plan.md](docs/m4-plan.md)).
+([docs/m3-plan.md](docs/m3-plan.md)); then the Pyraminx (optimal at 3, commutators from 4 to 10
+layers) and the Megaminx at 3, 5, 7, 9 (commutators) through engine, bridges, renderer and Play
+page, each size's count checked against a published formula ([docs/m4-plan.md](docs/m4-plan.md)).
 What is left of M3 is **true N×N reduction**. What is left of M4 is the cuboids, bandaged cubes and
-the bigger Pyraminx and Megaminx sizes, which wait for a state count to check them against; see
+the even Megaminx sizes (Kilominx, Master Kilominx), which need axes other than face axes; see
 [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
 Do not settle one silently. Record the outcome in [docs/decisions.md](docs/decisions.md).
 

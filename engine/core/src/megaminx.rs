@@ -3,10 +3,11 @@
 //! The solid is a regular dodecahedron. Each of its six axes of order 5 runs through the centres
 //! of two opposite faces and is cut by planes placed symmetrically about the middle, so that a
 //! face's cap turns as a layer. As for the cube, this file only *describes* that; the compiler
-//! finds pieces, orbits and moves. Only the classic size, 3, is offered so far. Bigger ones (4
-//! Master Kilominx, 5 Gigaminx, …) compile from the same code but have no published state count
-//! to check them against yet, and the 2-layer Kilominx cannot be described by cuts perpendicular
-//! to the face axes at all (docs/m4-plan.md, "What is not done").
+//! finds pieces, orbits and moves. Sizes are odd: `n = 2k + 1` slabs per axis, `k` cuts below each
+//! face (3 the Megaminx, 5 the Gigaminx, 7 the Teraminx, 9 the Petaminx). Their state counts are
+//! the published ones (tests/group_orders.rs). Even sizes (the Kilominx, 2, and the Master
+//! Kilominx, 4) have a face of corner-like pieces meeting at its centre, which needs cuts through
+//! the face centres: cuts perpendicular to the face axes cannot make that (docs/m4-plan.md).
 //!
 //! Measured from the centre in units of the solid's inradius, the vertices of a face axis lie in
 //! four rings, at heights 1, φ⁻³, −φ⁻³, −1 (φ⁻³ = √5 − 2 = 0.236). A cut that is to leave the 20
@@ -21,8 +22,10 @@ use crate::geometry::{Plane, Vec3};
 /// The smallest size the generator makes: the Megaminx.
 pub const MIN_MEGAMINX_SIZE: u32 = 3;
 
-/// The largest size the generator makes.
-pub const MAX_MEGAMINX_SIZE: u32 = 3;
+/// The largest size the generator makes: the Petaminx, four cuts below each face, 1 212 stickers
+/// on 962 pieces. The 11-layer Examinx compiles too, but its solver tables take long enough in a
+/// browser that it is left out.
+pub const MAX_MEGAMINX_SIZE: u32 = 9;
 
 /// The distance from the centre to each face. A cube of half-size 1 has inradius 1 and reaches
 /// 1.73; this puts the corners of the dodecahedron at 1.70, about as big on screen.
@@ -30,6 +33,9 @@ const INRADIUS: f64 = 1.35;
 
 /// Where the second ring of vertices lies, as a fraction of the inradius: √5 − 2.
 const SECOND_RING: f64 = 0.236_067_977_499_789_7;
+
+/// `cos 72°`, where the Megaminx's cut crosses the edges that leave a face's corners.
+const COS_72: f64 = 0.309_016_994_374_947_45;
 
 /// The face ring each face belongs to.
 #[derive(Clone, Copy)]
@@ -74,26 +80,48 @@ fn normal(ring: Ring, azimuth: f64) -> Vec3 {
     Vec3::new(h * a.sin(), y, h * a.cos())
 }
 
-/// Heights of the cuts of one axis, descending, in units of the inradius.
+/// Heights of the cuts of one axis, descending, in units of the inradius: `k = (n − 1) / 2` below
+/// each of its two faces.
 ///
-/// The cuts step down from the face by `√5 − 2` each (so the first, the Megaminx's, is at
-/// `3 − √5 = 0.764`), where they cross each edge that leaves a corner at 0.309, `cos 72°`, of its
-/// length from that corner. Even sizes add the middle cut.
+/// A cut is best described where it crosses the edges that leave the face's corners (from the
+/// first vertex ring to the second): cut `j` crosses them at the fraction `j · 3 cos 72° / n` of
+/// their length from the face. For the Megaminx that is `cos 72° = 0.309`, at height
+/// `3 − √5 = 0.764`; bigger sizes divide the same stretch into more cuts, so the stickers along an
+/// edge keep about the same proportions.
+///
+/// Every cut stays above `1/φ = 0.618` (the fraction stays below a half): there a cut crosses each
+/// neighbouring face in a line parallel to the shared edge and less than halfway along the edges
+/// beside it. Lower, the cuts of two non-adjacent neighbours would overlap on a face, which leaves
+/// no middle edge and cuts the face into pieces no real Gigaminx or Teraminx has. The neighbours'
+/// centres lie lower still, at `1/√5 = 0.447`, so every face keeps its centre.
 fn cut_heights(n: u32) -> Vec<f64> {
-    let fraction: Vec<f64> = (1..=(n - 1) / 2)
-        .map(|j| 1.0 - f64::from(j) * SECOND_RING)
+    let k = (n - 1) / 2;
+    let edge_drop = 1.0 - SECOND_RING;
+    let below_face: Vec<f64> = (1..=k)
+        .map(|j| {
+            let fraction = f64::from(j) * 3.0 * COS_72 / f64::from(n);
+            (1.0 - fraction * edge_drop) * INRADIUS
+        })
         .collect();
-    let mut heights: Vec<f64> = fraction.iter().map(|f| f * INRADIUS).collect();
-    if n % 2 == 0 {
-        heights.push(0.0);
-    }
-    heights.extend(fraction.iter().rev().map(|f| -f * INRADIUS));
+    let mut heights = below_face.clone();
+    heights.extend(below_face.iter().rev().map(|h| -h));
     heights
 }
 
 /// Random moves per scramble: about what WCA gives the Megaminx (77), more for bigger ones.
 fn scramble_length(n: u32) -> u32 {
     70 + 25 * (n - 3)
+}
+
+/// The usual name of each size.
+fn name(n: u32) -> String {
+    match n {
+        3 => "Megaminx".to_owned(),
+        5 => "Gigaminx".to_owned(),
+        7 => "Teraminx".to_owned(),
+        9 => "Petaminx".to_owned(),
+        _ => format!("Megaminx {n}"),
+    }
 }
 
 /// The Megaminx family at size `n`, for `n` in [`MIN_MEGAMINX_SIZE`]`..=`[`MAX_MEGAMINX_SIZE`].
@@ -105,6 +133,11 @@ pub fn megaminx(n: u32) -> Result<PuzzleDefinition, String> {
     if !(MIN_MEGAMINX_SIZE..=MAX_MEGAMINX_SIZE).contains(&n) {
         return Err(format!(
             "a Megaminx has between {MIN_MEGAMINX_SIZE} and {MAX_MEGAMINX_SIZE} layers, not {n}"
+        ));
+    }
+    if n % 2 == 0 {
+        return Err(format!(
+            "a Megaminx has an odd number of layers (3, 5, 7, …), not {n}: an even one needs              cuts through its face centres, which cuts parallel to the faces cannot make"
         ));
     }
     let faces = FACES
@@ -151,12 +184,7 @@ pub fn megaminx(n: u32) -> Result<PuzzleDefinition, String> {
         });
     }
     Ok(PuzzleDefinition {
-        name: match n {
-            3 => "Megaminx".to_owned(),
-            4 => "Master Kilominx".to_owned(),
-            5 => "Gigaminx".to_owned(),
-            _ => format!("Megaminx {n}"),
-        },
+        name: name(n),
         faces,
         axes,
         notation: NotationTable {

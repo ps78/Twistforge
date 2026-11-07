@@ -74,6 +74,12 @@ fn counts_a_pyraminx_and_a_megaminx() {
         megaminx["result"]["distinct"],
         "100669616553523347122516032313645505168688116411019768627200000000000"
     );
+    // The Master Pyraminx: counted, and solved by commutators.
+    let master = run(r#"{"kind":"countStates","puzzle":{"family":"pyraminx","size":4}}"#);
+    assert_eq!(master["result"]["distinct"], "217225462874112000");
+    let solved =
+        run(r#"{"kind":"solve","puzzle":{"family":"pyraminx","size":4},"moves":"U 2R' b 3L"}"#);
+    assert_eq!(solved["result"]["method"], "commutator");
 }
 
 #[wasm_bindgen_test]
