@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { compileSync } from "@twistforge/engine/node";
+import type { PuzzleSpec, Turn } from "@twistforge/engine";
+import { compileSync, resultSync } from "@twistforge/engine/node";
 import { applyTurn, positions, solvedState } from "@twistforge/runtime";
-import { chooseCandidate, dragAngle, dragCandidates, snapSteps, type Screen } from "./pick";
+import { chooseCandidate, clickTurn, dragAngle, dragCandidates, snapSteps, type Screen } from "./pick";
 import { cross, dot, type Vec3 } from "./vec";
 
 const p3 = compileSync({ family: "cube", size: 3 });
@@ -104,3 +105,55 @@ describe("drag to turn", () => {
     expect(snapSteps(1.6 * q, 4)).toBe(2);
   });
 });
+
+describe("click a centre to turn its face", () => {
+  /** The engine's name for a turn. */
+  const name = (puzzle: PuzzleSpec, turn: Turn) => {
+    const r = resultSync({ kind: "algorithm", puzzle, turns: [turn] });
+    if (r.kind !== "algorithm") throw new Error(r.kind);
+    return r.moves;
+  };
+  /** The turn a click (or a Shift-click) on face `face` of a centre makes, by name. */
+  const clicked = (puzzle: PuzzleSpec, face: string, back = false) => {
+    const p = compileSync(puzzle);
+    const turn = clickTurn(p, 1, p.faces.find((f) => f.name === face)!.normal, back);
+    return turn && name(puzzle, turn);
+  };
+
+  it("turns a cube's face clockwise, and back with Shift", () => {
+    const cube = { family: "cube", size: 3 } as const;
+    expect(clicked(cube, "F")).toBe("F");
+    expect(clicked(cube, "F", true)).toBe("F'");
+    // A face at the far end of its axis is seen the other way round.
+    expect(clicked(cube, "B")).toBe("B");
+    expect(clicked(cube, "L", true)).toBe("L'");
+    // On a big cube every centre of a face turns that face.
+    expect(clicked({ family: "cube", size: 6 }, "U")).toBe("U");
+  });
+
+  it("turns a Megaminx's face by a fifth, from either end of its axis", () => {
+    const m = { family: "megaminx", size: 5 } as const;
+    expect(clicked(m, "U")).toBe("U");
+    expect(clicked(m, "D")).toBe("D");
+    expect(clicked(m, "D", true)).toBe("D'");
+  });
+
+  it("turns the base layer under a Pyraminx's face, clockwise seen from that face", () => {
+    const spec = { family: "pyraminx", size: 5 } as const;
+    const p = compileSync(spec);
+    const bottom = p.faces.find((f) => f.name === "Bottom")!;
+    const turn = clickTurn(p, 1, bottom.normal, false)!;
+    // The bottom face lies opposite the U vertex: its layer is U's base, turned back as U sees it.
+    expect(p.axes[turn.axis]!.name).toBe("u");
+    expect(turn.layers).toEqual([4, 4]);
+    expect(turn.amount).toBe(2);
+    expect(clickTurn(p, 1, bottom.normal, true)!.amount).toBe(1);
+  });
+
+  it("does nothing for pieces with several stickers, or across a face", () => {
+    const p = compileSync({ family: "cube", size: 3 });
+    expect(clickTurn(p, 2, [0, 0, 1], false)).toBeUndefined();
+    expect(clickTurn(p, 1, [0, 0.7, 0.7], false)).toBeUndefined();
+  });
+});
+

@@ -450,3 +450,25 @@ Teraminx, Petaminx), in engine, both bridges, solver and Play page.
 - **Not verified:** a real phone, Docker Compose, CI (the new release step runs the family
   solvers). Everything else was run locally: engine, WASM and service tests, UI tests, and the
   Play page in the app's browser pane.
+
+---
+
+## 2026-11-07 — Scrambles at the speed setting; click a centre to turn its face
+
+- **A scramble plays at the speed setting**, one turn after another like turns made by hand,
+  instead of in 1.8 s whatever its length. A Megaminx's 70 turns had 25 ms each, too short to
+  see a slice move. Now each turn takes what the speed control gives (about 190 ms a quarter turn
+  at speed 1), read as the turn starts, so moving the control mid-scramble changes the pace at
+  once, and the queue's own hurrying does not apply. The cost is length: about 13 s for a Megaminx
+  at speed 1 and 42 s for a Petaminx (10 s at the top speed, 4). A new scramble first finishes
+  the one still playing, at once. Jumping through a solution keeps its fixed short time.
+- **A click on a centre turns its face**: clockwise seen from that face, Shift+click the other
+  way. A click is a press released before the drag threshold. A centre is any one-sticker piece,
+  wherever it is on the face (every centre of a big cube, a Gigaminx's x- and +centres), and the
+  face turned is the outer layer of the axis along the clicked surface's normal (`clickTurn` in
+  `pick.ts`, no per-puzzle code). On a Pyraminx that axis runs through the opposite vertex, so a
+  click turns the base layer under the face (`5B'`). The classic Pyraminx has no one-sticker
+  pieces, so clicks do nothing there. Pieces with several stickers are left to dragging, since a
+  click on a corner or edge does not say which of its faces is meant. A touch tap counts as a
+  click, and so turns clockwise.
+

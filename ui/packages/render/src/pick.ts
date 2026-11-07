@@ -5,7 +5,7 @@
 // nearly parallel to the touched surface's normal are skipped: turning them spins the surface
 // under the finger, which is never what a drag across it means.
 
-import type { CompiledPuzzle } from "@twistforge/engine";
+import type { CompiledPuzzle, Turn } from "@twistforge/engine";
 import { cross, dot, length, scale, add, type Vec3 } from "./vec";
 
 /** Screen coordinates in pixels, y down. */
@@ -86,3 +86,43 @@ export function snapSteps(angle: number, order: number): number {
   if (steps === 0 && Math.abs(angle) > step / 4) return Math.sign(angle);
   return steps;
 }
+
+/** How closely an axis must point along a clicked face's normal to be that face's axis. */
+export const FACE_AXIS_ALIGNMENT = 0.99;
+
+/**
+ * The turn a click on a centre makes: the outer layer of the face it shows, clockwise seen from
+ * that face (`back` the other way). A centre is a piece with one sticker, wherever it sits on the
+ * face; the face is the one the clicked surface lies on, facing `normal`. The axis is the one
+ * along that normal: through the face itself on a cube or a Megaminx (its tip layer), and through
+ * the opposite vertex on a Pyraminx (its base layer, which is the face). `undefined` for a piece
+ * with several stickers, or a face no axis runs through.
+ */
+export function clickTurn(
+  puzzle: CompiledPuzzle,
+  stickersOnPiece: number,
+  normal: Vec3,
+  back: boolean,
+): Turn | undefined {
+  if (stickersOnPiece !== 1) return undefined;
+  let best = -1;
+  let alignment = 0;
+  puzzle.axes.forEach((axis, a) => {
+    const d = dot(axis.direction, normal) / length(normal);
+    if (Math.abs(d) > Math.abs(alignment)) {
+      alignment = d;
+      best = a;
+    }
+  });
+  if (best < 0 || Math.abs(alignment) < FACE_AXIS_ALIGNMENT) return undefined;
+  const axis = puzzle.axes[best]!;
+  const layers = axis.cuts.length + 1;
+  // Seen from its tip, an axis turns clockwise by positive amounts. A face at the other end sees
+  // that turn the other way round.
+  const fromTip = alignment > 0;
+  const layer = fromTip ? 0 : layers - 1;
+  const clockwise = fromTip ? 1 : axis.order - 1;
+  const amount = back ? axis.order - clockwise : clockwise;
+  return { axis: best, layers: [layer, layer], amount };
+}
+

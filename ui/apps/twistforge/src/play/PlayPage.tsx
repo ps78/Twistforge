@@ -43,8 +43,6 @@ const EXAMPLES: Record<PuzzleSpec["family"], string> = {
   megaminx: "R++ D-- U",
 };
 const SPEED_KEY = "twistforge.play.speed";
-/** A scramble plays in about this long, whatever its length. */
-const SCRAMBLE_MS = 1800;
 
 function stored(key: string, fallback: number, valid: (n: number) => boolean): number {
   try {
@@ -265,10 +263,8 @@ export function PlayPage({ active }: { active: boolean }) {
       // Scramble from where the puzzle is: no reset. Everything stays a list of turns from the
       // solved state (that is what the solved check and the solver read), so the earlier scramble
       // and the moves made since are folded into the scramble, and the new moves follow them.
-      view.current?.playAll(
-        entries.map((e) => e.turn),
-        SCRAMBLE_MS,
-      );
+      // At the speed control's pace, so every turn can be followed; the control speeds it up.
+      view.current?.playSteadily(entries.map((e) => e.turn));
       setScramble([...now.scramble, ...now.history.done, ...entries]);
       setHistory(emptyHistory());
       setSolution(null);
@@ -524,7 +520,7 @@ export function PlayPage({ active }: { active: boolean }) {
         </label>
 
         <p className="hint">
-          Drag a sticker to turn its layer; drag the background to look around. Keys: {puzzle ? keyLetters(puzzle) : "…"},
+          Drag a sticker to turn its layer; click a centre to turn its face (Shift+click turns it back); drag the background to look around. Keys: {puzzle ? keyLetters(puzzle) : "…"},
           with Shift to turn back. Ctrl+Z undo, Ctrl+Y redo.
         </p>
         {stats && (

@@ -12,7 +12,15 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { CompiledPuzzle, Turn } from "@twistforge/engine";
 import { applyTurn, piecesInLayers, positions, solvedState, type PuzzleState } from "@twistforge/runtime";
 import { cellWidth, merge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
-import { chooseCandidate, dragAngle, dragCandidates, snapSteps, type DragCandidate, type Screen } from "./pick";
+import {
+  chooseCandidate,
+  clickTurn,
+  dragAngle,
+  dragCandidates,
+  snapSteps,
+  type DragCandidate,
+  type Screen,
+} from "./pick";
 import { length, type Vec3 } from "./vec";
 
 /** What the page hears from the view. */
@@ -129,7 +137,11 @@ export class PuzzleView {
   private resting: THREE.Quaternion[] = [];
   private readonly matrix = new THREE.Matrix4();
   private axes: THREE.Vector3[] = [];
-  private queue: { turn: Turn; duration?: number }[] = [];
+  /**
+   * Turns waiting to play. `duration` fixes one's time; `steady` plays it at the speed setting as
+   * it is when the turn starts, and never hurried by the turns queued behind it.
+   */
+  private queue: { turn: Turn; duration?: number; steady?: boolean }[] = [];
   private current: Animation | undefined;
   private drag: Drag | undefined;
   private speed = 1;
@@ -284,10 +296,22 @@ export class PuzzleView {
     this.queue.push({ turn, duration });
   }
 
-  /** Queues turns to play within about `totalMs` (a scramble). */
+  /** Queues turns to play within about `totalMs` (a jump through a short solution). */
   playAll(turns: readonly Turn[], totalMs: number): void {
     const each = Math.max(totalMs / Math.max(turns.length, 1), 16);
     for (const turn of turns) this.play(turn, each);
+  }
+
+  /**
+   * Plays turns one by one at the speed setting, like turns made by hand (a scramble). Whatever is
+   * still queued is finished at once first, so a second scramble does not wait for the first. A
+   * long queue would otherwise hurry itself; these turns do not, and each reads the speed as it
+   * starts, so moving the speed control while they play changes their pace at once.
+   */
+  playSteadily(turns: readonly Turn[]): void {
+    this.flush();
+    this.dirty = true;
+    for (const turn of turns) this.queue.push({ turn, steady: true });
   }
 
   /** Applies turns at once, after finishing whatever is queued. */
@@ -376,8 +400,9 @@ export class PuzzleView {
     if (!next || !this.puzzle) return;
     const quarters = Math.abs(this.shortest(next.turn)) / (Math.PI / 2);
     const normal = (QUARTER_TURN_MS * Math.sqrt(Math.max(quarters, 1))) / this.speed;
-    // A queue that builds up (keys pressed fast) plays faster rather than lagging behind.
-    const hurry = Math.max(1, this.queue.length / 2);
+    // A queue that builds up (keys pressed fast) plays faster rather than lagging behind; steady
+    // turns (a scramble) keep the pace the speed setting gives.
+    const hurry = next.steady ? 1 : Math.max(1, this.queue.length / 2);
     this.current = {
       axis: next.turn.axis,
       pieces: this.layerPieces(next.turn),
@@ -495,7 +520,13 @@ export class PuzzleView {
     const drag = this.drag;
     if (!drag || event.pointerId !== drag.pointer) return;
     this.endDrag();
-    if (!drag.chosen || !this.puzzle) return;
+    if (!this.puzzle) return;
+    if (!drag.chosen) {
+      // Released without a drag: a click. On a centre it turns that face, clockwise seen from
+      // it, or back with Shift.
+      if (event.type === "pointerup") this.clickFace(drag, event.shiftKey);
+      return;
+    }
     const { candidate, pieces, angle } = drag.chosen;
     const order = this.puzzle.axes[candidate.axis]!.order;
     const steps = snapSteps(angle, order);
@@ -513,6 +544,27 @@ export class PuzzleView {
       dragged: true,
     };
   };
+
+  /** Turns the face a clicked centre shows, as if dragged, so the page records it. */
+  private clickFace(drag: Drag, back: boolean): void {
+    const puzzle = this.puzzle!;
+    const turn = clickTurn(puzzle, puzzle.pieces[drag.piece]!.stickers.length, drag.normal, back);
+    if (!turn) return;
+    const to = this.shortest(turn);
+    const quarters = Math.abs(to) / (Math.PI / 2);
+    this.current = {
+      axis: turn.axis,
+      pieces: this.layerPieces(turn),
+      from: 0,
+      to,
+      start: performance.now(),
+      duration: (QUARTER_TURN_MS * Math.sqrt(Math.max(quarters, 1))) / this.speed,
+      easing: easeInOut,
+      commit: turn,
+      dragged: true,
+    };
+    this.dirty = true;
+  }
 
   private endDrag(): void {
     if (this.drag && this.renderer.domElement.hasPointerCapture(this.drag.pointer)) {

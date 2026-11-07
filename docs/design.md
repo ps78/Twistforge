@@ -290,7 +290,10 @@ Solves are jobs, not requests: started, progress-streamed (current search depth)
   rule is: for each axis whose layers contain the touched point, compute the direction that point
   would travel if the layer turned, then pick the axis and layer that best match the drag. This
   needs no per-puzzle code and works the same for cubes, pyraminx, megaminx and custom puzzles.
-  Keyboard notation input, undo/redo, reset.
+  **A click on a centre** (a one-sticker piece) turns the face it shows, clockwise seen from that
+  face, and Shift+click turns it back: the outer layer of the axis along the face's normal, which
+  on a Pyraminx is the base layer under the face. Keyboard notation input, undo/redo, reset.
+  Scrambles play at the speed setting, like any other turn.
 - **Solve playback**: step forward/back through a solution with the current move highlighted,
   scrub, play/pause, and show the algorithm text alongside. The same player animates scrambles.
 - **Play modes**: free play, timed solve (inspection + timer), and "follow the solution".
