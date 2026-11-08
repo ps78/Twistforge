@@ -153,9 +153,9 @@ fn sides_of_one_parity_never_lie_across_a_cut() {
     // every rotation about the centre keeps, and the cuts lie between its points: no piece ever
     // lies across a cut. A 2×2×4 turned by R stands its 2×4 layer up, and U still turns.
     let p = shifting(2, 2, 4);
-    let state = after(&p, "R U F' D2 L").unwrap();
+    let state = after(&p, "R U R2 D2 L").unwrap();
     assert!(!state.is_solved(&p));
-    let back = notation::invert(&p, &moves(&p, "R U F' D2 L"));
+    let back = notation::invert(&p, &moves(&p, "R U R2 D2 L"));
     let mut undone = state.clone();
     jam::apply_moves(&p, &mut undone, &back).unwrap();
     assert_eq!(undone, PoseState::solved(&p));
@@ -168,7 +168,7 @@ fn sides_of_one_parity_never_lie_across_a_cut() {
             state
                 .turn_pieces(&p, &turn)
                 .expect("one parity never lies across a cut");
-            // It can still be refused for leaving pieces hanging; then nothing changes.
+            // It can still be refused for an inside face it would show; then nothing changes.
             let before = state.clone();
             if state.turn(&p, &turn).is_err() {
                 assert_eq!(state, before);
@@ -193,8 +193,9 @@ fn random_turn(p: &CompiledPuzzle, rng: &mut Rng) -> Turn {
 #[test]
 fn no_turn_leaves_pieces_hanging_free() {
     // The owner's 2×2×6 scrambled to pieces floating in the air: a block that holds only part of
-    // a layer's section swings round the centre and came to rest touching nothing. Every turn
-    // that would do that is refused now; random turns would have made it often.
+    // a layer's section swung round the centre and came to rest touching nothing. Such turns are
+    // refused now, mostly for the inside faces they would show (a 2×2×6's long sides turn only
+    // by halves), the rest for leaving pieces hanging.
     let mut rng = Rng::new(26);
     for (x, y, z) in [(2, 2, 6), (2, 2, 4), (2, 3, 4), (3, 3, 5), (2, 4, 10)] {
         let p = shifting(x, y, z);
@@ -204,12 +205,10 @@ fn no_turn_leaves_pieces_hanging_free() {
             let turn = random_turn(&p, &mut rng);
             match state.turn(&p, &turn) {
                 Ok(()) => assert!(state.holds_together(&p), "{}", p.name),
-                Err(blocked) => refused += usize::from(blocked.apart),
+                Err(blocked) => refused += usize::from(blocked.why != jam::Why::Across),
             }
         }
-        if (x, y, z) == (2, 2, 6) {
-            assert!(refused > 0, "the 2×2×6 never even tried to fall apart");
-        }
+        assert!(refused > 0, "{} refused nothing", p.name);
         for seed in 0..5 {
             let mut scrambled = PoseState::solved(&p);
             for m in jam::scramble(&p, seed, p.scramble_length) {
@@ -329,22 +328,38 @@ fn centres_turned_in_place_still_look_solved() {
 
 #[test]
 fn a_layer_off_the_centre_turns_about_the_centre() {
-    // After U on a 2×3×4 (a 2×4 layer stood on end, still on the grid), F turns only the lower two
-    // rows: a 2×2 layer centred half a cube below the middle. Turned about the centre, it lands
-    // half a cube to the side, across R's cut.
+    // After U on a 2×3×4 (a 2×4 layer stood on end, still on the grid), F holds only the lower
+    // two rows: a 2×2 layer centred half a cube below the middle. Turned about the centre, it
+    // would land half a cube to the side (or, by a half turn, a cube higher) and leave the rows
+    // behind it showing their bare front faces: no amount turns it.
     let p = shifting(2, 3, 4);
-    assert!(after(&p, "U F'").is_ok());
-    assert_eq!(after(&p, "U F' R"), Err(2));
-    assert_eq!(after(&p, "U F R"), Err(2));
-    assert!(after(&p, "U F2 R").is_ok());
+    let state = after(&p, "U").unwrap();
+    for amount in ["F", "F'", "F2"] {
+        let m = &moves(&p, amount)[0];
+        let blocked = state.clone().turn(&p, &m.turn(&p)).unwrap_err();
+        assert_eq!(blocked.why, jam::Why::Inside, "U {amount}");
+    }
 }
 
 #[test]
-fn pieces_inside_can_come_to_the_surface() {
-    // A 3×3×7's middle slice turned by a quarter stands its 3×7 section 7 high: the two ends of
-    // the hidden column of five inside reach past the slices beside it, where nothing covers them.
+fn pieces_inside_never_come_to_the_surface() {
+    // A 3×3×7's middle slice turned by a quarter would stand its 3×7 section 7 high: the two ends
+    // of the hidden column of five inside would reach past the slices beside it, where nothing
+    // covers them. Turned by a half, it stays as it is. So the quarter turn is refused, and no
+    // scramble brings a hidden piece out.
     let p = shifting(3, 3, 7);
-    let state = after(&p, "M").unwrap();
+    let m = &moves(&p, "M")[0];
+    let blocked = PoseState::solved(&p).turn(&p, &m.turn(&p)).unwrap_err();
+    assert_eq!(blocked.why, jam::Why::Inside);
+    let state = after(
+        &p,
+        &jam::scramble(&p, 3, p.scramble_length)
+            .iter()
+            .map(|m| m.format(&p))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+    .unwrap();
     let s = p.jamming.as_ref().unwrap();
     let unit = 2.0 / 7.0;
     let centre_of = |piece: usize| {
@@ -375,7 +390,7 @@ fn pieces_inside_can_come_to_the_surface() {
             })
         })
         .count();
-    assert_eq!(exposed, 2);
+    assert_eq!(exposed, 0);
 }
 
 #[test]
@@ -457,14 +472,24 @@ fn the_protocol_names_blocked_moves_and_offers_no_count_or_solver() {
         }
         other => panic!("{other:?}"),
     }
-    // Where the moves start matters: R F alone is blocked (above), but after an R it is R2 F.
+    // A turn that would bare an inside face says so.
+    match event(&format!(r#"{{"kind":"algorithm",{puzzle},"moves":"F"}}"#)) {
+        JobEvent::Failed { message } => {
+            assert_eq!(
+                message,
+                "move 1 (F) is blocked: it would turn an inside face outward"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    // Where the moves start matters: R U alone is blocked (above), but after an R it is R2 U.
     let from = r#""from":[{"axis":0,"layers":[0,0],"amount":1}]"#;
     match event(&format!(
-        r#"{{"kind":"algorithm",{puzzle},{from},"moves":"R F"}}"#
+        r#"{{"kind":"algorithm",{puzzle},{from},"moves":"R U"}}"#
     )) {
         JobEvent::Done { result } => {
             let json = serde_json::to_value(&result).unwrap();
-            assert_eq!(json["moves"], "R F");
+            assert_eq!(json["moves"], "R U");
             assert_eq!(json["turns"].as_array().unwrap().len(), 2);
             assert_eq!(json["solved"], false);
         }
@@ -628,4 +653,145 @@ fn the_thin_top_layers_of_the_three_by_three_by_nine_ii_turn_round_its_centre() 
     // After M the whole middle slice of the top third stands upright, which is no column round
     // the axis: the thin top layers are blocked, as on the plain 3×3×9.
     assert_eq!(after(&p, "M U"), Err(1));
+}
+
+/// Every face a piece shows without a sticker, in `state`: the piece, and the direction (axis and
+/// sign) the face looks. Worked out here from the pieces' centres and stickers, apart from the
+/// engine, on a cuboid's grid of cubes.
+fn bare_faces(p: &CompiledPuzzle, state: &PoseState) -> Vec<(usize, usize, f64)> {
+    let jam = p.jamming.as_ref().unwrap();
+    let centre = |piece: usize| {
+        [0, 1, 2].map(|a| {
+            let (l, h) = jam.extent(piece, state.poses[piece], a);
+            (l + h) / 2.0
+        })
+    };
+    let unit = (0..p.pieces.len())
+        .map(|i| {
+            let (l, h) = jam.extent(i, 0, 0);
+            h - l
+        })
+        .fold(f64::INFINITY, f64::min);
+    let cell = |c: [f64; 3]| c.map(|v| (v / unit * 2.0).round() as i64);
+    let filled: HashMap<[i64; 3], usize> =
+        (0..p.pieces.len()).map(|i| (cell(centre(i)), i)).collect();
+    let mut bare = Vec::new();
+    for piece in 0..p.pieces.len() {
+        let pose = &jam.poses[state.poses[piece] as usize];
+        let normals: Vec<Vec3> = p.pieces[piece]
+            .stickers
+            .iter()
+            .map(|&s| turned(pose, p.stickers[s].normal))
+            .collect();
+        for axis in 0..3 {
+            for sign in [1.0, -1.0] {
+                let mut next = cell(centre(piece));
+                next[axis] += 2 * sign as i64;
+                if filled.contains_key(&next) {
+                    continue;
+                }
+                let along = |n: &Vec3| [n.x, n.y, n.z][axis] * sign;
+                if !normals.iter().any(|n| along(n) > 0.5) {
+                    bare.push((piece, axis, sign));
+                }
+            }
+        }
+    }
+    bare
+}
+
+#[test]
+fn inside_faces_show_only_on_the_sides_of_pieces_that_stick_out() {
+    // The owner's 4×4×6 (a 6×6×6 with parts removed), scrambled by hand: no bare face ever
+    // shows on an outer face. The faces that were inside show only when a piece sticks out from
+    // a face, on its sides. So a bare face shows only on a piece on the surface of the smallest
+    // cube round the puzzle, looking across its way out, never along it. Checked after every
+    // move of scrambles and of random turns, from the pieces' centres here, not the engine's
+    // grid.
+    let mut rng = Rng::new(46);
+    for (x, y, z) in [
+        (4, 4, 6),
+        (2, 2, 4),
+        (3, 3, 5),
+        (2, 4, 4),
+        (6, 6, 8),
+        (2, 2, 10),
+        (3, 5, 7),
+    ] {
+        let p = shifting(x, y, z);
+        let jam = p.jamming.as_ref().unwrap();
+        let check = |state: &PoseState, what: &str| {
+            for (piece, axis, sign) in bare_faces(&p, state) {
+                let out: Vec<usize> = (0..3)
+                    .filter(|&a| {
+                        let (l, h) = jam.extent(piece, state.poses[piece], a);
+                        (l + 1.0).abs() < 1e-6 || (h - 1.0).abs() < 1e-6
+                    })
+                    .collect();
+                assert!(
+                    !out.is_empty() && !out.contains(&axis),
+                    "{} after {what}: piece {piece} shows a bare face along axis {axis} ({sign})",
+                    p.name
+                );
+            }
+        };
+        for seed in 0..4 {
+            let mut state = PoseState::solved(&p);
+            for m in jam::scramble(&p, seed, p.scramble_length) {
+                state.turn(&p, &m.turn(&p)).unwrap();
+                check(&state, &format!("scramble {seed}"));
+            }
+        }
+        let mut state = PoseState::solved(&p);
+        for _ in 0..400 {
+            if state.turn(&p, &random_turn(&p, &mut rng)).is_ok() {
+                check(&state, "random turns");
+            }
+        }
+    }
+}
+
+#[test]
+fn cuboids_shape_shift_where_real_ones_do() {
+    // A cuboid whose short sides are two shorter than its long side (the owner's 2×2×4 and
+    // 4×4×6, a 3×3×5) turns its long sides by a quarter and changes shape. Longer towers keep
+    // their shape, as real ones do: a quarter turn of a long side would bare the layer beside.
+    for (x, y, z, quarter) in [
+        (2, 2, 4, true),
+        (4, 4, 6, true),
+        (3, 3, 5, true),
+        (2, 2, 6, false),
+        (2, 2, 10, false),
+        (3, 3, 7, false),
+        (4, 4, 10, false),
+    ] {
+        let p = shifting(x, y, z);
+        for text in ["R", "L'", "U", "D'"] {
+            assert_eq!(after(&p, text).is_ok(), quarter, "{} {text}", p.name);
+            let half = format!("{text}2").replace("'2", "2");
+            assert!(after(&p, &half).is_ok(), "{} {half}", p.name);
+        }
+        assert!(
+            after(&p, "F").is_ok() && after(&p, "B'").is_ok(),
+            "{}",
+            p.name
+        );
+    }
+    // After R on the 4×4×6, the front layer has a column missing: turned by any amount, the gap
+    // moves and leaves a core face bare.
+    let p = shifting(4, 4, 6);
+    let state = after(&p, "R").unwrap();
+    for text in ["F", "F2", "F'"] {
+        let m = &moves(&p, text)[0];
+        let blocked = state.clone().turn(&p, &m.turn(&p)).unwrap_err();
+        assert_eq!(blocked.why, jam::Why::Inside, "R {text}");
+    }
+    // After U on a 2×2×4, the front layer is two cubes of D: turned, they would bare the core.
+    let p = shifting(2, 2, 4);
+    let m = &moves(&p, "F")[0];
+    let state = after(&p, "U").unwrap();
+    assert_eq!(
+        state.clone().turn(&p, &m.turn(&p)).unwrap_err().why,
+        jam::Why::Inside
+    );
 }

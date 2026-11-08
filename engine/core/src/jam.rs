@@ -29,7 +29,15 @@
 //! - and is **blocked too if it would leave pieces hanging free**: after it, every piece must
 //!   still be joined to the rest, face to face. A block that holds only part of a layer's
 //!   section (a shape-shifted cuboid's) swings round the centre, and could otherwise come to rest
-//!   touching nothing.
+//!   touching nothing;
+//! - and **if it would turn an inside face outward**. Real shape-shifting cuboids (a 2×2×4 and a
+//!   4×4×6 are a 4×4×4 and a 6×6×6 with parts removed) show the bare faces that were inside only
+//!   on the sides of pieces that stick out from a face, never facing outward. So after a turn,
+//!   a face without a sticker that nothing covers is allowed only on a piece that reaches the
+//!   surface of the smallest cube round the puzzle, and only across that piece's way out: a
+//!   piece on that cube's top may show a bare side, never a bare top or bottom. Every other
+//!   piece shows only stickers. A 2×2×10's long sides cannot turn by a quarter then, as with
+//!   real towers: the layer beside would show its bare inner face.
 //!
 //! Turns are rotations about the centre, so a piece's place follows from its pose alone, and two
 //! pieces never overlap: the turning block is rigid, and everything else lies outside its slab.
@@ -44,7 +52,7 @@
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 use std::fmt;
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 
 use crate::compile::{Axis, CompileError, CompiledPuzzle, Face, Piece, Sticker};
 use crate::definition::ScrambleBlocks;
@@ -60,6 +68,9 @@ pub const MAX_POSES: usize = 60;
 pub type Matrix = [[f64; 3]; 3];
 
 const IDENTITY: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// A grid cell no piece covers.
+const EMPTY: u32 = u32::MAX;
 
 fn apply(m: &Matrix, v: Vec3) -> Vec3 {
     Vec3::new(
@@ -166,25 +177,38 @@ fn same_region(a: &[Outline], b: &[Outline]) -> bool {
 
 /// Why a turn cannot be made now.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Why {
+    /// A piece lies across one of the turn's cuts.
+    Across,
+    /// The turn would leave pieces hanging free.
+    Apart,
+    /// The turn would leave a face without a sticker facing outward.
+    Inside,
+}
+
+/// A turn that cannot be made now, and why.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Blocked {
-    /// A piece that lies across one of the turn's cuts, or one the turn would move.
+    /// The piece that lies across a cut, that would show an inside face, or one the turn moves.
     pub piece: usize,
-    /// True when nothing lies across the cuts, but the turn would leave pieces hanging free.
-    pub apart: bool,
+    /// Why the turn is blocked.
+    pub why: Why,
 }
 
 impl fmt::Display for Blocked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.apart {
-            write!(f, "it would leave pieces hanging free")
-        } else {
-            write!(f, "a piece lies across its cut")
-        }
+        f.write_str(match self.why {
+            Why::Across => "a piece lies across its cut",
+            Why::Apart => "it would leave pieces hanging free",
+            Why::Inside => "it would turn an inside face outward",
+        })
     }
 }
 
 /// A grid fine enough that every piece, in every pose, covers whole cells of it, along three
-/// axes square to each other: what tells whether pieces still hold together.
+/// axes square to each other: what tells whether pieces still hold together, and which faces
+/// show. It spans everything any piece reaches in any pose: for a cuboid, the smallest cube
+/// round it.
 #[derive(Clone, PartialEq, Debug)]
 struct Grid {
     /// The three axes, by index.
@@ -258,8 +282,11 @@ pub struct Jamming {
     /// (a cuboid's): what a piece's outline seen along the axis is measured on.
     across: Vec<Option<(usize, usize)>>,
     /// The grid pieces are told to touch on; `None` for a puzzle without three square axes,
-    /// which is then not checked for holding together.
+    /// which is then not checked for holding together or for faces it shows.
     grid: Option<Grid>,
+    /// Per piece and pose (flattened), the grid directions its stickers face: bit `2k` for
+    /// along grid axis `k`, bit `2k + 1` against it.
+    shown: Vec<u8>,
     /// Per piece, pose and axis (in that order, flattened), how far the piece reaches along the
     /// axis: the lowest and highest of its cell's vertices.
     extents: Vec<(f64, f64)>,
@@ -376,8 +403,29 @@ impl Jamming {
             }
         }
         let grid = Grid::new(axes, &extents, pieces.len(), poses.len());
+        let mut shown = Vec::new();
+        if let Some(grid) = &grid {
+            for look in &looks {
+                for pose in &poses {
+                    let mut bits = 0u8;
+                    for &(normal, _) in look {
+                        let normal = apply(pose, normal);
+                        for (k, &axis) in grid.axes.iter().enumerate() {
+                            let along = normal.dot(axes[axis].direction);
+                            if along > 0.5 {
+                                bits |= 1 << (2 * k);
+                            } else if along < -0.5 {
+                                bits |= 1 << (2 * k + 1);
+                            }
+                        }
+                    }
+                    shown.push(bits);
+                }
+            }
+        }
         Ok(Self {
             grid,
+            shown,
             poses,
             compose,
             inverse,
@@ -451,7 +499,7 @@ impl Jamming {
             Some(_) if self.a_column(axis_id, poses, &crossing, &moved, amount) => Ok(moved),
             Some(&piece) => Err(Blocked {
                 piece,
-                apart: false,
+                why: Why::Across,
             }),
         }
     }
@@ -482,6 +530,78 @@ impl Jamming {
         boxes(before) == boxes(after)
     }
 
+    /// The cells `piece` covers in `pose`, along each grid axis.
+    fn cells(&self, grid: &Grid, piece: usize, pose: u8) -> [Range<usize>; 3] {
+        [0, 1, 2].map(|k| {
+            let (l, h) = self.extent(piece, pose, grid.axes[k]);
+            let cell = |v: f64| ((v - grid.low[k]) / grid.step).round() as usize;
+            cell(l)..cell(h)
+        })
+    }
+
+    /// Every cell of the grid: the piece in it, or [`EMPTY`].
+    fn fill(&self, grid: &Grid, poses: &[u8]) -> Vec<u32> {
+        let [sx, sy, sz] = grid.size;
+        let mut cells = vec![EMPTY; sx * sy * sz];
+        for (piece, &pose) in poses.iter().enumerate() {
+            let [rx, ry, rz] = self.cells(grid, piece, pose);
+            for x in rx {
+                for y in ry.clone() {
+                    for z in rz.clone() {
+                        cells[(x * sy + y) * sz + z] = piece as u32;
+                    }
+                }
+            }
+        }
+        cells
+    }
+
+    /// A piece that shows a face without a sticker where real puzzles never do, in these poses,
+    /// if any. A face shows when some cell just past it is empty. A bare face may show only on a
+    /// piece that reaches the edge of the grid (the smallest cube round the puzzle, which every
+    /// pose stays in), and only facing across the axes along which it reaches it: the side of a
+    /// piece that sticks out from a face. A bare face lying on the edge of the grid, a piece's
+    /// face back towards the middle, and any bare face of a piece inside never show.
+    pub fn shows_inside(&self, poses: &[u8]) -> Option<usize> {
+        let grid = self.grid.as_ref()?;
+        let [_, sy, sz] = grid.size;
+        let cells = self.fill(grid, poses);
+        let empty = |x: usize, y: usize, z: usize| cells[(x * sy + y) * sz + z] == EMPTY;
+        for (piece, &pose) in poses.iter().enumerate() {
+            let shown = self.shown[piece * self.poses.len() + pose as usize];
+            let ranges = self.cells(grid, piece, pose);
+            let edges: Vec<usize> = (0..3)
+                .filter(|&k| ranges[k].start == 0 || ranges[k].end == grid.size[k])
+                .collect();
+            for k in 0..3 {
+                let sides = [
+                    (0, Some(ranges[k].end)),
+                    (1, ranges[k].start.checked_sub(1)),
+                ];
+                for (side, beyond) in sides {
+                    if shown & (1 << (2 * k + side)) != 0 {
+                        continue;
+                    }
+                    // The layer of cells just past this face; past the grid's edge, it shows.
+                    let bare = match beyond {
+                        Some(next) if next < grid.size[k] => {
+                            let mut layer = ranges.clone();
+                            layer[k] = next..next + 1;
+                            let [rx, ry, rz] = layer;
+                            rx.into_iter()
+                                .any(|x| ry.clone().any(|y| rz.clone().any(|z| empty(x, y, z))))
+                        }
+                        _ => true,
+                    };
+                    if bare && (edges.is_empty() || edges.contains(&k)) {
+                        return Some(piece);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// Whether every piece, in these poses, is joined to every other through pieces that touch
     /// face to face: whether the puzzle is still one thing. Each piece is laid on the grid, and
     /// neighbouring cells of different pieces join them.
@@ -490,23 +610,9 @@ impl Jamming {
             return true;
         };
         let [sx, sy, sz] = grid.size;
-        let empty = u32::MAX;
-        let mut cells = vec![empty; sx * sy * sz];
+        let empty = EMPTY;
+        let cells = self.fill(grid, poses);
         let at = |x: usize, y: usize, z: usize| (x * sy + y) * sz + z;
-        for (piece, &pose) in poses.iter().enumerate() {
-            let range = |k: usize| {
-                let (l, h) = self.extent(piece, pose, grid.axes[k]);
-                let cell = |v: f64| ((v - grid.low[k]) / grid.step).round() as usize;
-                cell(l)..cell(h)
-            };
-            for x in range(0) {
-                for y in range(1) {
-                    for z in range(2) {
-                        cells[at(x, y, z)] = piece as u32;
-                    }
-                }
-            }
-        }
         let mut parent: Vec<u32> = (0..poses.len() as u32).collect();
         fn root(parent: &mut [u32], mut i: u32) -> u32 {
             while parent[i as usize] != i {
@@ -652,14 +758,26 @@ impl PoseState {
         )
     }
 
-    /// Makes a turn, unless it is blocked: by a piece across its cuts, or because it would leave
-    /// pieces hanging free. A blocked turn changes nothing.
+    /// Makes a turn, unless it is blocked: by a piece across its cuts, because it would leave
+    /// pieces hanging free, or because it would turn an inside face outward. A blocked turn
+    /// changes nothing.
     pub fn turn(&mut self, puzzle: &CompiledPuzzle, turn: &Turn) -> Result<(), Blocked> {
         let (next, unsure) = self.turned(puzzle, turn)?;
         if let Some(piece) = unsure {
             if !next.holds_together(puzzle) {
-                return Err(Blocked { piece, apart: true });
+                return Err(Blocked {
+                    piece,
+                    why: Why::Apart,
+                });
             }
+        }
+        // Checked whatever cells the turn fills: a turn into the same cells can still bring a
+        // bare face round to where it shows.
+        if let Some(piece) = data(puzzle).shows_inside(&next.poses) {
+            return Err(Blocked {
+                piece,
+                why: Why::Inside,
+            });
         }
         *self = next;
         Ok(())
@@ -795,10 +913,8 @@ fn draw(
         let mut possible = Vec::new();
         while !candidates.is_empty() {
             let turn = candidates.swap_remove(rng.below(candidates.len()));
-            let Ok((next, unsure)) = state.turned(puzzle, &turn) else {
-                continue;
-            };
-            if unsure.is_some() && !next.holds_together(puzzle) {
+            let mut next = state.clone();
+            if next.turn(puzzle, &turn).is_err() {
                 continue;
             }
             if leaves_open(puzzle, &next, &turn) {

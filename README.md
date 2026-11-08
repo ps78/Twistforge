@@ -18,7 +18,8 @@ of a list of special cases:
 layers (the classic solved optimally, the rest by commutators) and the Megaminx, Gigaminx,
 Teraminx and Petaminx (by commutators), then the octahedra (the Skewb Diamond and FTO family,
 Trajber's Octahedron and bigger) and icosahedra, all solved by commutators, and the
-shape-shifting cuboids (2 to 10 cubes per side, every layer turning by a quarter) and the
+shape-shifting cuboids (2 to 10 cubes per side; a layer turns by a quarter unless that would
+turn an inside face outward, so a 2×2×4 or 4×4×6 changes shape and a longer tower does not) and the
 cube-shaped cuboids with squashed layers (3×3×9, 3×3×9 II, 3×3×5), played but not yet solved, all
 playable on the same page: the three toolchains, both engine bridges, Docker Compose and CI; an
 engine that compiles any N×N×N from 2 to 10 from its geometry, applies and names its moves, and

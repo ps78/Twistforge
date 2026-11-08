@@ -545,6 +545,30 @@ check; the scramble draws a candidate first and checks only that one, so it stay
 before. Random turns on a 2×2×6 do try to fall apart; every such turn is refused, and scrambles
 of five cuboids hold together after every move (`tests/cuboids.rs`).
 
+**And no turn may turn an inside face outward** (the owner, from their 4×4×6 scrambled by hand:
+"The interior black faces only show when individual pieces protrude from a face", never on an
+outer face; the app's scramble showed them there). A 2×2×4 and a 4×4×6 are a 4×4×4 and a 6×6×6
+with parts removed, so every pose stays inside the smallest cube round the puzzle, and the faces
+that were inside may show only on a piece on that cube's surface, facing across its way out (the
+side of a piece sticking out), never along it (its top, or its foot) and never on a piece inside
+(`Jamming::shows_inside`, on the same grid as holding together). It is checked after every turn,
+since a turn into the same cells can still bring a bare face round. What follows from it:
+
+- The owner's kind shape-shifts: short sides two shorter than the long one (2×2×4, 3×3×5,
+  4×4×6) turn their long sides by a quarter, since the layer that stands up only bares the sides
+  of the pieces that then stick out.
+- Longer towers keep their shape, as real ones do: a quarter turn of a 2×2×6's, 2×2×10's or
+  3×3×7's long side would bare the inner face of the layer beside it, so those sides turn by
+  halves. That also ends the loose shapes a scrambled 2×2×10 made, and the hidden column of a
+  3×3×7 can no longer come out.
+- After `R` on a 4×4×6, the front layer misses a column, and no amount turns it: the gap would
+  move and bare a face of the core. After `U` on a 2×2×4, `F` is blocked the same way.
+- The scramble draws only turns that pass every rule; a 10×10×9 scramble takes 0.18 s (it was
+  0.10 s).
+- A test checks it apart from the engine, from the pieces' centres, after every move of
+  scrambles and random turns of seven cuboids; with the rule switched off, it fails on the first
+  4×4×6 scramble.
+
 The geometry decides the rest, with no special cases:
 
 - **Sides of one parity never block.** When all three sides are even, every piece's centre has
@@ -597,10 +621,10 @@ Native release build on the development machine (`cargo bench -p twistforge-core
 
 | | 2×3×4 | 10×10×9 |
 | --- | --- | --- |
-| compile | 0.42 ms | 16 ms |
-| apply 6 turns | 22 µs | 53 µs |
-| solved check (scrambled) | 0.9 µs | 0.9 µs |
-| scramble | 0.94 ms (40 moves) | 100 ms (160 moves) |
+| compile | 0.49 ms | 19 ms |
+| apply 6 turns | 31 µs | 0.86 ms |
+| solved check (scrambled) | 0.9 µs | 1.0 µs |
+| scramble | 1.4 ms (40 moves) | 177 ms (160 moves) |
 
 (Measured again after the holding-together check: compiling now also lays out its grid, and a
 turn that changes which cells are filled checks the whole puzzle. The first 10×10×9 scramble with

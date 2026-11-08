@@ -131,6 +131,8 @@ describe("the runtime state", () => {
       { family: "cuboid", size: [2, 2, 4] },
       // The owner's: random turns that would leave pieces hanging free are refused on both sides.
       { family: "cuboid", size: [2, 2, 6] },
+      // The owner's: inside faces show only on the sides of pieces that stick out.
+      { family: "cuboid", size: [4, 4, 6] },
       { family: "cuboid", size: [3, 3, 5] },
       { family: "cuboid", size: [5, 2, 7] },
       // The cube-shaped ones: the II's thin top layers turn round its white centre's strips.
@@ -186,6 +188,24 @@ describe("the runtime state", () => {
     applyTurn(p, state, { axis: 0, layers: [0, 0], amount: 1 });
     expect(isBlocked(p, state, u)).toBe(true);
     expect(isBlocked(p, state, { axis: 1, layers: [0, 2], amount: 1 })).toBe(false);
+  });
+
+  it("shows inside faces only on the sides of pieces that stick out", () => {
+    // The owner's 4×4×6: R stands a 4×6 layer up, and the front layer then has a column missing;
+    // turned by any amount, it would leave a face of the core bare, facing out.
+    const p = compileSync({ family: "cuboid", size: [4, 4, 6] });
+    const state = solvedState(p);
+    const r: Turn = { axis: 0, layers: [0, 0], amount: 1 };
+    expect(isBlocked(p, state, r)).toBe(false);
+    applyTurn(p, state, r);
+    expect(isBlocked(p, state, { axis: 2, layers: [0, 0], amount: 1 })).toBe(true);
+    expect(isBlocked(p, state, { axis: 2, layers: [0, 0], amount: 2 })).toBe(true);
+    // A 2×2×10 keeps its shape like a real tower: its long sides turn only by halves.
+    const tower = compileSync({ family: "cuboid", size: [2, 2, 10] });
+    const solved = solvedState(tower);
+    expect(isBlocked(tower, solved, { axis: 0, layers: [0, 0], amount: 1 })).toBe(true);
+    expect(isBlocked(tower, solved, { axis: 0, layers: [0, 0], amount: 2 })).toBe(false);
+    expect(isBlocked(tower, solved, { axis: 2, layers: [0, 0], amount: 1 })).toBe(false);
   });
 
   it("says which layer a cuboid's piece lies in, and none once it is off the grid", () => {

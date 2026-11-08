@@ -82,7 +82,7 @@ const EXAMPLES: Record<PuzzleSpec["family"], string> = {
 };
 const SPEED_KEY = "twistforge.play.speed";
 /** What a jammed turn says. */
-const BLOCKED = "That turn is blocked: a piece lies across its cut, or the turn would leave pieces hanging free.";
+const BLOCKED = "That turn is blocked: a piece lies across its cut, or the turn would leave pieces hanging free or turn an inside face outward.";
 
 function stored(key: string, fallback: number, valid: (n: number) => boolean): number {
   try {
@@ -277,7 +277,7 @@ export function PlayPage({ active }: { active: boolean }) {
       // A jamming puzzle can jam: none of the moves is played unless all of them can be.
       const jammed = view.current?.firstBlocked(entries.map((e) => e.turn)) ?? -1;
       if (jammed >= 0) {
-        setError(`${entries[jammed]!.text} is blocked: a piece lies across its cut, or it would leave pieces hanging free.`);
+        setError(`${entries[jammed]!.text} is blocked: a piece lies across its cut, or it would leave pieces hanging free or turn an inside face outward.`);
         return false;
       }
       for (const e of entries) view.current?.play(e.turn);
@@ -624,7 +624,9 @@ export function PlayPage({ active }: { active: boolean }) {
         {spec.family === "cuboid" && (
           <p className="hint">
             Every layer turns by a quarter, so the cuboid changes shape. A layer whose sides differ in parity (2×3) comes out half a cube
-            off the grid and blocks the turns that would cut through it until it is turned back. No turn may leave pieces hanging free.
+            off the grid and blocks the turns that would cut through it until it is turned back. No turn may leave pieces hanging free, and
+            inside faces show only on the sides of pieces that stick out: a 2×2×4 or 4×4×6 changes shape, a longer tower turns its long sides
+            only by halves.
           </p>
         )}
         {spec.family === "cubeShaped" && (

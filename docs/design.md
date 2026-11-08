@@ -137,8 +137,9 @@ ones inside have no stickers) and works out the finite group of rotations the ax
 rotation about the centre, the pose also says where the piece is. A turn of a block of layers
 moves the pieces lying wholly inside it, and is **blocked** while a piece lies across one of its
 cuts (unless those pieces make a column round the axis, which stays while the rest turns round
-it), or when it would leave pieces hanging free: after a turn every piece is joined to the rest
-face to face. That is the same "legality depends on the state" as a bandaged puzzle, here
+it), when it would leave pieces hanging free (after a turn every piece is joined to the rest
+face to face), or when it would turn an inside face outward: as on the owner's 2×2×4 and 4×4×6,
+bare faces show only on the sides of pieces that stick out from a face. That is the same "legality depends on the state" as a bandaged puzzle, here
 following from geometry alone. "Solved" is by look, as always: the outline and every sticker as at home, up to a turn of
 the whole puzzle. Such a puzzle is not a group, so it has no order to count; its oracle is the
 cube (a cuboid with equal sides must show what the cube shows). The decision and the details are

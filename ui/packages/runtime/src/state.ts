@@ -258,6 +258,84 @@ function gridOf(puzzle: CompiledPuzzle): Grid | null {
   return grid;
 }
 
+/** Every cell of the grid: the piece in it, or -1. */
+function fill(puzzle: CompiledPuzzle, grid: Grid, poses: readonly number[]): Int32Array {
+  const [, sy, sz] = grid.size;
+  const cells = new Int32Array(grid.size[0] * sy * sz).fill(-1);
+  poses.forEach((pose, piece) => {
+    const [[x0, x1], [y0, y1], [z0, z1]] = cellsOf(puzzle, grid, piece, pose);
+    for (let x = x0; x < x1; x++) for (let y = y0; y < y1; y++) for (let z = z0; z < z1; z++) cells[(x * sy + y) * sz + z] = piece;
+  });
+  return cells;
+}
+
+const shownTables = new WeakMap<CompiledPuzzle, Uint8Array>();
+
+/**
+ * Per piece and pose (`piece * poses + pose`), the grid directions its stickers face: bit `2k`
+ * along grid axis `k`, bit `2k + 1` against it (`shown` in engine/core/src/jam.rs).
+ */
+function shownTable(puzzle: CompiledPuzzle, grid: Grid): Uint8Array {
+  let table = shownTables.get(puzzle);
+  if (table) return table;
+  const poses = puzzle.jamming!.poses;
+  table = new Uint8Array(puzzle.pieces.length * poses.length);
+  puzzle.pieces.forEach((piece, i) => {
+    poses.forEach((m, pose) => {
+      let bits = 0;
+      for (const sticker of piece.stickers) {
+        const n = puzzle.faces[puzzle.stickers[sticker]!.face]!.normal;
+        const v = [0, 1, 2].map((r) => m[3 * r]! * n[0] + m[3 * r + 1]! * n[1] + m[3 * r + 2]! * n[2]);
+        grid.axes.forEach((axis, k) => {
+          const d = puzzle.axes[axis]!.direction;
+          const along = v[0]! * d[0] + v[1]! * d[1] + v[2]! * d[2];
+          if (along > 0.5) bits |= 1 << (2 * k);
+          else if (along < -0.5) bits |= 1 << (2 * k + 1);
+        });
+      }
+      table[i * poses.length + pose] = bits;
+    });
+  });
+  shownTables.set(puzzle, table);
+  return table;
+}
+
+/**
+ * Whether some piece, in `poses`, shows a face without a sticker where real puzzles never do
+ * (`shows_inside` in the engine): a bare face may show only on a piece that reaches the edge of
+ * the grid (the smallest cube round the puzzle), facing across the axes along which it reaches
+ * it, as the side of a piece sticking out from a face.
+ */
+function showsInside(puzzle: CompiledPuzzle, poses: readonly number[]): boolean {
+  const grid = gridOf(puzzle);
+  if (!grid) return false;
+  const [, sy, sz] = grid.size;
+  const cells = fill(puzzle, grid, poses);
+  const table = shownTable(puzzle, grid);
+  const count = puzzle.jamming!.poses.length;
+  for (let piece = 0; piece < poses.length; piece++) {
+    const shown = table[piece * count + poses[piece]!]!;
+    const ranges = cellsOf(puzzle, grid, piece, poses[piece]!);
+    const edges = [0, 1, 2].filter((k) => ranges[k]![0] === 0 || ranges[k]![1] === grid.size[k]);
+    for (let k = 0; k < 3; k++) {
+      for (const side of [0, 1]) {
+        if (shown & (1 << (2 * k + side))) continue;
+        const next = side === 0 ? ranges[k]![1] : ranges[k]![0] - 1;
+        let bare = next < 0 || next >= grid.size[k]!;
+        if (!bare) {
+          const layer = ranges.map((r, j): [number, number] => (j === k ? [next, next + 1] : r));
+          const [[x0, x1], [y0, y1], [z0, z1]] = [layer[0]!, layer[1]!, layer[2]!];
+          for (let x = x0; x < x1 && !bare; x++)
+            for (let y = y0; y < y1 && !bare; y++)
+              for (let z = z0; z < z1 && !bare; z++) if (cells[(x * sy + y) * sz + z]! < 0) bare = true;
+        }
+        if (bare && (edges.length === 0 || edges.includes(k))) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** The cells a piece covers in `pose`, along each grid axis: `[from, to)`. */
 function cellsOf(puzzle: CompiledPuzzle, grid: Grid, piece: number, pose: number): [[number, number], [number, number], [number, number]] {
   const along = (k: 0 | 1 | 2): [number, number] => {
@@ -275,12 +353,8 @@ function holdsTogether(puzzle: CompiledPuzzle, poses: readonly number[]): boolea
   const grid = gridOf(puzzle);
   if (!grid) return true;
   const [sx, sy, sz] = grid.size;
-  const cells = new Int32Array(sx * sy * sz).fill(-1);
+  const cells = fill(puzzle, grid, poses);
   const at = (x: number, y: number, z: number) => (x * sy + y) * sz + z;
-  poses.forEach((pose, piece) => {
-    const [[x0, x1], [y0, y1], [z0, z1]] = cellsOf(puzzle, grid, piece, pose);
-    for (let x = x0; x < x1; x++) for (let y = y0; y < y1; y++) for (let z = z0; z < z1; z++) cells[at(x, y, z)] = piece;
-  });
   const parent = poses.map((_, i) => i);
   const root = (i: number): number => {
     while (parent[i] !== i) i = parent[i] = parent[parent[i]!]!;
@@ -318,8 +392,9 @@ function fillsTheSame(puzzle: CompiledPuzzle, moved: number[], before: readonly 
 
 /**
  * Every piece's pose after a turn of a jamming puzzle, or `null` when it is blocked: by a piece
- * across one of its cuts, or because it would leave pieces hanging free. Every state a turn
- * reaches holds together, so only a turn whose pieces fill other cells than before is checked.
+ * across one of its cuts, because it would leave pieces hanging free, or because it would turn an
+ * inside face outward. Every state a turn reaches holds together, so only a turn whose pieces fill
+ * other cells than before is checked for that; the faces it shows always are.
  */
 function turnedPoses(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): number[] | null {
   const jam = puzzle.jamming!;
@@ -330,12 +405,13 @@ function turnedPoses(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): nu
   const poses = [...state.poses!];
   for (const piece of moved) poses[piece] = jam.compose[rotation]![poses[piece]!]!;
   if (!fillsTheSame(puzzle, moved, state.poses!, poses) && !holdsTogether(puzzle, poses)) return null;
+  if (showsInside(puzzle, poses)) return null;
   return poses;
 }
 
 /**
  * Whether a turn cannot be made now: only ever on a jamming puzzle, with a piece across one of its
- * cuts, or when the turn would leave pieces hanging free.
+ * cuts, or when the turn would leave pieces hanging free or turn an inside face outward.
  */
 export function isBlocked(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): boolean {
   return puzzle.jamming !== undefined && turnedPoses(puzzle, state, turn) === null;
@@ -393,7 +469,7 @@ export function applyTurn(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn
   const steps = ((turn.amount % order) + order) % order;
   if (puzzle.jamming) {
     const poses = turnedPoses(puzzle, state, turn);
-    if (!poses) throw new Error("the turn is blocked: a piece lies across its cut, or it would leave pieces hanging free");
+    if (!poses) throw new Error("the turn is blocked: a piece lies across its cut, it would leave pieces hanging free, or it would turn an inside face outward");
     state.poses = poses;
     return;
   }

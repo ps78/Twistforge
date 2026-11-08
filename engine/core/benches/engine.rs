@@ -165,10 +165,11 @@ fn other_families(c: &mut Criterion) {
 fn cuboids(c: &mut Criterion) {
     let mut group = c.benchmark_group("cuboids");
     group.sample_size(10);
-    // Moves that are not blocked on each: quarter turns only of layers whose sides share a parity
-    // (a 2×4 layer on the 2×3×4, the square 10×10 faces on the 10×10×9).
+    // Moves that are not blocked on each: half turns and a 2×4 quarter on the 2×3×4, quarter
+    // turns that shift its shape on the 4×4×6, the square 10×10 faces on the 10×10×9.
     for ((x, y, z), text) in [
-        ((2, 3, 4), "U R2 F2 D' L2 B2"),
+        ((2, 3, 4), "R2 F2 D2 L2 B2 U"),
+        ((4, 4, 6), "R U R' U' 2R 2U"),
         ((10, 10, 9), "F R2 U2 B' L2 D2"),
     ] {
         let definition = cuboid(x, y, z).unwrap();

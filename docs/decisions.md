@@ -672,3 +672,31 @@ touching nothing.
 - **A drag checks on release**: while dragging, only a piece across the layer's cuts stops it
   (the amount is not known yet); a turn that would leave pieces hanging springs back with the
   message.
+
+## 2026-11-08 — Inside faces show only on the sides of pieces that stick out
+
+The owner scrambled their 4×4×6 by hand and could not make a black face show on an outer face:
+"The interior black faces only show when individual pieces protrude from a face (but are still
+attached to the puzzle on one side)." The app's scramble did show them there, and earlier a
+scrambled 2×2×10 looked as if it could not hold together. Their 2×2×4 and 4×4×6 are "essentially
+a 4×4×4 and 6×6×6 cube with parts removed".
+
+- **A turn is refused if it would turn an inside face outward.** Every pose stays inside the
+  smallest cube round the puzzle. A face without a sticker may show only on a piece that reaches
+  that cube's surface, and only facing across the axes along which it reaches it: the side of a
+  piece that sticks out. Never along them (the piece's top, or its foot towards the middle), and
+  never on a piece inside. Checked after every turn, on the grid holding together uses.
+- **Why this and not the alternatives tried:** a rule that a layer turns only on an axis
+  running through it (tried after the owner's `U F` on a 2×2×6, never committed) still let a
+  4×4×6 show bare faces, and needed patching each time a new case came up. Fixing the shape for
+  good (half turns only on non-square layers) was too strict: real puzzles do shape-shift. This
+  rule is what the owner observed, it needs nothing per size, and it gives what real puzzles do:
+  2×2×4, 3×3×5 and 4×4×6 shape-shift, while longer towers (2×2×6, 2×2×10, 3×3×7) keep their
+  shape and turn their long sides by halves. That also ends the loose 2×2×10 shapes and the
+  hidden column coming out of a 3×3×7.
+- Holding together stays as a second rule; whether this rule makes it redundant is not proved.
+- **Still open:** cuboids whose sides differ in parity (2×3×4) keep their quarter turns that go
+  half a cube off the grid and jam, though a forum account says a real 3×4 layer only turns by
+  halves; and the N×N×N's outer layers are not separate layers yet, so pieces that stick out from
+  a face cannot be turned on their own.
+
