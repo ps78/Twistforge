@@ -14,7 +14,9 @@
 //! ([`enumerate`]) stays as a brute-force reference.
 //! Since M4 the Pyraminx ([`pyraminx`]) and the Megaminx ([`megaminx`]) are generators beside the
 //! cube, and nothing downstream knows the difference; so are the octahedra ([`octahedron`]) and
-//! icosahedra ([`icosahedron`]), each turned about its faces or its vertices.
+//! icosahedra ([`icosahedron`]), each turned about its faces or its vertices. The cuboids
+//! ([`cuboid`]) are the first jamming puzzles: their turns change the outline, so their
+//! pieces carry their own poses and a turn can be blocked ([`jam`]).
 //!
 //! The JSON that crosses a bridge is defined in [`protocol`] and nowhere else, so the WASM
 //! exports and the solver service speak exactly the same format.
@@ -24,11 +26,13 @@ pub mod bigint;
 pub mod compile;
 pub mod count;
 pub mod cube;
+pub mod cuboid;
 pub mod definition;
 pub mod enumerate;
 pub mod geometry;
 pub mod group;
 pub mod icosahedron;
+pub mod jam;
 pub mod megaminx;
 pub mod notation;
 pub mod octahedron;

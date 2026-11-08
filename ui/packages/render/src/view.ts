@@ -10,7 +10,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { CompiledPuzzle, Turn } from "@twistforge/engine";
-import { applyTurn, piecesInLayers, positions, solvedState, type PuzzleState } from "@twistforge/runtime";
+import { applyTurn, cloneState, isBlocked, isLayerStuck, layerOf, piecesInLayers, solvedState, type PuzzleState } from "@twistforge/runtime";
 import { cellWidth, merge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
 import {
   chooseCandidate,
@@ -27,6 +27,8 @@ import { length, type Vec3 } from "./vec";
 export interface PuzzleViewOptions {
   /** A drag turned a layer. The view has applied it already; the page only records it. */
   onTurn?: (turn: Turn) => void;
+  /** A drag or click asked for a turn a piece blocks (a jamming puzzle). Nothing moved. */
+  onBlocked?: (turn: Turn) => void;
 }
 
 /** What the renderer drew last frame, for the draw-call budget. */
@@ -65,7 +67,8 @@ interface Drag {
   piece: number;
   point: Vec3;
   normal: Vec3;
-  chosen?: { candidate: DragCandidate; pieces: number[]; angle: number };
+  /** The layer the drag turns; `blocked` when a piece lies across its cut, so nothing moves. */
+  chosen?: { candidate: DragCandidate; pieces: number[]; angle: number; blocked?: boolean };
 }
 
 /** A Three.js geometry from mesh data, with a colour per vertex if given. */
@@ -317,8 +320,25 @@ export class PuzzleView {
   /** Applies turns at once, after finishing whatever is queued. */
   jump(turns: readonly Turn[]): void {
     this.flush();
-    for (const turn of turns) this.settle(turn, this.turnAngle(turn), this.layerPieces(turn));
+    for (const turn of turns) this.settleAtOnce(turn);
     this.dirty = true;
+  }
+
+  /**
+   * The first of `turns` that would be blocked, played in order after the turns already queued,
+   * or -1 when none is. Only a jamming puzzle blocks: a piece across one of the cuts.
+   */
+  firstBlocked(turns: readonly Turn[]): number {
+    const puzzle = this.puzzle;
+    if (!puzzle?.jamming) return -1;
+    const ahead = cloneState(this.state);
+    const pending = [...(this.current?.commit ? [this.current.commit] : []), ...this.queue.map((q) => q.turn)];
+    for (const t of pending) if (!isBlocked(puzzle, ahead, t)) applyTurn(puzzle, ahead, t);
+    for (let i = 0; i < turns.length; i++) {
+      if (isBlocked(puzzle, ahead, turns[i]!)) return i;
+      applyTurn(puzzle, ahead, turns[i]!);
+    }
+    return -1;
   }
 
   /** Whether turns are playing or waiting. */
@@ -361,7 +381,7 @@ export class PuzzleView {
 
   /** The pieces a turn moves, read from the state before it. */
   private layerPieces(turn: Turn): number[] {
-    return piecesInLayers(this.puzzle!, this.state, turn.axis, turn.layers);
+    return piecesInLayers(this.puzzle!, this.state, turn.axis, turn.layers, turn.amount);
   }
 
   /** The shortest way round: three quarter turns animate as one back. */
@@ -382,9 +402,15 @@ export class PuzzleView {
     if (turn && this.puzzle) applyTurn(this.puzzle, this.state, turn);
   }
 
+  /** Makes a turn without animating it; one that is blocked is dropped. */
+  private settleAtOnce(turn: Turn): void {
+    if (this.puzzle && isBlocked(this.puzzle, this.state, turn)) return;
+    this.settle(turn, this.turnAngle(turn), this.layerPieces(turn));
+  }
+
   private flush(): void {
     if (this.current) this.finish(this.current);
-    for (const { turn } of this.queue) this.settle(turn, this.turnAngle(turn), this.layerPieces(turn));
+    for (const { turn } of this.queue) this.settleAtOnce(turn);
     this.queue = [];
   }
 
@@ -396,7 +422,9 @@ export class PuzzleView {
   }
 
   private startNext(now: number): void {
-    const next = this.queue.shift();
+    let next = this.queue.shift();
+    // The page checks turns before queueing them; one that is blocked anyway is dropped.
+    while (next && this.puzzle && isBlocked(this.puzzle, this.state, next.turn)) next = this.queue.shift();
     if (!next || !this.puzzle) return;
     const quarters = Math.abs(this.shortest(next.turn)) / (Math.PI / 2);
     const normal = (QUARTER_TURN_MS * Math.sqrt(Math.max(quarters, 1))) / this.speed;
@@ -505,13 +533,24 @@ export class PuzzleView {
     const moved: Screen = [x - drag.start[0], y - drag.start[1]];
     if (!drag.chosen) {
       if (Math.hypot(moved[0], moved[1]) < DRAG_THRESHOLD) return;
-      const at = positions(this.puzzle, this.state);
-      const layerOf = (axis: number) => this.puzzle!.pieces[at[drag.piece]!]!.layers[axis]!;
-      const candidate = chooseCandidate(dragCandidates(this.puzzle, drag.point, drag.normal, layerOf, this.project), moved);
+      // -1: the piece lies across a cut of that axis (a jamming puzzle), so no layer of it
+      // can turn the piece.
+      const layer = (axis: number) => layerOf(this.puzzle!, this.state, drag.piece, axis) ?? -1;
+      const candidate = chooseCandidate(dragCandidates(this.puzzle, drag.point, drag.normal, layer, this.project), moved);
       if (!candidate) return;
-      const pieces = piecesInLayers(this.puzzle, this.state, candidate.axis, [candidate.layer, candidate.layer]);
+      const layers: [number, number] = [candidate.layer, candidate.layer];
+      // How far the drag will turn is not known yet: only a piece across the layer's cuts stops it
+      // now. Whether the turn it ends on leaves pieces hanging is checked on release.
+      if (candidate.layer < 0 || isLayerStuck(this.puzzle, this.state, candidate.axis, layers)) {
+        drag.chosen = { candidate, pieces: [], angle: 0, blocked: true };
+        this.options.onBlocked?.({ axis: candidate.axis, layers, amount: 1 });
+        return;
+      }
+      const order = this.puzzle.axes[candidate.axis]!.order;
+      const pieces = piecesInLayers(this.puzzle, this.state, candidate.axis, layers, order % 2 === 0 ? order / 2 : 1);
       drag.chosen = { candidate, pieces, angle: 0 };
     }
+    if (drag.chosen.blocked) return;
     drag.chosen.angle = dragAngle(drag.chosen.candidate, moved);
     this.showAngle(drag.chosen.candidate.axis, drag.chosen.pieces, drag.chosen.angle);
   };
@@ -527,11 +566,19 @@ export class PuzzleView {
       if (event.type === "pointerup") this.clickFace(drag, event.shiftKey);
       return;
     }
+    if (drag.chosen.blocked) return;
     const { candidate, pieces, angle } = drag.chosen;
     const order = this.puzzle.axes[candidate.axis]!.order;
-    const steps = snapSteps(angle, order);
-    const to = (steps * 2 * Math.PI) / order;
+    let steps = snapSteps(angle, order);
     const amount = ((steps % order) + order) % order;
+    const turn: Turn = { axis: candidate.axis, layers: [candidate.layer, candidate.layer], amount };
+    const refused = amount !== 0 && isBlocked(this.puzzle, this.state, turn);
+    if (refused) {
+      // It would leave pieces hanging free: the layer springs back.
+      steps = 0;
+      this.options.onBlocked?.(turn);
+    }
+    const to = (steps * 2 * Math.PI) / order;
     this.current = {
       axis: candidate.axis,
       pieces,
@@ -540,7 +587,7 @@ export class PuzzleView {
       start: performance.now(),
       duration: Math.min(260, 60 + (Math.abs(to - angle) / (Math.PI / 2)) * QUARTER_TURN_MS) / this.speed,
       easing: easeOut,
-      commit: amount === 0 ? undefined : { axis: candidate.axis, layers: [candidate.layer, candidate.layer], amount },
+      commit: amount === 0 || refused ? undefined : turn,
       dragged: true,
     };
   };
@@ -550,6 +597,17 @@ export class PuzzleView {
     const puzzle = this.puzzle!;
     const turn = clickTurn(puzzle, puzzle.pieces[drag.piece]!.stickers.length, drag.normal, back);
     if (!turn) return;
+    if (puzzle.jamming) {
+      // The face's layer is the one the centre lies in now: a shape-shifted face need not be
+      // the outer layer.
+      const layer = layerOf(puzzle, this.state, drag.piece, turn.axis);
+      if (layer === undefined) return;
+      turn.layers = [layer, layer];
+      if (isBlocked(puzzle, this.state, turn)) {
+        this.options.onBlocked?.(turn);
+        return;
+      }
+    }
     const to = this.shortest(turn);
     const quarters = Math.abs(to) / (Math.PI / 2);
     this.current = {

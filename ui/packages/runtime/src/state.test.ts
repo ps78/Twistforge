@@ -2,13 +2,15 @@
 
 import { describe, expect, it } from "vitest";
 import type { AlgorithmResult, CompiledPuzzle, PuzzleSpec, Turn } from "@twistforge/engine";
-import { compileSync, resultSync } from "@twistforge/engine/node";
+import { compileSync, resultSync, runSync } from "@twistforge/engine/node";
 import {
   applyTurn,
   cloneState,
   invertTurn,
+  isBlocked,
   isTurn,
   layerCount,
+  layerOf,
   piecesInLayers,
   positions,
   sameState,
@@ -121,6 +123,92 @@ describe("the runtime state", () => {
     expect(isTurn(p, { axis: 0, layers: [1, 0], amount: 1 })).toBe(false);
     expect(isTurn(p, { axis: 0, layers: [0, 3], amount: 1 })).toBe(false);
     expect(isTurn(p, { axis: 0, layers: [0, 0], amount: 4 })).toBe(false);
+  });
+
+  it("turns jamming cuboids as the engine does, and blocks the same turns", () => {
+    const specs: PuzzleSpec[] = [
+      { family: "cuboid", size: [2, 3, 4] },
+      { family: "cuboid", size: [2, 2, 4] },
+      // The owner's: random turns that would leave pieces hanging free are refused on both sides.
+      { family: "cuboid", size: [2, 2, 6] },
+      { family: "cuboid", size: [3, 3, 5] },
+      { family: "cuboid", size: [5, 2, 7] },
+      // The cube-shaped ones: the II's thin top layers turn round its white centre's strips.
+      { family: "cubeShaped", model: "3x3x9" },
+      { family: "cubeShaped", model: "3x3x9-ii" },
+      { family: "cubeShaped", model: "3x3x5" },
+    ];
+    for (const [n, spec] of specs.entries()) {
+      const p = compileSync(spec);
+      expect(p.jamming?.poses).toHaveLength(24);
+      for (const seed of [1, 2, 3]) {
+        // Random turns, each one kept only if the runtime says it is not blocked; the engine must
+        // accept every kept turn, refuse a blocked one, and reach the same poses.
+        const state = solvedState(p);
+        const kept: Turn[] = [];
+        let refused = 0;
+        for (const t of randomTurns(p, 120, seed * 31 + n)) {
+          if (isBlocked(p, state, t)) {
+            refused++;
+            if (refused <= 10) {
+              const event = runSync({ kind: "algorithm", puzzle: spec, turns: [...kept, t] });
+              expect(event.type).toBe("failed");
+            }
+            continue;
+          }
+          applyTurn(p, state, t);
+          kept.push(t);
+        }
+        const engine = resultSync({ kind: "algorithm", puzzle: spec, turns: kept }) as AlgorithmResult;
+        expect(engine.state).toEqual([]);
+        expect(state.poses).toEqual(engine.poses);
+        // Every piece is in a layer of each axis or lies across a cut; turned back, all are home.
+        for (const t of [...kept].reverse()) applyTurn(p, state, invertTurn(p, t));
+        expect(sameState(state, solvedState(p))).toBe(true);
+      }
+    }
+  });
+
+  it("turns the 3×3×9 II's thin top layer round its white centre, and blocks it after R", () => {
+    const p = compileSync({ family: "cubeShaped", model: "3x3x9-ii" });
+    const state = solvedState(p);
+    const u: Turn = { axis: 1, layers: [0, 0], amount: 1 };
+    // The white centre: three strips, each a piece with one sticker on U.
+    const strips = p.pieces
+      .map((piece, i) => ({ piece, i }))
+      .filter(({ piece }) => piece.stickers.length === 1 && p.faces[p.stickers[piece.stickers[0]!]!.face]!.name === "U")
+      .map(({ i }) => i);
+    expect(strips).toHaveLength(3);
+    expect(isBlocked(p, state, u)).toBe(false);
+    const moved = piecesInLayers(p, state, 1, [0, 0], 1);
+    expect(moved).toHaveLength(8);
+    expect(moved.some((i) => strips.includes(i))).toBe(false);
+    applyTurn(p, state, { axis: 0, layers: [0, 0], amount: 1 });
+    expect(isBlocked(p, state, u)).toBe(true);
+    expect(isBlocked(p, state, { axis: 1, layers: [0, 2], amount: 1 })).toBe(false);
+  });
+
+  it("says which layer a cuboid's piece lies in, and none once it is off the grid", () => {
+    const p = compileSync({ family: "cuboid", size: [2, 3, 4] });
+    const state = solvedState(p);
+    // Piece 0 has stickers on U, so it starts in U's layer, layer 0 of y.
+    const home = layerOf(p, state, 0, 1);
+    expect(home).toBe(0);
+    // R stands its 3×4 layer up 4 high and 3 deep: half a cube off the grid in y and z. Its top
+    // and bottom rows (3 pieces each) stick out past U's and D's cuts; the middle two rows lie
+    // across them.
+    const r: Turn = { axis: 0, layers: [0, 0], amount: 1 };
+    applyTurn(p, state, r);
+    const moved = piecesInLayers(p, solvedState(p), 0, [0, 0]);
+    expect(moved).toHaveLength(12);
+    const y = moved.map((piece) => layerOf(p, state, piece, 1));
+    expect(y.filter((l) => l === 0)).toHaveLength(3);
+    expect(y.filter((l) => l === 2)).toHaveLength(3);
+    expect(y.filter((l) => l === undefined)).toHaveLength(6);
+    for (const piece of moved) expect(layerOf(p, state, piece, 0)).toBe(0);
+    expect(isBlocked(p, state, { axis: 1, layers: [0, 0], amount: 1 })).toBe(true);
+    expect(isBlocked(p, state, { axis: 0, layers: [1, 1], amount: 1 })).toBe(false);
+    expect(piecesInLayers(p, state, 1, [0, 0])).toEqual([]);
   });
 
   it("copies without sharing", () => {

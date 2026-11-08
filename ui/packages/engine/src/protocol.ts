@@ -27,7 +27,24 @@ export type PuzzleSpec =
   | { family: "faceOctahedron"; /** 2 (Skewb Diamond), 3 (FTO) to 10. */ size: number }
   | { family: "vertexOctahedron"; /** 3 (Trajber's), 5, 7 or 9. */ size: number }
   | { family: "faceIcosahedron"; /** 2 to 5. */ size: number }
-  | { family: "vertexIcosahedron"; /** 2 to 9. */ size: number };
+  | { family: "vertexIcosahedron"; /** 2 to 9. */ size: number }
+  | {
+      family: "cuboid";
+      /** Cubes along x (L to R), y (D to U), z (B to F), each 2 to 10. Shape-shifting: every layer turns by a quarter. */
+      size: [number, number, number];
+    }
+  | {
+      family: "cubeShaped";
+      /**
+       * A cuboid in a cube's shape, its U–D layers squashed: nine thin layers (`3x3x9`), the same
+       * with the U and D centres three upright strips each (`3x3x9-ii`, WitEden's), or a regular
+       * middle layer with the top and bottom thirds cut once (`3x3x5`, C4U's).
+       */
+      model: CubeShapedModel;
+    };
+
+/** The cube-shaped cuboids on offer. */
+export type CubeShapedModel = "3x3x9" | "3x3x9-ii" | "3x3x5";
 
 /** Compile a puzzle into the contract the renderer and runtime consume. */
 export interface CompileRequest {
@@ -56,6 +73,12 @@ export interface AlgorithmRequest {
   moves?: string;
   /** Moves as turns, applied after `moves` (at most 100 000). */
   turns?: Turn[];
+  /**
+   * Turns made before `moves`, from solved: where the moves start. Applied, but not listed or
+   * counted in the answer. A jamming puzzle needs them: whether a move is blocked depends
+   * on where the puzzle is.
+   */
+  from?: Turn[];
 }
 
 /**
@@ -171,6 +194,23 @@ export interface CompiledPuzzle {
   };
   /** Moves in a scramble of this puzzle. */
   scrambleLength: number;
+  /**
+   * Present when turns change the puzzle's outline (the cuboids). Then `orbits` and `moves` are
+   * empty, `pieces` includes the ones inside without stickers, and a state is every piece's pose.
+   * A turn moves the pieces lying in its layers at the time, and is blocked while a piece lies
+   * across one of its cuts.
+   */
+  jamming?: Jamming;
+}
+
+/** The poses of a jamming puzzle's pieces. */
+export interface Jamming {
+  /** Every pose as a rotation matrix, row by row (nine numbers); the identity first. */
+  poses: number[][];
+  /** `compose[a][b]`: the pose of rotation `b` followed by rotation `a`. */
+  compose: number[][];
+  /** Per axis, the pose of one step clockwise seen from its tip. */
+  steps: number[];
 }
 
 /** One face of a piece's cell: the plane `normal · p = offset` and its outline in it. */
@@ -229,8 +269,10 @@ export interface AlgorithmResult {
   simplifiedMetrics: Metrics;
   /** Whether the moves leave the solved puzzle looking solved. */
   solved: boolean;
-  /** Per orbit: the piece (index in the orbit) and orientation at each position. */
+  /** Per orbit: the piece (index in the orbit) and orientation at each position. Empty for a jamming puzzle. */
   state: { pieces: number[]; orientations: number[] }[];
+  /** For a jamming puzzle: every piece's pose, by piece id. */
+  poses?: number[];
   /** Every move as written (text, then turns), with its name. */
   turns: NamedMove[];
 }

@@ -24,7 +24,7 @@ pub const MAX_CUBE_SIZE: u32 = 10;
 /// face, so this order gives the usual orientation convention (corners and U/D edges are
 /// referenced by their U or D sticker, the middle-layer edges by their F or B sticker). A quarter
 /// turn of `R` then twists corners and flips no edge, a quarter turn of `F` flips four edges.
-const FACES: [(&str, [f64; 3], &str); 6] = [
+pub(crate) const FACES: [(&str, [f64; 3], &str); 6] = [
     ("U", [0.0, 1.0, 0.0], "#ffffff"),
     ("D", [0.0, -1.0, 0.0], "#ffd500"),
     ("F", [0.0, 0.0, 1.0], "#009b48"),
@@ -78,12 +78,27 @@ pub fn cube(n: u32) -> Result<PuzzleDefinition, String> {
         axis("y", Vec3::new(0.0, 1.0, 0.0)),
         axis("z", Vec3::new(0.0, 0.0, 1.0)),
     ];
+    Ok(PuzzleDefinition {
+        name: format!("{n}×{n}×{n}"),
+        faces,
+        axes,
+        notation: notation(),
+        scramble_length: scramble_length(n),
+        scramble_blocks: ScrambleBlocks::EitherEnd,
+        jamming: false,
+        regions: Vec::new(),
+    })
+}
+
+/// WCA/SiGN for the three axes `x` (`R`), `y` (`U`), `z` (`F`): shared with the cuboids, whose
+/// axes are the same.
+pub(crate) fn notation() -> NotationTable {
     let turn = |letter, axis, from_tip| NamedTurn {
         letter,
         axis,
         from_tip,
     };
-    let notation = NotationTable {
+    NotationTable {
         faces: vec![
             turn('R', 0, true),
             turn('L', 0, false),
@@ -95,13 +110,5 @@ pub fn cube(n: u32) -> Result<PuzzleDefinition, String> {
         slices: vec![turn('M', 0, false), turn('E', 1, false), turn('S', 2, true)],
         rotations: vec![turn('x', 0, true), turn('y', 1, true), turn('z', 2, true)],
         style: NotationStyle::Sign,
-    };
-    Ok(PuzzleDefinition {
-        name: format!("{n}×{n}×{n}"),
-        faces,
-        axes,
-        notation,
-        scramble_length: scramble_length(n),
-        scramble_blocks: ScrambleBlocks::EitherEnd,
-    })
+    }
 }

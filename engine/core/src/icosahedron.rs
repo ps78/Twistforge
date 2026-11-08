@@ -306,6 +306,8 @@ pub fn face_icosahedron(n: u32) -> Result<PuzzleDefinition, String> {
         // Ten axes: more turns than a Megaminx needs to mix.
         scramble_length: 30 * n,
         scramble_blocks: ScrambleBlocks::EitherEnd,
+        jamming: false,
+        regions: Vec::new(),
     })
 }
 
@@ -340,5 +342,7 @@ pub fn vertex_icosahedron(n: u32) -> Result<PuzzleDefinition, String> {
             70 + 25 * (n - 1 + n % 2 - 3)
         },
         scramble_blocks: ScrambleBlocks::EitherEnd,
+        jamming: false,
+        regions: Vec::new(),
     })
 }

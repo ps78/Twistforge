@@ -64,13 +64,14 @@ echo '{"kind":"algorithm","puzzle":{"family":"cube","size":3},"moves":"R U R'"'"
 Read [docs/m1-plan.md](../docs/m1-plan.md) for how the pieces fit together,
 [docs/m2-plan.md](../docs/m2-plan.md) for what M2 added for the renderer, and
 [docs/m3-plan.md](../docs/m3-plan.md) for the solvers, and [docs/m4-plan.md](../docs/m4-plan.md)
-for the Pyraminx, Megaminx, octahedron and icosahedron families.
+for the Pyraminx, Megaminx, octahedron and icosahedron families and the shape-shifting cuboids.
 
 | Module | What it does |
 | --- | --- |
-| `definition.rs`, `cube.rs`, `pyraminx.rs`, `megaminx.rs`, `octahedron.rs`, `icosahedron.rs` | A puzzle definition (solid, axes, cuts, move names, how notation reads and how a scramble turns) and the generators: the N×N×N cube (2–10), the Pyraminx (3–10 layers), the Megaminx (3, 5, 7, 9: up to the Petaminx), the face-turning octahedron (2–10: Skewb Diamond, FTO, …), the vertex-turning octahedron (3, 5, 7, 9: Trajber's, …), the face-turning icosahedron (2–5) and the vertex-turning icosahedron (2–9, the Megaminx's axes). |
+| `definition.rs`, `cube.rs`, `pyraminx.rs`, `megaminx.rs`, `octahedron.rs`, `icosahedron.rs` | A puzzle definition (solid, axes, cuts, move names, how notation reads and how a scramble turns) and the generators: the N×N×N cube (2–10), the Pyraminx (3–10 layers), the Megaminx (3, 5, 7, 9: up to the Petaminx), the face-turning octahedron (2–10: Skewb Diamond, FTO, …), the vertex-turning octahedron (3, 5, 7, 9: Trajber's, …), the face-turning icosahedron (2–5) and the vertex-turning icosahedron (2–9, the Megaminx's axes). `cuboid.rs`: the shape-shifting x×y×z cuboid (2–10 per side) and the cube-shaped cuboids (3×3×9, 3×3×9 II, 3×3×5), the families with `jamming` set; a definition's `regions` cut parts of the solid their own way (the II's centre strips). |
 | `geometry.rs` | Vectors, planes, polygon clipping, rotations, with the tolerances in one place. |
-| `compile.rs` | Definition → compiled puzzle: stickers, pieces (with their cells), orbits, layer moves, rotations. A one-sticker piece's spin frame comes from its shape and is aligned along the moves, so spins count only what a piece can come back turned with. |
+| `compile.rs` | Definition → compiled puzzle: stickers, pieces (with their cells), orbits, layer moves, rotations. A one-sticker piece's spin frame comes from its shape and is aligned along the moves, so spins count only what a piece can come back turned with. A shape-shifting definition gets every cell as a piece, the inside ones too, and pose data instead of orbits and moves. |
+| `jam.rs` | Jamming puzzles (turns that are not symmetries of what they cut: shape-shifting cuboids, cube-shaped cuboids with squashed layers): each piece's pose; pieces across a cut that make a column round the axis stay while the rest turns round them; no turn may leave pieces hanging free (`holds_together`); (one of the rotations the axes generate), which pieces a turn moves or which piece blocks it (a piece across one of its cuts), "solved" by look up to a whole-puzzle turn, and scrambles that only make possible turns and never jam the puzzle. |
 | `appearance.rs`, `state.rs` | What the puzzle looks like; states, applying moves, "solved" by look. |
 | `notation.rs` | WCA/SiGN parse (WCA Pyraminx style, `R++` for fifths), print, invert, simplify, metrics, and the canonical name of any turn. |
 | `scramble.rs` | Random-move scrambles, seeded by the caller, their length from the definition. |
@@ -88,7 +89,10 @@ its closed formula: published for the cubes, Pyraminx and Megaminx, derived orbi
 octahedra and icosahedra and matched to the published figures where there are some),
 `core/tests/move_algebra.rs`, `core/tests/families.rs` (the same, and notation, scrambles and
 solvers, for every Pyraminx and Megaminx), `core/tests/polyhedra.rs` (the same for the octahedra
-and icosahedra, and that nudging any cut changes no piece), and `core/tests/solvers.rs` (every
+and icosahedra, and that nudging any cut changes no piece), `core/tests/cuboids.rs` (the
+shape-shifting cuboids, which have no group order: a cuboid with equal sides must show what the
+cube shows after the same turns, and the blocking and shapes worked out by hand), and
+`core/tests/solvers.rs` (every
 solver on every cube size, checked by look, with bounds on length). The biggest cubes, and the
 bigger Pyraminxes, Megaminxes, octahedra and icosahedra, are `#[ignore]`d in debug builds; CI runs them in
 release:

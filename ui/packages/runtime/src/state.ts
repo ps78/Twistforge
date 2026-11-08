@@ -2,9 +2,13 @@
 // piece is where and how it is turned), changed only by the layer moves the compiled puzzle lists.
 //
 // This exists so the renderer knows at once which pieces a layer holds, without a round trip to
-// the engine worker. It never decides anything the engine decides: names, legality and "solved"
-// stay there. The tests replay random turns through the real WASM engine and require the same
-// state.
+// the engine worker. It never decides anything the engine decides: names and "solved" stay there.
+// The tests replay random turns through the real WASM engine and require the same state.
+//
+// A jamming puzzle (the cuboids) has no orbits: its state is every piece's pose, a turn
+// moves whatever pieces lie in its layers at the time, and it is blocked while a piece lies across
+// one of its cuts. That is the engine's rule (engine/core/src/jam.rs), mirrored here so that a
+// drag or a key can be refused at once; the engine checks every move again.
 
 import type { CompiledPuzzle, LayerMove, Turn } from "@twistforge/engine";
 
@@ -14,13 +18,18 @@ export interface OrbitState {
   orientations: number[];
 }
 
-/** A puzzle state, one entry per orbit of the compiled puzzle. */
+/**
+ * A puzzle state, one entry per orbit of the compiled puzzle; for a jamming puzzle, no
+ * orbits and every piece's pose (an index into `jamming.poses`) instead.
+ */
 export interface PuzzleState {
   orbits: OrbitState[];
+  poses?: number[];
 }
 
 /** The solved state: every piece at home, orientation zero. */
 export function solvedState(puzzle: CompiledPuzzle): PuzzleState {
+  if (puzzle.jamming) return { orbits: [], poses: puzzle.pieces.map(() => 0) };
   return {
     orbits: puzzle.orbits.map((o) => ({
       pieces: o.pieces.map((_, i) => i),
@@ -31,18 +40,315 @@ export function solvedState(puzzle: CompiledPuzzle): PuzzleState {
 
 /** A copy that shares nothing with `state`. */
 export function cloneState(state: PuzzleState): PuzzleState {
-  return { orbits: state.orbits.map((o) => ({ pieces: [...o.pieces], orientations: [...o.orientations] })) };
+  const copy: PuzzleState = {
+    orbits: state.orbits.map((o) => ({ pieces: [...o.pieces], orientations: [...o.orientations] })),
+  };
+  if (state.poses) copy.poses = [...state.poses];
+  return copy;
 }
 
 /** Whether two states are the same, piece for piece (not "look the same": that is the engine's call). */
 export function sameState(a: PuzzleState, b: PuzzleState): boolean {
+  const [p, q] = [a.poses ?? [], b.poses ?? []];
   return (
+    p.length === q.length &&
+    p.every((x, i) => x === q[i]) &&
     a.orbits.length === b.orbits.length &&
     a.orbits.every((o, i) => {
       const p = b.orbits[i]!;
       return o.pieces.every((x, j) => x === p.pieces[j]) && o.orientations.every((x, j) => x === p.orientations[j]);
     })
   );
+}
+
+/**
+ * How close to a cut a piece may come and still count as on one side of it. The wire rounds every
+ * coordinate to six decimals; the smallest step between places on a cuboid is a tenth of a unit.
+ */
+const CUT_TOLERANCE = 1e-4;
+
+const reaches = new WeakMap<CompiledPuzzle, Float64Array>();
+
+/**
+ * How far each piece of a jamming puzzle reaches along each axis in each pose, as
+ * `[low, high]` pairs by piece, pose and axis: its cell's vertices turned by the pose and measured
+ * along the axis. Worked out once per puzzle.
+ */
+function reachTable(puzzle: CompiledPuzzle): Float64Array {
+  let table = reaches.get(puzzle);
+  if (table) return table;
+  const { poses } = puzzle.jamming!;
+  table = new Float64Array(puzzle.pieces.length * poses.length * puzzle.axes.length * 2);
+  let at = 0;
+  for (const piece of puzzle.pieces) {
+    const vertices = piece.cell.flatMap((f) => f.vertices);
+    for (const m of poses) {
+      for (const { direction: d } of puzzle.axes) {
+        // (M v) · d = v · (Mᵀ d), with M given row by row.
+        const w0 = m[0]! * d[0] + m[3]! * d[1] + m[6]! * d[2];
+        const w1 = m[1]! * d[0] + m[4]! * d[1] + m[7]! * d[2];
+        const w2 = m[2]! * d[0] + m[5]! * d[1] + m[8]! * d[2];
+        let low = Infinity;
+        let high = -Infinity;
+        for (const v of vertices) {
+          const along = v[0] * w0 + v[1] * w1 + v[2] * w2;
+          low = Math.min(low, along);
+          high = Math.max(high, along);
+        }
+        table[at++] = low;
+        table[at++] = high;
+      }
+    }
+  }
+  reaches.set(puzzle, table);
+  return table;
+}
+
+/** `[low, high]` of a jamming puzzle's piece along an axis, in `pose`. */
+function reachIn(puzzle: CompiledPuzzle, piece: number, pose: number, axis: number): [number, number] {
+  const table = reachTable(puzzle);
+  const poses = puzzle.jamming!.poses.length;
+  const i = ((piece * poses + pose) * puzzle.axes.length + axis) * 2;
+  return [table[i]!, table[i + 1]!];
+}
+
+/** `[low, high]` of a jamming puzzle's piece along an axis, in the pose it has now. */
+function reach(puzzle: CompiledPuzzle, state: PuzzleState, piece: number, axis: number): [number, number] {
+  return reachIn(puzzle, piece, state.poses![piece]!, axis);
+}
+
+/** The pose `amount` steps of `axis` give. */
+function turnPose(puzzle: CompiledPuzzle, axis: number, amount: number): number {
+  const jam = puzzle.jamming!;
+  let rotation = 0;
+  for (let s = 0; s < amount; s++) rotation = jam.compose[jam.steps[axis]!]![rotation]!;
+  return rotation;
+}
+
+/** Two axes across `axis` and square to each other, if the puzzle has them (a cuboid's). */
+function acrossAxes(puzzle: CompiledPuzzle, axis: number): [number, number] | undefined {
+  const square = (a: number, b: number) => {
+    const [u, v] = [puzzle.axes[a]!.direction, puzzle.axes[b]!.direction];
+    return Math.abs(u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) < CUT_TOLERANCE;
+  };
+  const others = puzzle.axes.map((_, i) => i).filter((i) => i !== axis && square(i, axis));
+  for (const p of others) for (const q of others) if (p < q && square(p, q)) return [p, q];
+  return undefined;
+}
+
+/** A piece's outline seen along an axis: its reach along the two axes across it. */
+type Outline = [[number, number], [number, number]];
+
+/**
+ * Whether the pieces `crossing` a turn's cuts make a column round its axis that the turn can leave
+ * standing: seen along the axis, the turn carries their outline onto itself, and no piece of
+ * `moved` overlaps it (the engine's rule, `a_column` in engine/core/src/jam.rs).
+ */
+function aColumn(puzzle: CompiledPuzzle, state: PuzzleState, axis: number, amount: number, crossing: number[], moved: number[]): boolean {
+  const pair = acrossAxes(puzzle, axis);
+  if (!pair) return false;
+  const [p, q] = pair;
+  const rotation = turnPose(puzzle, axis, amount);
+  const compose = puzzle.jamming!.compose;
+  const outline = (piece: number, pose: number): Outline => [reachIn(puzzle, piece, pose, p), reachIn(puzzle, piece, pose, q)];
+  const now = crossing.map((i) => outline(i, state.poses![i]!));
+  const turned = crossing.map((i) => outline(i, compose[rotation]![state.poses![i]!]!));
+  const lines = (pick: 0 | 1) => {
+    const all = [...now, ...turned].flatMap((o) => o[pick]).sort((a, b) => a - b);
+    return all.filter((x, i) => i === 0 || x - all[i - 1]! >= CUT_TOLERANCE);
+  };
+  const covers = (set: Outline[], u: number, v: number) => set.some((o) => o[0][0] < u && u < o[0][1] && o[1][0] < v && v < o[1][1]);
+  const [us, vs] = [lines(0), lines(1)];
+  for (let i = 1; i < us.length; i++) {
+    for (let j = 1; j < vs.length; j++) {
+      const [u, v] = [(us[i - 1]! + us[i]!) / 2, (vs[j - 1]! + vs[j]!) / 2];
+      if (covers(now, u, v) !== covers(turned, u, v)) return false;
+    }
+  }
+  const apart = (x: [number, number], y: [number, number]) => x[1] <= y[0] + CUT_TOLERANCE || y[1] <= x[0] + CUT_TOLERANCE;
+  return moved.every((i) => {
+    const mine = outline(i, state.poses![i]!);
+    return now.every((column) => apart(mine[0], column[0]) || apart(mine[1], column[1]));
+  });
+}
+
+/** The two cuts that bound a block of layers: above and below, open at an outer layer. */
+function blockBounds(puzzle: CompiledPuzzle, axis: number, layers: [number, number]): [number, number] {
+  const { cuts } = puzzle.axes[axis]!;
+  return [layers[0] > 0 ? cuts[layers[0] - 1]! : Infinity, layers[1] < cuts.length ? cuts[layers[1]]! : -Infinity];
+}
+
+/**
+ * The pieces a turn of `amount` steps of `layers` on `axis` moves on a jamming puzzle, or `null`
+ * when a piece lies across one of the block's cuts and blocks it. Pieces across the cuts that
+ * make a column round the axis do not block; they stay, and the rest turns round them.
+ */
+function jammingPieces(puzzle: CompiledPuzzle, state: PuzzleState, axis: number, layers: [number, number], amount: number): number[] | null {
+  const [top, bottom] = blockBounds(puzzle, axis, layers);
+  const across = (low: number, high: number, cut: number) => low < cut - CUT_TOLERANCE && high > cut + CUT_TOLERANCE;
+  const moved: number[] = [];
+  const crossing: number[] = [];
+  for (let piece = 0; piece < puzzle.pieces.length; piece++) {
+    const [low, high] = reach(puzzle, state, piece, axis);
+    if (across(low, high, top) || across(low, high, bottom)) crossing.push(piece);
+    else if (high <= top + CUT_TOLERANCE && low >= bottom - CUT_TOLERANCE) moved.push(piece);
+  }
+  if (crossing.length === 0) return moved;
+  return aColumn(puzzle, state, axis, amount, crossing, moved) ? moved : null;
+}
+
+/** The steps of a turn, `0 .. order - 1`. */
+function stepsOf(puzzle: CompiledPuzzle, turn: Turn): number {
+  const order = puzzle.axes[turn.axis]!.order;
+  return ((turn.amount % order) + order) % order;
+}
+
+/**
+ * A grid fine enough that every piece covers whole cells of it in every pose, along three axes
+ * square to each other: what tells whether pieces still hold together (`Grid` in
+ * engine/core/src/jam.rs). `null` for a puzzle without three square axes, which is not checked.
+ */
+interface Grid {
+  axes: [number, number, number];
+  low: [number, number, number];
+  step: number;
+  size: [number, number, number];
+}
+
+const grids = new WeakMap<CompiledPuzzle, Grid | null>();
+
+function gridOf(puzzle: CompiledPuzzle): Grid | null {
+  const known = grids.get(puzzle);
+  if (known !== undefined) return known;
+  let grid: Grid | null = null;
+  const n = puzzle.axes.length;
+  const square = (a: number, b: number) => {
+    const [u, v] = [puzzle.axes[a]!.direction, puzzle.axes[b]!.direction];
+    return Math.abs(u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) < CUT_TOLERANCE;
+  };
+  let trio: [number, number, number] | undefined;
+  for (let a = 0; a < n && !trio; a++)
+    for (let b = a + 1; b < n && !trio; b++)
+      for (let c = b + 1; c < n && !trio; c++) if (square(a, b) && square(a, c) && square(b, c)) trio = [a, b, c];
+  if (trio) {
+    const table = reachTable(puzzle);
+    const poses = puzzle.jamming!.poses.length;
+    const low: [number, number, number] = [Infinity, Infinity, Infinity];
+    const high: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    const values: number[] = [];
+    for (let piece = 0; piece < puzzle.pieces.length; piece++)
+      for (let pose = 0; pose < poses; pose++)
+        trio.forEach((axis, k) => {
+          const i = ((piece * poses + pose) * n + axis) * 2;
+          const [l, h] = [table[i]!, table[i + 1]!];
+          values.push(l, h);
+          low[k] = Math.min(low[k]!, l);
+          high[k] = Math.max(high[k]!, h);
+        });
+    values.sort((a, b) => a - b);
+    const distinct = values.filter((v, i) => i === 0 || v - values[i - 1]! >= CUT_TOLERANCE);
+    let step = Infinity;
+    for (let i = 1; i < distinct.length; i++) step = Math.min(step, distinct[i]! - distinct[i - 1]!);
+    const whole = (x: number) => Math.abs(x / step - Math.round(x / step)) < 1e-3;
+    if (Number.isFinite(step) && distinct.every((v) => whole(v - distinct[0]!))) {
+      grid = { axes: trio, low, step, size: [0, 1, 2].map((k) => Math.round((high[k]! - low[k]!) / step)) as [number, number, number] };
+    }
+  }
+  grids.set(puzzle, grid);
+  return grid;
+}
+
+/** The cells a piece covers in `pose`, along each grid axis: `[from, to)`. */
+function cellsOf(puzzle: CompiledPuzzle, grid: Grid, piece: number, pose: number): [[number, number], [number, number], [number, number]] {
+  const along = (k: 0 | 1 | 2): [number, number] => {
+    const [l, h] = reachIn(puzzle, piece, pose, grid.axes[k]);
+    return [Math.round((l - grid.low[k]) / grid.step), Math.round((h - grid.low[k]) / grid.step)];
+  };
+  return [along(0), along(1), along(2)];
+}
+
+/**
+ * Whether every piece, in `poses`, is joined to every other through pieces touching face to face:
+ * whether the puzzle is still one thing (`holds_together` in the engine).
+ */
+function holdsTogether(puzzle: CompiledPuzzle, poses: readonly number[]): boolean {
+  const grid = gridOf(puzzle);
+  if (!grid) return true;
+  const [sx, sy, sz] = grid.size;
+  const cells = new Int32Array(sx * sy * sz).fill(-1);
+  const at = (x: number, y: number, z: number) => (x * sy + y) * sz + z;
+  poses.forEach((pose, piece) => {
+    const [[x0, x1], [y0, y1], [z0, z1]] = cellsOf(puzzle, grid, piece, pose);
+    for (let x = x0; x < x1; x++) for (let y = y0; y < y1; y++) for (let z = z0; z < z1; z++) cells[at(x, y, z)] = piece;
+  });
+  const parent = poses.map((_, i) => i);
+  const root = (i: number): number => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]!]!;
+    return i;
+  };
+  let groups = poses.length;
+  const join = (a: number, b: number) => {
+    if (a < 0 || b < 0 || a === b) return;
+    const [p, q] = [root(a), root(b)];
+    if (p !== q) {
+      parent[p] = q;
+      groups--;
+    }
+  };
+  for (let x = 0; x < sx; x++)
+    for (let y = 0; y < sy; y++)
+      for (let z = 0; z < sz; z++) {
+        const here = cells[at(x, y, z)]!;
+        if (here < 0) continue;
+        if (x + 1 < sx) join(here, cells[at(x + 1, y, z)]!);
+        if (y + 1 < sy) join(here, cells[at(x, y + 1, z)]!);
+        if (z + 1 < sz) join(here, cells[at(x, y, z + 1)]!);
+      }
+  return groups <= 1;
+}
+
+/** Whether the pieces `moved` fill, in `after`, exactly the cells they filled in `before`. */
+function fillsTheSame(puzzle: CompiledPuzzle, moved: number[], before: readonly number[], after: readonly number[]): boolean {
+  const grid = gridOf(puzzle);
+  if (!grid) return true;
+  const key = (piece: number, pose: number) => cellsOf(puzzle, grid, piece, pose).flat().join(",");
+  const was = new Set(moved.map((i) => key(i, before[i]!)));
+  return moved.every((i) => was.has(key(i, after[i]!)));
+}
+
+/**
+ * Every piece's pose after a turn of a jamming puzzle, or `null` when it is blocked: by a piece
+ * across one of its cuts, or because it would leave pieces hanging free. Every state a turn
+ * reaches holds together, so only a turn whose pieces fill other cells than before is checked.
+ */
+function turnedPoses(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): number[] | null {
+  const jam = puzzle.jamming!;
+  const steps = stepsOf(puzzle, turn);
+  const moved = jammingPieces(puzzle, state, turn.axis, turn.layers, steps);
+  if (!moved) return null;
+  const rotation = turnPose(puzzle, turn.axis, steps);
+  const poses = [...state.poses!];
+  for (const piece of moved) poses[piece] = jam.compose[rotation]![poses[piece]!]!;
+  if (!fillsTheSame(puzzle, moved, state.poses!, poses) && !holdsTogether(puzzle, poses)) return null;
+  return poses;
+}
+
+/**
+ * Whether a turn cannot be made now: only ever on a jamming puzzle, with a piece across one of its
+ * cuts, or when the turn would leave pieces hanging free.
+ */
+export function isBlocked(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): boolean {
+  return puzzle.jamming !== undefined && turnedPoses(puzzle, state, turn) === null;
+}
+
+/**
+ * Whether a piece lies across a cut of a block of layers, so that no turn of it is possible
+ * whatever the amount (a jamming puzzle). A drag asks this before it knows how far it will turn.
+ */
+export function isLayerStuck(puzzle: CompiledPuzzle, state: PuzzleState, axis: number, layers: [number, number]): boolean {
+  // A half turn needs the least of a column round the axis: any outline a quarter turn keeps, it keeps.
+  const order = puzzle.axes[axis]!.order;
+  return puzzle.jamming !== undefined && jammingPieces(puzzle, state, axis, layers, order % 2 === 0 ? order / 2 : 1) === null;
 }
 
 const layerTables = new WeakMap<CompiledPuzzle, LayerMove[][]>();
@@ -81,10 +387,16 @@ export function applyLayer(puzzle: CompiledPuzzle, state: PuzzleState, axis: num
   }
 }
 
-/** Applies a turn, in place. */
+/** Applies a turn, in place. Throws if it is blocked (`isBlocked` says so beforehand). */
 export function applyTurn(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): void {
   const order = puzzle.axes[turn.axis]!.order;
   const steps = ((turn.amount % order) + order) % order;
+  if (puzzle.jamming) {
+    const poses = turnedPoses(puzzle, state, turn);
+    if (!poses) throw new Error("the turn is blocked: a piece lies across its cut, or it would leave pieces hanging free");
+    state.poses = poses;
+    return;
+  }
   for (let layer = turn.layers[0]; layer <= turn.layers[1]; layer++) {
     for (let s = 0; s < steps; s++) applyLayer(puzzle, state, turn.axis, layer);
   }
@@ -114,9 +426,12 @@ export function isTurn(puzzle: CompiledPuzzle, turn: Turn): boolean {
 
 /**
  * The pieces (by piece id: the piece that started there) that `layers` of `axis` hold now. A
- * position's layers never change, so this reads them from the piece whose home it is.
+ * position's layers never change, so this reads them from the piece whose home it is. On a
+ * jamming puzzle it is where the pieces are now that counts (for a turn of `amount` steps, which
+ * decides whether pieces across its cuts may stay), and a blocked turn holds none.
  */
-export function piecesInLayers(puzzle: CompiledPuzzle, state: PuzzleState, axis: number, layers: [number, number]): number[] {
+export function piecesInLayers(puzzle: CompiledPuzzle, state: PuzzleState, axis: number, layers: [number, number], amount = 1): number[] {
+  if (puzzle.jamming) return jammingPieces(puzzle, state, axis, layers, amount) ?? [];
   const held: number[] = [];
   puzzle.orbits.forEach((orbit, o) => {
     const current = state.orbits[o]!;
@@ -126,6 +441,20 @@ export function piecesInLayers(puzzle: CompiledPuzzle, state: PuzzleState, axis:
     });
   });
   return held;
+}
+
+/**
+ * The layer of `axis` that `piece` lies in now, or `undefined` when it lies across a cut (only
+ * ever on a jamming puzzle).
+ */
+export function layerOf(puzzle: CompiledPuzzle, state: PuzzleState, piece: number, axis: number): number | undefined {
+  if (!puzzle.jamming) return puzzle.pieces[positions(puzzle, state)[piece]!]!.layers[axis];
+  const [low, high] = reach(puzzle, state, piece, axis);
+  for (let layer = 0; layer < layerCount(puzzle, axis); layer++) {
+    const [top, bottom] = blockBounds(puzzle, axis, [layer, layer]);
+    if (high <= top + CUT_TOLERANCE && low >= bottom - CUT_TOLERANCE) return layer;
+  }
+  return undefined;
 }
 
 /** Where each piece is now: `positionOf[piece]` is the position (a piece id) it occupies. */

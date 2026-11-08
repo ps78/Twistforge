@@ -300,6 +300,14 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+/* The cuboid's three size rows: which axis each one sets. */
+.sizes .axis-label {
+  align-self: center;
+  width: 4.6em;
+  font-size: 0.85rem;
+  opacity: 0.75;
+}
+
 .notation {
   display: flex;
   gap: 6px;

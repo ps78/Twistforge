@@ -41,7 +41,7 @@ project images onto it, and later design whole new mechanisms and print them.
 | Family | Range | Notes |
 | --- | --- | --- |
 | Cubes | 2×2×2 … 10×10×10 | Odd sizes have fixed centres, even sizes do not. |
-| Cuboids | n×m×k, n, m, k ∈ {2…10} | A face that is not square turns only 180°. Shape-shifting (a 90° turn that leaves the cuboid's outline) is out of scope. |
+| Cuboids | x×y×z, each side 2…10 | **Built shape-shifting** (2026-11-08, the owner's choice): every layer turns by a quarter, so a non-square layer leaves the outline, and a turn is blocked while a piece lies across its cut ([jamming puzzles](#jamming-puzzles)). The 180°-only cuboid is the same puzzle turned by half turns and square faces only. Not solved yet. **Built too: cube-shaped cuboids with squashed layers** (the 3×3×9, WitEden's 3×3×9 II with its white and yellow centres in three strips, C4U's 3×3×5), which do not shift shape: every quarter turn of a regular layer is possible, and the thin slices jam once the puzzle is scrambled. Next: building any such cube in the app (cuts per axis plus regions). |
 | Pyraminx | 3 layers (classic) and up: Master (4), Professor (5), … | Tips are trivial pieces but are part of the state. **Built: 3 to 10 layers**, each checked against a published closed formula ([m4-plan.md](m4-plan.md)). |
 | Megaminx | Kilominx (2), Megaminx (3), Master Kilominx (4), Gigaminx (5), … Teraminx (7), Petaminx (9) | Even sizes have no fixed centres. **Built: the odd sizes 3, 5, 7, 9**, each checked against a published closed formula. The even ones (Kilominx, Master Kilominx) cannot be described by cuts perpendicular to face axes (their centre pieces meet in the face's middle); they need other axes. |
 | Octahedra | Face-turning: Skewb Diamond (2), FTO (3), … ; vertex-turning: Trajber's Octahedron (3), … | **Built: face-turning 2 to 10, vertex-turning 3, 5, 7, 9** (a cube's mechanism; even sizes cut along the solid's edges), each checked against a closed formula and the published figures ([m4-plan.md](m4-plan.md#third-slice-the-octahedra-and-icosahedra-2026-11-07)). Solved by commutators. |
@@ -51,8 +51,8 @@ project images onto it, and later design whole new mechanisms and print them.
 | New mechanisms | Optional | User-defined cut planes and axes. |
 
 **Out of scope for now:** jumbling puzzles (turns by non-symmetry angles, Helicopter Cube and
-similar), shape-shifting puzzles (Square-1), sliding puzzles, and anything that is not a rotation
-of rigid pieces around fixed axes.
+similar), shape-shifting puzzles other than the cuboids (Square-1), sliding puzzles, and anything
+that is not a rotation of rigid pieces around fixed axes.
 
 ## Principles
 
@@ -124,6 +124,25 @@ solver that always works, though its solutions are long.
 block may straddle a cut. The model carries a legality check per move. Solvers that assume a group
 (Schreier–Sims, commutators) do not apply, and bandaged puzzles get search-based solving instead,
 see [risks](#risks).
+
+### Jamming puzzles
+
+When a turn is not a symmetry of the layer it turns, it carries pieces to places no piece had, and
+there are no fixed positions to permute. That happens two ways: the outline changes (a cuboid's
+2×4 layer turned by a quarter), or it stays but cuts come out of line (a cube-shaped 3×3×9's side
+turned by a quarter stands its thin slices upright, and the thin slices can no longer turn). A
+definition says so (`jamming`), and then the compiler keeps every cell as a piece (the
+ones inside have no stickers) and works out the finite group of rotations the axes generate. The
+**state** is every piece's **pose**, the rotation that took it from home; since every turn is a
+rotation about the centre, the pose also says where the piece is. A turn of a block of layers
+moves the pieces lying wholly inside it, and is **blocked** while a piece lies across one of its
+cuts (unless those pieces make a column round the axis, which stays while the rest turns round
+it), or when it would leave pieces hanging free: after a turn every piece is joined to the rest
+face to face. That is the same "legality depends on the state" as a bandaged puzzle, here
+following from geometry alone. "Solved" is by look, as always: the outline and every sticker as at home, up to a turn of
+the whole puzzle. Such a puzzle is not a group, so it has no order to count; its oracle is the
+cube (a cuboid with equal sides must show what the cube shows). The decision and the details are
+in [decisions.md](decisions.md) (2026-11-08) and [m4-plan.md](m4-plan.md).
 
 ## Architecture
 
@@ -237,7 +256,7 @@ mainly as a correctness reference.
 | 2×2×2 | Optimal from a full distance table (3.67 M states, a few MB) | ≤ 11 HTM |
 | 3×3×3 | Kociemba two-phase | ~20–22 HTM in milliseconds |
 | N×N×N, N ≥ 4 | Reduction: centres → edge pairing → 3×3 two-phase, plus parity fixes | grows with N |
-| Cuboids | Reduction to the matching cube where one exists, else phase search with small tables | |
+| Cuboids (shape-shifting) | Not yet. Plan: restore the outline by search, then solve the rest with half turns and square quarter turns (a group) | |
 | Pyraminx | Optimal from a full table (933 120 states without tips) | ≤ 11 + tips |
 | Megaminx family | Phase-based IDA* (block building) with small pruning tables, commutators for the last pieces | |
 | Bandaged | IDA* / bidirectional BFS over legal moves, see [risks](#risks) | |
@@ -456,7 +475,7 @@ Each one ships something usable.
 | **M1** | Engine core: cubes | Geometry compiler, state, moves, notation for N×N×N. Group-order tests pass for 2…10. **Done 2026-11-06**, see [m1-plan.md](m1-plan.md). |
 | **M2** | Play a cube | Three.js renderer at the realism bar, drag-to-turn, animation, scramble, undo. 2×2 … 10×10. **Done 2026-11-06**, see [m2-plan.md](m2-plan.md). |
 | **M3** | Solve a cube | Generic commutator solver; 2×2 optimal; 3×3 two-phase; solution playback. Then N×N reduction. **Built 2026-11-06 except true reduction** (big cubes are solved in stages meanwhile), see [m3-plan.md](m3-plan.md). |
-| **M4** | All families | Cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes in engine, renderer and solvers. **Started 2026-11-06: the classic Pyraminx (optimal solver) and Megaminx (commutators), in engine, both bridges, renderer and Play page; 2026-11-07: every Pyraminx from 3 to 10 layers and the Megaminx at 3, 5, 7, 9 (commutators); then the octahedra and icosahedra, each by faces and by vertices, all solved by commutators**, see [m4-plan.md](m4-plan.md). |
+| **M4** | All families | Cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes in engine, renderer and solvers. **Started 2026-11-06: the classic Pyraminx (optimal solver) and Megaminx (commutators), in engine, both bridges, renderer and Play page; 2026-11-07: every Pyraminx from 3 to 10 layers and the Megaminx at 3, 5, 7, 9 (commutators); then the octahedra and icosahedra, each by faces and by vertices, all solved by commutators; 2026-11-08: the shape-shifting cuboids, 2 to 10 per side, played but not yet solved**, see [m4-plan.md](m4-plan.md). |
 | **M5** | Optimal 3×3 | Table generation (CLI), server solve jobs with progress and cancel; measure on target hardware. |
 | **M6** | Camera scan | Guided capture, colour classification, validation, correction UI — cubes first. |
 | **M7** | Builder studio | Shape mods, cut-plane offsets, image projection, appearance-derived solved state, projects. |

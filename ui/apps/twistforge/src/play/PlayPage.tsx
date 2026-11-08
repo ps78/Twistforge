@@ -7,7 +7,7 @@
 // recorded the same way, and the solution player's position is read off the history.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CompiledPuzzle, JobProgress, NamedMove, PuzzleSpec, SolveResult, Turn } from "@twistforge/engine";
+import type { CompiledPuzzle, CubeShapedModel, JobProgress, NamedMove, PuzzleSpec, SolveResult, Turn } from "@twistforge/engine";
 import { PuzzleView, type ViewStats } from "@twistforge/render";
 import { emptyHistory, invertTurn, record, redo, solutionStep, undo, type History } from "@twistforge/runtime";
 import { engine } from "../engine/session";
@@ -26,7 +26,9 @@ type Family = PuzzleSpec["family"];
  * Pyraminx and Megaminx). A Megaminx has an odd number of layers: 3, the Gigaminx 5, the Teraminx
  * 7, the Petaminx 9. The octahedra and icosahedra turn about their faces or their vertices: 2 is
  * the Skewb Diamond and 3 the FTO, the vertex-turning octahedron is a cube's mechanism (odd sizes
- * only, 3 is Trajber's), and the vertex-turning icosahedron a Megaminx's.
+ * only, 3 is Trajber's), and the vertex-turning icosahedron a Megaminx's. A cuboid has a size per
+ * axis, each from 2 to 10, and changes shape as it turns. The cube-shaped cuboids come as models
+ * (`CUBE_SHAPED`) rather than sizes.
  */
 const FAMILIES: readonly { family: Family; label: string; sizes: readonly number[] }[] = [
   { family: "cube", label: "Cube", sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10] },
@@ -36,9 +38,33 @@ const FAMILIES: readonly { family: Family; label: string; sizes: readonly number
   { family: "vertexOctahedron", label: "Octahedron · vertices", sizes: [3, 5, 7, 9] },
   { family: "faceIcosahedron", label: "Icosahedron · faces", sizes: [2, 3, 4, 5] },
   { family: "vertexIcosahedron", label: "Icosahedron · vertices", sizes: [2, 3, 4, 5, 6, 7, 8, 9] },
+  { family: "cuboid", label: "Cuboid · shape-shifting", sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10] },
+  { family: "cubeShaped", label: "Cuboid · cube-shaped", sizes: [] },
 ];
-const offered = (family: string, size: number) =>
-  FAMILIES.some((f) => f.family === family && f.sizes.includes(size));
+/** The cube-shaped cuboids: thin layers from U to D in a cube's outline. */
+const CUBE_SHAPED: readonly { model: CubeShapedModel; label: string; title: string }[] = [
+  { model: "3x3x9", label: "3×3×9", title: "Nine equal thin layers from top to bottom" },
+  { model: "3x3x9-ii", label: "3×3×9 II", title: "Nine thin layers; the white and yellow centres are three upright strips each (WitEden 3×3×9 II)" },
+  { model: "3x3x5", label: "3×3×5", title: "A regular middle layer; the top and bottom thirds cut once each (C4U 3×3×5)" },
+];
+/** The cuboid's three sizes, as the picker labels them. */
+const CUBOID_AXES = ["x (L–R)", "y (D–U)", "z (B–F)"] as const;
+const offered = (family: string, size: number | readonly number[]) => {
+  const sizes = FAMILIES.find((f) => f.family === family)?.sizes;
+  if (!sizes) return false;
+  return family === "cuboid"
+    ? Array.isArray(size) && size.length === 3 && size.every((n) => sizes.includes(n))
+    : typeof size === "number" && sizes.includes(size);
+};
+/** The families picked by one size. */
+type SizedFamily = Exclude<Family, "cuboid" | "cubeShaped">;
+/** A family's puzzle at its first offered size: the cuboid with sides 2, 3, 4, the cube-shaped 3×3×9. */
+const firstSpec = (family: Family): PuzzleSpec =>
+  family === "cuboid"
+    ? { family, size: [2, 3, 4] }
+    : family === "cubeShaped"
+      ? { family, model: "3x3x9" }
+      : { family, size: family === "cube" ? 3 : FAMILIES.find((f) => f.family === family)!.sizes[0]! };
 const PUZZLE_KEY = "twistforge.play.puzzle";
 /** What an earlier version stored: the cube's size alone. */
 const SIZE_KEY = "twistforge.play.size";
@@ -51,8 +77,12 @@ const EXAMPLES: Record<PuzzleSpec["family"], string> = {
   vertexOctahedron: "R U R' U'",
   faceIcosahedron: "U F' A K'",
   vertexIcosahedron: "R++ D-- U",
+  cuboid: "U R2 U' F2",
+  cubeShaped: "U 2D' R F 3Uw",
 };
 const SPEED_KEY = "twistforge.play.speed";
+/** What a jammed turn says. */
+const BLOCKED = "That turn is blocked: a piece lies across its cut, or the turn would leave pieces hanging free.";
 
 function stored(key: string, fallback: number, valid: (n: number) => boolean): number {
   try {
@@ -71,15 +101,21 @@ function store(key: string, value: number | string) {
   }
 }
 
-const specKey = (s: PuzzleSpec) => `${s.family}:${s.size}`;
+/** `cube:3`, `cuboid:2x3x4` or `cubeShaped:3x3x9-ii`: what is stored, and how two specs are compared. */
+const specKey = (s: PuzzleSpec) =>
+  `${s.family}:${s.family === "cubeShaped" ? s.model : Array.isArray(s.size) ? s.size.join("x") : s.size}`;
 const sameSpec = (a: PuzzleSpec, b: PuzzleSpec) => specKey(a) === specKey(b);
 
 /** The puzzle played last, or the 3×3×3. */
 function storedSpec(): PuzzleSpec {
   try {
-    const [family = "", size] = (localStorage.getItem(PUZZLE_KEY) ?? "").split(":");
+    const [family = "", size = ""] = (localStorage.getItem(PUZZLE_KEY) ?? "").split(":");
+    const sizes = size.split("x").map(Number);
+    if (family === "cuboid" && offered(family, sizes)) return { family, size: sizes as [number, number, number] };
+    const model = CUBE_SHAPED.find((m) => m.model === size)?.model;
+    if (family === "cubeShaped" && model) return { family, model };
     const n = Number(size);
-    if (offered(family, n)) return { family: family as Family, size: n };
+    if (family !== "cuboid" && offered(family, n)) return { family: family as SizedFamily, size: n };
     const old = Number(localStorage.getItem(SIZE_KEY));
     if (old >= 2 && old <= 10) return { family: "cube", size: old };
   } catch {
@@ -133,19 +169,10 @@ export function PlayPage({ active }: { active: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<PuzzleView | null>(null);
   const [spec, setSpec] = useState<PuzzleSpec>(storedSpec);
-  /** Per family, the size to come back to when its button is pressed again. */
-  const lastSize = useRef<Record<Family, number>>({
-    cube: 3,
-    pyraminx: 3,
-    megaminx: 3,
-    faceOctahedron: 3,
-    vertexOctahedron: 3,
-    faceIcosahedron: 3,
-    vertexIcosahedron: 3,
-    [spec.family]: spec.size,
-  });
+  /** Per family, the puzzle to come back to when its button is pressed again. */
+  const lastSpec = useRef<Partial<Record<Family, PuzzleSpec>>>({ [spec.family]: spec });
   const choose = (next: PuzzleSpec) => {
-    lastSize.current[next.family] = next.size;
+    lastSpec.current[next.family] = next;
     setSpec((now) => (sameSpec(now, next) ? now : next));
     store(PUZZLE_KEY, specKey(next));
   };
@@ -172,7 +199,11 @@ export function PlayPage({ active }: { active: boolean }) {
   // The view lives as long as the page.
   useEffect(() => {
     const v = new PuzzleView(host.current!, {
-      onTurn: (turn) => setHistory((h) => record(h, { turn, text: null })),
+      onTurn: (turn) => {
+        setError(null);
+        setHistory((h) => record(h, { turn, text: null }));
+      },
+      onBlocked: () => setError(BLOCKED),
     });
     view.current = v;
     const timer = setInterval(() => setStats(v.stats()), 1000);
@@ -236,11 +267,19 @@ export function PlayPage({ active }: { active: boolean }) {
 
   /** Reads moves in the puzzle's notation and plays them. */
   const playText = useCallback(async (text: string): Promise<boolean> => {
-    const { spec } = latest.current;
+    const { spec, puzzle, scramble, history } = latest.current;
     try {
-      const result = await engine.result({ kind: "algorithm", puzzle: spec, moves: text }, "algorithm");
+      // A jamming puzzle blocks moves depending on where it is, so the engine is told.
+      const from = puzzle?.jamming ? [...scramble, ...history.done].map((e) => e.turn) : undefined;
+      const result = await engine.result({ kind: "algorithm", puzzle: spec, moves: text, from }, "algorithm");
       if (!sameSpec(latest.current.spec, spec)) return false;
       const entries = result.turns.map(entry);
+      // A jamming puzzle can jam: none of the moves is played unless all of them can be.
+      const jammed = view.current?.firstBlocked(entries.map((e) => e.turn)) ?? -1;
+      if (jammed >= 0) {
+        setError(`${entries[jammed]!.text} is blocked: a piece lies across its cut, or it would leave pieces hanging free.`);
+        return false;
+      }
       for (const e of entries) view.current?.play(e.turn);
       setHistory((h) => entries.reduce(record, h));
       setError(null);
@@ -278,8 +317,12 @@ export function PlayPage({ active }: { active: boolean }) {
       // solved state (that is what the solved check and the solver read), so the earlier scramble
       // and the moves made since are folded into the scramble, and the new moves follow them.
       // At the speed control's pace, so every turn can be followed; the control speeds it up.
+      // A jamming puzzle's scramble is made from the solved shape, where each of its moves
+      // can turn, so that one starts from solved.
+      const fresh = now.puzzle?.jamming !== undefined;
+      if (fresh) view.current?.reset();
       view.current?.playSteadily(entries.map((e) => e.turn));
-      setScramble([...now.scramble, ...now.history.done, ...entries]);
+      setScramble(fresh ? entries : [...now.scramble, ...now.history.done, ...entries]);
       setHistory(emptyHistory());
       setSolution(null);
       setPlaying(false);
@@ -402,6 +445,7 @@ export function PlayPage({ active }: { active: boolean }) {
 
   const moves = history.done.map((e) => e.text ?? "…").join(" ");
   const scrambled = scramble.length > 0;
+  const jamming = puzzle?.jamming !== undefined;
   const status = !puzzle
     ? "Loading…"
     : solved
@@ -422,26 +466,62 @@ export function PlayPage({ active }: { active: boolean }) {
               key={f.family}
               className={f.family === spec.family ? "primary" : undefined}
               aria-pressed={f.family === spec.family}
-              onClick={() => choose({ family: f.family, size: lastSize.current[f.family] })}
+              onClick={() => choose(lastSpec.current[f.family] ?? firstSpec(f.family))}
             >
               {f.label}
             </button>
           ))}
         </div>
-        {FAMILIES.filter((f) => f.family === spec.family).map((f) => (
-          <div key={f.family} className="row sizes" role="group" aria-label={`${f.label} size`}>
-            {f.sizes.map((n) => (
-              <button
-                key={n}
-                className={n === spec.size ? "primary" : undefined}
-                aria-pressed={n === spec.size}
-                onClick={() => choose({ family: f.family, size: n })}
-              >
-                {n}
-              </button>
-            ))}
-          </div>
-        ))}
+        {spec.family === "cuboid"
+          ? CUBOID_AXES.map((label, axis) => (
+              <div key={label} className="row sizes" role="group" aria-label={`Cuboid size along ${label}`}>
+                <span className="axis-label">{label}</span>
+                {FAMILIES.find((f) => f.family === "cuboid")!.sizes.map((n) => {
+                  const size = [...spec.size] as [number, number, number];
+                  size[axis] = n;
+                  return (
+                    <button
+                      key={n}
+                      className={n === spec.size[axis] ? "primary" : undefined}
+                      aria-pressed={n === spec.size[axis]}
+                      onClick={() => choose({ family: "cuboid", size })}
+                    >
+                      {n}
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          : spec.family === "cubeShaped"
+            ? (
+                <div className="row" role="group" aria-label="Cube-shaped cuboid">
+                  {CUBE_SHAPED.map((m) => (
+                    <button
+                      key={m.model}
+                      title={m.title}
+                      className={m.model === spec.model ? "primary" : undefined}
+                      aria-pressed={m.model === spec.model}
+                      onClick={() => choose({ family: "cubeShaped", model: m.model })}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              )
+            : FAMILIES.filter((f) => f.family === spec.family).map((f) => (
+                <div key={f.family} className="row sizes" role="group" aria-label={`${f.label} size`}>
+                  {f.sizes.map((n) => (
+                    <button
+                      key={n}
+                      className={n === spec.size ? "primary" : undefined}
+                      aria-pressed={n === spec.size}
+                      onClick={() => choose({ family: spec.family, size: n })}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              ))}
 
         <p className={`verdict ${solved && scrambled && history.done.length > 0 ? "ok" : ""}`} aria-live="polite">
           {status}
@@ -451,7 +531,11 @@ export function PlayPage({ active }: { active: boolean }) {
           <button className="primary" onClick={() => void onScramble()} disabled={!puzzle}>
             Scramble
           </button>
-          <button onClick={() => void onSolve()} disabled={!puzzle || solved || solving !== null}>
+          <button
+            onClick={() => void onSolve()}
+            disabled={!puzzle || solved || solving !== null || jamming}
+            title={jamming ? "There is no solver yet for puzzles whose turns can jam" : undefined}
+          >
             Solve
           </button>
           <button onClick={onUndo} disabled={history.done.length === 0} title="Ctrl+Z">
@@ -537,6 +621,18 @@ export function PlayPage({ active }: { active: boolean }) {
           Drag a sticker to turn its layer; click a centre to turn its face (Shift+click turns it back); drag the background to look around. Keys: {puzzle ? keyLetters(puzzle) : "…"},
           with Shift to turn back. Ctrl+Z undo, Ctrl+Y redo.
         </p>
+        {spec.family === "cuboid" && (
+          <p className="hint">
+            Every layer turns by a quarter, so the cuboid changes shape. A layer whose sides differ in parity (2×3) comes out half a cube
+            off the grid and blocks the turns that would cut through it until it is turned back. No turn may leave pieces hanging free.
+          </p>
+        )}
+        {spec.family === "cubeShaped" && (
+          <p className="hint">
+            The outline stays a cube and the regular layers always turn: the sides, and the thin layers a third of the cube at a time. A side turned by a quarter
+            stands its thin slices upright, which blocks the thin turns across them until it is turned back.
+          </p>
+        )}
         {stats && (
           <p className="stats">
             {stats.pieces} pieces · {stats.drawCalls} draw calls · {stats.triangles.toLocaleString()} triangles ·{" "}

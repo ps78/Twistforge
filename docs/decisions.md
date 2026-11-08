@@ -563,3 +563,112 @@ measurements.
   a puzzle where neither tier finds an order; none offered has one.
 - **Solutions are not simplified**, on any puzzle (two turns of one layer in a row are not
   merged). Doing so would change every family's solutions, so it is left for a task of its own.
+
+## 2026-11-08 — Shape-shifting cuboids: pieces carry their own pose
+
+Built: the x×y×z cuboid, each side from 2 to 10, with every layer turning by a quarter, through
+engine, both bridges, runtime, renderer and Play page. Not solved yet.
+[m4-plan.md](m4-plan.md#fourth-slice-shape-shifting-cuboids-2026-11-08) has the details.
+
+- **Shape-shifting cuboids are in scope.** The owner asked for cuboids whose non-square layers
+  turn by a quarter too, changing the outline, over the 180°-only cuboids design.md planned (which
+  put shape-shifting out of scope). The 180°-only cuboid is not built on its own: it is what the
+  shape-shifting one does when only half turns and square faces are turned.
+- **A pose per piece, not a permutation of places.** A turn that is not a symmetry of its layer
+  has no fixed positions to permute, so a shape-shifting definition (`shape_shifting: true`)
+  compiles to pieces plus the finite group of rotations the axes generate (24 for a cuboid), and
+  the state is each piece's pose. A turn of a block of layers moves the pieces lying wholly inside
+  it at the time, and is **blocked** while any piece lies across one of the block's cuts. Nothing
+  in this is about cuboids: any definition can set the flag. Why: it is exact (rotations about the
+  centre never overlap two pieces), it is what the renderer already did (each mesh carries its
+  rotation from home), and it covers the squashed cube-shaped cuboids to come, whose blocking
+  follows from the same geometry. Alternative not taken: slots for every place a piece can reach,
+  with empty slots and a legality list per move, which keeps permutations but needs up to 24 times
+  the places and an orientation group that is not cyclic anyway.
+- **The axes run through the centre and the cuts stay where the solved block has them**, as a
+  core would hold them. So a layer whose two sides differ in parity (2×3) comes out of a quarter
+  turn half a cube off the grid and blocks the other two axes until its own axis turns it back;
+  a cuboid with all sides even, or all odd, never blocks.
+- **The inside is solid.** Every cell is a piece, the ones inside without stickers: they can lie
+  across a cut or come to the surface. The renderer draws them all (a 10×10×9 has 900 pieces and
+  370 000 triangles, at about 4 ms a frame on the development machine).
+- **Solved by look, up to a turn of the whole puzzle**: every piece where a piece that looks the
+  same was at home, reaching as far along each axis, with the same colours facing the same ways.
+  A 2×3×4 turned over by `x` is solved; a centre spun in place is too.
+- **The oracle is the cube.** A shape-shifting puzzle is not a group, so there is no order to
+  count (`countStates` refuses). Instead a cuboid with equal sides must show, sticker for sticker,
+  what the compiled cube shows after the same random turns, for 2 to 6; and the blocking, shapes
+  and inverses follow from geometry worked out by hand (`tests/cuboids.rs`).
+- **Scrambles draw only turns that leave every other axis free.** A quarter turn of a 2×3 layer
+  locks the puzzle until its own axis undoes it and adds no state a half turn does not, so a
+  scramble that took one spent its next moves on that axis alone (a 10×10×9 scrambled one axis
+  only). A scramble starts from solved: the Play page resets a shape-shifting puzzle first, since
+  a scramble made from solved can be blocked from anywhere else.
+- **`algorithm` takes `from`**, the turns made before its moves: whether a typed move is blocked
+  depends on where the puzzle is. The Play page also checks typed moves, drags and clicks against
+  the runtime's mirror of the rule, so a jammed turn is refused at once with a message.
+- **No solver yet; Solve is disabled for shape-shifting puzzles** (with a tooltip that says so).
+  The commutator solver assumes a group. The plan: restore the cuboid's shape by search, then
+  solve the rest with the half turns and square quarter turns, which are a group the commutator
+  solver handles; whether every reachable state can be brought into that group is the open
+  question, since shape-shifting can leave a sticker facing inwards.
+
+## 2026-11-08 — Cube-shaped cuboids jam without shifting shape; the mechanism is "jamming"
+
+- **How the cube-shaped cuboids behave, from the owner.** A 3×3×9 in a cube's outline (WitEden's)
+  and a 3×3×5 whose two outer layers on each side are squashed into one regular layer never
+  change shape: every quarter turn of a regular layer is always possible, and the thin slices are
+  blocked once the puzzle is scrambled. The pose model of the entry before gives exactly that with
+  no change: the 3×3×3's definition with uneven cuts on one axis, `jamming` set
+  (`tests/cuboids.rs`). So no separate model is needed for them, only a generator and the picker.
+- **`shape_shifting` is renamed `jamming`** (`jam.rs`, `Jamming`, the wire's `jamming` in place of
+  `shapeShifting`), since the same mechanism serves puzzles that do not shift shape. What it says:
+  turns need not be symmetries of what they cut, so pieces carry their own pose, and a turn is
+  blocked while a piece lies across one of its cuts. The cuboid family keeps "shape-shifting" in
+  its name, since it does. Done before the first commit, so nothing outside this repository saw
+  the old name.
+
+## 2026-11-08 — The cube-shaped cuboids: regions, and columns that do not block
+
+Built: the 3×3×9, WitEden's 3×3×9 II and C4U's 3×3×5 in a cube's outline, through engine, both
+bridges, runtime and Play page. [m4-plan.md](m4-plan.md#the-cube-shaped-cuboids-2026-11-08).
+
+- **The thin layers run from U to D**, white and yellow being the faces the owner calls top and
+  bottom.
+- **The II's white and yellow centres are three upright strips each, a whole cube deep**, like
+  the side centres, read from the owner's description (the product page could not be fetched);
+  the owner confirmed the strips show on the face. They are built with **regions**: a part of the
+  solid the turning cuts leave whole, cut by planes of its own. Why regions rather than more cut
+  planes along x: cuts at ±1/9 would make thin x layers everywhere, with turns and drag targets that
+  never exist on the puzzle. Regions are also how the app can later build any such cube.
+- **Pieces across a cut that make a column round the axis do not block.** The owner's II turns
+  its thin slices at solved, yet the strips lie across the thin top cuts. A column (the outline of
+  the crossing pieces, seen along the axis, is carried onto itself by the turn, and nothing that
+  turns overlaps it) stays, and the rest turns round it, as a layer turns round a centre. Anything
+  else across a cut still blocks, so every earlier test holds unchanged. Alternative not taken: a
+  flag on the strips saying they never block, which would be a per-puzzle path and wrong once the
+  strips are carried somewhere they do block.
+- **Both strip sets run across x.** Whether the real II's yellow strips run parallel or square to
+  the white ones is not known; it changes the reachable states, not how the puzzle turns.
+
+## 2026-11-08 — No turn may leave pieces hanging free
+
+The owner scrambled a 2×2×6 and pieces ended up in the air, joined to nothing: the jamming rule
+only refused turns with a piece across a cut, and on a cuboid of one parity that never happens,
+while a block holding only part of a layer's section swings round the centre and can come to rest
+touching nothing.
+
+- **After every turn the puzzle must hold together**: every piece joined to the rest through
+  pieces touching face to face. Checked on a grid fine enough that every piece covers whole cells
+  in every pose, for puzzles with three square axes (every jamming puzzle so far). A refused turn
+  says "it would leave pieces hanging free". Why connectivity and not something stricter (a block
+  must contain the axis, or stay in contact all the way round): it is what the owner observed to
+  be wrong, it follows from the geometry alone, and it keeps every turn a real cuboid allows. A
+  turn that holds together at both ends but would lose contact half-way round is still allowed;
+  if the owner's puzzles refuse such turns, that is the next refinement.
+- **Only turns that fill other cells are checked**, since every reachable state holds together;
+  and the scramble draws a candidate before checking it (rejection, still an even draw), so a
+  10×10×9 scramble stays at 0.1 s instead of 3 s.
+- **A drag checks on release**: while dragging, only a piece across the layer's cuts stops it
+  (the amount is not known yet); a turn that would leave pieces hanging springs back with the
+  message.

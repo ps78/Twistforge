@@ -1,6 +1,6 @@
-# M4 plan — all families (so far: every Pyraminx and Megaminx, the octahedra and icosahedra)
+# M4 plan — all families (so far: every Pyraminx and Megaminx, the octahedra and icosahedra, the shape-shifting cuboids)
 
-**Status: 2026-11-07, three slices built.** Milestone M4 of [design.md](design.md#milestones) is "all
+**Status: 2026-11-08, four slices built.** Milestone M4 of [design.md](design.md#milestones) is "all
 families": cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes. The first slice (2026-11-06)
 was the classic **Pyraminx** and the classic **Megaminx**, through the engine, both bridges, the
 renderer and the solvers. The second ([below](#second-slice-every-size-2026-11-07)) is every size
@@ -8,7 +8,9 @@ of both: the **Pyraminx from 3 to 10 layers** and the **Megaminx, Gigaminx, Tera
 Petaminx** (3, 5, 7, 9). The third ([below](#third-slice-the-octahedra-and-icosahedra-2026-11-07))
 adds the two Platonic solids that were missing, the **octahedron** and the **icosahedron**, each
 turned about its faces and about its vertices; the octahedra are solved, the icosahedra not yet.
-Cuboids and bandaged cubes are still to come.
+The fourth ([below](#fourth-slice-shape-shifting-cuboids-2026-11-08)) is the **shape-shifting
+cuboids**, 2 to 10 cubes per side, played but not yet solved. The cube-shaped cuboids with squashed
+layers and the bandaged cubes are still to come.
 
 The point of the slice is the one the design is built on: neither family has a code path outside
 its generator. Each is a few dozen lines that *describe* a solid, axes and cuts; the compiler,
@@ -500,3 +502,173 @@ because its wings' seeds are second-tier (38 turns before conjugation). Of the v
   its own.
 - **Not verified:** the icosahedra solved in the browser (WASM); the bigger ones' library builds
   take seconds there too.
+
+## Fourth slice: shape-shifting cuboids (2026-11-08)
+
+The owner asked for cuboids of x × y × z cubes, each side from 2 to 10, whose layers all turn by a
+quarter: a 2×4 layer turned by a quarter stands 4 high where it lay 2 high, and the outline
+changes. design.md had put that out of scope; [decisions.md](decisions.md) (2026-11-08) records the
+change and the model.
+
+### What the slice delivers
+
+| Where | What |
+| --- | --- |
+| `engine/core/src/cuboid.rs` | The generator: a box of x × y × z unit cubes, the longest side spanning [-1, 1], the cube's three axes of order 4 and a cut between every two cubes, `jamming: true`. The cube's notation (`R U F`, `Rw`, `M E S`, `x y z`). |
+| `engine/core/src/definition.rs` | `jamming`: whether a turn can jam (it need not be a symmetry of what it turns). False for every earlier family. |
+| `engine/core/src/compile.rs` | For a shape-shifting definition: every cell is a piece, the ones inside without stickers; no orbits, no layer moves, the identity as the only rotation; and the pose data. |
+| `engine/core/src/jam.rs` | Poses (the rotation group the axes' steps generate, with its composition table), each piece's reach along each axis in each pose, which pieces a turn moves or which piece blocks it, the solved check by look, and scrambles that only make turns that are possible. |
+| `engine/core/src/protocol.rs` | `PuzzleSpec::Cuboid { size: [x, y, z] }`; the compiled puzzle's `jamming` (poses, composition, steps); `algorithm` answers with `poses`, takes `from` (the turns made before its moves) and names a blocked move; `countStates` and `solve` refuse a shape-shifting puzzle. |
+| `ui/packages/runtime` | The state as poses, the same blocking rule from the cells' vertices, the layer a piece lies in now (`layerOf`), `isBlocked`. Tested against the WASM engine. |
+| `ui/packages/render` | Drag and click use where a piece is now; a blocked drag or click moves nothing and tells the page; queued turns that are blocked are dropped; `firstBlocked` checks a sequence after what is queued. |
+| `ui/apps/twistforge` | "Cuboid · shape-shifting" on the Play page with a size row per axis; typed moves, drags and clicks that are blocked are refused with a message; Scramble starts from solved; Solve is disabled with a tooltip. |
+| `engine/core/tests/cuboids.rs` | The oracle and the geometry below. |
+
+### The model
+
+Every turn is a rotation about the centre, so a piece's place follows from its pose, the rotation
+that took it from home: one of the 24 rotations of a cube. A turn of a block of layers turns every
+piece that lies wholly inside the block, and is blocked while some piece lies across one of its
+two cuts (its cell, in its pose, reaching past the cut on both sides). Nothing can overlap: the
+block is rigid, and everything else lies outside its slab. A whole-puzzle rotation is never
+blocked, and a turn just made can always be turned back.
+
+**And no turn may leave pieces hanging free** (added after the owner scrambled a 2×2×6 into
+pieces floating in the air). On a cuboid of one parity nothing ever lies across a cut, but a
+block that holds only part of a layer's section (one half of a shape-shifted 2×2×6's front
+layer, say) swings round the centre axis, and can come to rest touching nothing. So after every
+turn the pieces must still make one thing, joined face to face (`Jamming::holds_together`: every
+piece laid on a grid fine enough for all of them in every pose, neighbouring cells of different
+pieces joined, one group left). Every state a turn reaches holds together, so a turn whose pieces
+fill exactly the cells they filled before (a half turn, a square layer's quarter turn) needs no
+check; the scramble draws a candidate first and checks only that one, so it stays as fast as
+before. Random turns on a 2×2×6 do try to fall apart; every such turn is refused, and scrambles
+of five cuboids hold together after every move (`tests/cuboids.rs`).
+
+The geometry decides the rest, with no special cases:
+
+- **Sides of one parity never block.** When all three sides are even, every piece's centre has
+  half-integer coordinates (in cubes), which every rotation about the centre keeps, and the cuts
+  lie at whole numbers; all odd is the same the other way round. A 2×2×4 or a 3×5×9 changes shape
+  freely.
+- **A layer whose sides differ in parity comes out half a cube off the grid.** A quarter turn of a
+  2×3×4's `R` (a 3×4 layer) blocks every turn of `U`, `D`, `F`, `B`, `E`, `S` until `R` (or `L`,
+  making a whole-puzzle `x`) turns it back. Such a quarter turn therefore reaches nothing a half
+  turn does not; the scramble avoids it (below).
+- **A layer off the puzzle's centre turns about the centre, not its own middle.** After `U` on a
+  2×3×4, the front layer is 2 wide and 2 high, centred half a cube below the middle; `F'` carries
+  it half a cube sideways, and `R` is blocked. A hand on a real puzzle would feel the same jam.
+- **The inside is solid.** A 3×3×5 has three pieces inside, a 10×10×9 has 512. They can lie
+  across a cut, and a 3×3×7's middle slice turned by a quarter brings two of them to the surface.
+
+### The oracle
+
+There is no group order to compare with. Instead:
+
+- **The cube.** A cuboid with three equal sides never changes shape, so after the same random
+  turns (any block of layers, any amount) it must show, sticker for sticker, what the compiled cube
+  shows, and agree with it on "solved": 20 rounds of 30 turns each for 2 to 6.
+- **Counts.** x·y·z pieces, (x − 2)(y − 2)(z − 2) of them inside, 2(xy + yz + zx) stickers, 24
+  poses, for every x and y from 2 to 10 with four values of z.
+- **Geometry by hand.** The blocks after a 2×3×4's `R` (above); no blocking at all with sides of
+  one parity, over 300 random turns of four puzzles; half turns and square quarter turns never
+  block and keep every piece inside the cuboid's outline; a sequence and its inverse give back
+  exactly the solved poses; `x`, `y`, `z`, `R L'` and `U D' E'` look solved on a 2×3×4, and so
+  does a 3×3×5 with its F centre (on the square face) spun in place, while two corners swapped by
+  the same half turn do not; after `U F'` or `U F` on a 2×3×4, `R` is blocked, after `U F2` not.
+- **The runtime against the engine.** Random turns on four cuboids, each kept only if the
+  TypeScript runtime says it is not blocked: the engine refuses the ones refused, accepts the rest,
+  and reaches the same poses.
+
+### Scrambles
+
+Random turns, drawn evenly from the blocks (up to half the layers, from either end) and amounts
+that are not blocked, no axis twice in a row. The first version drew any turn that was possible,
+and a 10×10×9 scramble turned only `U`/`D` blocks for all its 160 moves: its first move was a
+quarter turn of a 10×9 layer, which locked the other two axes. Now a turn is drawn only if every
+other axis can still turn after it (falling back to any possible turn, then to another block of
+the same axis, if there is none). So on a 2×3×4 the 2×4 layers shape-shift with quarter turns and
+the others turn by halves; on a 10×10×9 the square 10×10 layers turn by quarters, the others by
+halves. The length is the cube's for the longest side, at least 25.
+
+### Measurements
+
+Native release build on the development machine (`cargo bench -p twistforge-core -- cuboids`).
+
+| | 2×3×4 | 10×10×9 |
+| --- | --- | --- |
+| compile | 0.42 ms | 16 ms |
+| apply 6 turns | 22 µs | 53 µs |
+| solved check (scrambled) | 0.9 µs | 0.9 µs |
+| scramble | 0.94 ms (40 moves) | 100 ms (160 moves) |
+
+(Measured again after the holding-together check: compiling now also lays out its grid, and a
+turn that changes which cells are filled checks the whole puzzle. The first 10×10×9 scramble with
+the check took 3 s, checking every candidate; drawing first brought it back.)
+
+In the browser (the app's own pane): the 10×10×9 draws 900 pieces in 370 000 triangles at about
+4 ms a frame; scrambling, typed moves, a blocked drag, a whole-puzzle `x` counting as solved, and
+the cube unchanged were checked by hand.
+
+### Still not done
+
+- **No solver.** Plan: restore the outline by search, then solve with half turns and square
+  quarter turns, which form a group the commutator solver handles. Open: whether every reachable
+  state can be brought into that group, since shape-shifting can leave a sticker facing inwards.
+- **Renamed after the owner's answer** (same day): the mechanism was called `shape_shifting` and
+  is now `jamming` (`jam.rs`, the wire's `jamming`), since the cube-shaped cuboids use it without
+  shifting shape.
+- **Cube-shaped cuboids with squashed layers** (a 3×3×9 whose nine thin layers fill a cube's
+  height, like WitEden's; a 3×3×5 whose two outer layers on each side are squashed into one
+  regular layer). The owner confirmed how the real ones behave: they never change shape, every
+  quarter turn of a regular layer is always possible, and the thin slices are blocked once the
+  puzzle is scrambled. The jamming model gives exactly that with no change, only uneven cuts on
+  one axis of the 3×3×3: `tests/cuboids.rs` turns the regular layers 400 times at random on both
+  and never blocks, and after `R` on the 3×3×9 blocks `U`, `2U`, `Uw`, `4Uw`, `D` and `E` but not
+  `3Uw`, `6Uw`, `F`, `M` or `y`. **Built the same day**, see
+  [below](#the-cube-shaped-cuboids-2026-11-08).
+- The 512 hidden pieces of a 10×10×9 are drawn although most can never show; drawing only the
+  ones that can would save about half the triangles.
+- **Not verified:** a real phone, the Compose smoke test, CI.
+
+### The cube-shaped cuboids (2026-11-08)
+
+Three models in a 3×3×3's outline, the thin layers running from `U` (white) to `D` (yellow), all on
+the Play page under "Cuboid · cube-shaped":
+
+| Model | Layers U to D | Pieces (hidden) | Stickers |
+| --- | --- | --- | --- |
+| **3×3×9** | nine equal thin layers | 81 (7) | 126 |
+| **3×3×9 II** (WitEden's, the owner's) | the same, but the white and yellow centres are each three upright strips, a third of a cube wide and a whole cube deep, like the side centres; the other eight stickers of those faces are whole | 81 (3) | 130 |
+| **3×3×5** (C4U's, the owner's) | a regular middle layer; the top and bottom thirds cut once each; standard top and bottom faces | 45 (3) | 78 |
+
+Two generalisations, neither about these puzzles in particular:
+
+- **Regions.** A definition can name parts of the solid that the turning cuts leave whole and
+  that its own planes cut instead (`definition.rs`, `Region`). The II's white centre is the top
+  third's centre column, cut by two planes across x into three strips. The jamming compile path
+  now builds every cell from its bounding planes, so a region's pieces are cells like any other.
+  This is also the first step towards building any such cube in the app: turning cuts per axis,
+  plus regions.
+- **Columns round the axis do not block** (`jam.rs`, `a_column`). The II's strips are as tall as
+  three thin layers, so they lie across the cuts of `U`, `2U` and `Uw`; on the real puzzle those
+  layers turn round them, as a cube's layer turns round its centre. So when the pieces lying across
+  a turn's cuts make, seen along the axis, an outline the turn carries onto itself, and nothing the
+  turn moves overlaps it, they stay and the rest turns. Pieces anywhere else across a cut still
+  block. Outlines are measured along the two axes square to the turning one, which exists for
+  every cuboid; a puzzle without them has no columns. The runtime mirrors the rule.
+
+Behaviour, as the owner describes the real puzzles and the tests check: the regular layers (the
+sides, and the thin layers a third of the cube at a time, `3Uw`, `Uw` on the 3×3×5) always turn
+and never change the outline (400 random turns on each model); a quarter turn of a side stands its
+thin slices upright and blocks every thin turn that cuts a third apart; on the II the thin top
+layers turn round the strips at solved, the strips staying put, and are blocked after `R` or `M`.
+Scrambles keep to turns that leave every axis free, so they are mostly regular turns.
+
+In the browser: the II shows its white centre as three strips, turns `U` at solved, refuses `U`
+after `R` with the message and turns `3Uw`; the 3×3×5 scrambles with upright thin pieces showing.
+The 3×3×9 draws 81 pieces in 68 000 triangles at under 4 ms a frame.
+
+Open: which way the strips of the yellow centre run relative to the white one's on the real II
+(both are built across x, that is parallel to each other); a different choice changes which
+states are reachable, not how the puzzle turns.

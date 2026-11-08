@@ -24,6 +24,29 @@ pub struct PuzzleDefinition {
     pub scramble_length: u32,
     /// Which blocks of layers a scramble may turn: the ones a hand can turn.
     pub scramble_blocks: ScrambleBlocks,
+    /// Whether a turn can jam: it need not be a symmetry of what it turns, so it may change the
+    /// outline (a 2×3 face turned by a quarter) or carry cuts out of line (a cube-shaped 3×3×9's
+    /// thin slices). Then a turn is not a permutation of fixed positions: each piece carries its
+    /// own rotation, and a turn is blocked while a piece lies across one of its cuts
+    /// ([`crate::jam`]). False for every puzzle whose turns are symmetries of what they cut.
+    pub jamming: bool,
+    /// Parts of the solid that the turning cuts leave whole and that are cut by planes of their
+    /// own instead: a cube-shaped 3×3×9 whose white centre is three upright strips where the rest
+    /// of its top third is three thin layers. Only for a jamming puzzle; usually empty.
+    pub regions: Vec<Region>,
+}
+
+/// A part of the solid cut its own way ([`PuzzleDefinition::regions`]).
+///
+/// It must be made of whole cells of the turning cuts. Those cells are replaced by the region
+/// itself, cut by `cuts` alone. A turn can still lie across the pieces this makes; whether it is
+/// then blocked is decided like any other piece's ([`crate::jam`]).
+#[derive(Clone, PartialEq, Debug)]
+pub struct Region {
+    /// The planes that bound it, normals pointing out of it.
+    pub bounds: Vec<Plane>,
+    /// The planes that cut it into pieces.
+    pub cuts: Vec<Plane>,
 }
 
 /// The blocks of layers that are real turns of a puzzle, as opposed to turns of the whole puzzle

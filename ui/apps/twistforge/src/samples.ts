@@ -51,6 +51,13 @@ export const SAMPLES: readonly Sample[] = [
   { id: "icosahedron", label: "Face-turning icosahedron 3 · count its states", request: countOf({ family: "faceIcosahedron", size: 3 }) },
   { id: "vertexIcosahedron", label: "Vertex-turning icosahedron 9 · count its states", request: countOf({ family: "vertexIcosahedron", size: 9 }) },
   {
+    // A shape-shifting puzzle is not a group and has no count; its scramble tests every turn it
+    // draws for blocking, the heaviest work it has.
+    id: "cuboid",
+    label: "10×10×9 shape-shifting cuboid · scramble",
+    request: { kind: "scramble", puzzle: { family: "cuboid", size: [10, 10, 9] }, seed: 1 },
+  },
+  {
     id: "solve2",
     label: "2×2×2 · solve optimally",
     request: cubeSolve(2, "R U2 F' R2 U' F U2 R' F2 U"),

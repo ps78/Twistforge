@@ -4,7 +4,9 @@
 //! - compiling a puzzle: paid once per puzzle, but on the phone, before anything shows;
 //! - counting states: the compiler's oracle, run in CI for every size;
 //! - solving: building each solver's tables (once per puzzle) and solving fixed scrambles;
-//! - the Pyraminx and Megaminx, through all of the above.
+//! - the Pyraminx and Megaminx, through all of the above;
+//! - the shape-shifting cuboids: compiling, turning by poses, the solved check and scrambles,
+//!   which test every turn they draw for blocking.
 //!
 //! Run with `cargo bench -p twistforge-core`.
 
@@ -19,7 +21,9 @@ use twistforge_core::appearance::Appearance;
 use twistforge_core::compile::compile;
 use twistforge_core::count::count_states;
 use twistforge_core::cube::cube;
+use twistforge_core::cuboid::cuboid;
 use twistforge_core::group::DEFAULT_SEED;
+use twistforge_core::jam::{self, PoseState};
 use twistforge_core::megaminx::megaminx;
 use twistforge_core::notation;
 use twistforge_core::pyraminx::pyraminx;
@@ -158,12 +162,48 @@ fn other_families(c: &mut Criterion) {
     group.finish();
 }
 
+fn cuboids(c: &mut Criterion) {
+    let mut group = c.benchmark_group("cuboids");
+    group.sample_size(10);
+    // Moves that are not blocked on each: quarter turns only of layers whose sides share a parity
+    // (a 2×4 layer on the 2×3×4, the square 10×10 faces on the 10×10×9).
+    for ((x, y, z), text) in [
+        ((2, 3, 4), "U R2 F2 D' L2 B2"),
+        ((10, 10, 9), "F R2 U2 B' L2 D2"),
+    ] {
+        let definition = cuboid(x, y, z).unwrap();
+        group.bench_function(format!("compile {x}x{y}x{z}"), |b| {
+            b.iter(|| compile(black_box(&definition)).unwrap());
+        });
+        let puzzle = compile(&definition).unwrap();
+        let moves = notation::parse(&puzzle, text).unwrap();
+        group.bench_function(format!("apply 6 moves, {x}x{y}x{z}"), |b| {
+            b.iter(|| {
+                let mut state = PoseState::solved(&puzzle);
+                jam::apply_moves(&puzzle, &mut state, black_box(&moves)).unwrap();
+                state
+            });
+        });
+        let mut scrambled = PoseState::solved(&puzzle);
+        let length = puzzle.scramble_length;
+        jam::apply_moves(&puzzle, &mut scrambled, &jam::scramble(&puzzle, 1, length)).unwrap();
+        group.bench_function(format!("solved check, {x}x{y}x{z}"), |b| {
+            b.iter(|| black_box(&scrambled).is_solved(&puzzle));
+        });
+        group.bench_function(format!("scramble {x}x{y}x{z}"), |b| {
+            b.iter(|| jam::scramble(&puzzle, black_box(7), length));
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     apply_moves,
     compile_cubes,
     count_cubes,
     solve_cubes,
-    other_families
+    other_families,
+    cuboids
 );
 criterion_main!(benches);

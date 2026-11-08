@@ -19,6 +19,7 @@ use std::fmt;
 
 use crate::definition::{NotationTable, PuzzleDefinition, ScrambleBlocks};
 use crate::geometry::{POINT_TOLERANCE, Plane, Polygon, Rotation, Vec3, signed_angle};
+use crate::jam::Jamming;
 use crate::perm::Permutation;
 
 /// Spins are measured in this many units per full turn. 60 is divisible by 2, 3, 4 and 5, the
@@ -76,6 +77,11 @@ pub struct CompiledPuzzle {
     pub scramble_length: u32,
     /// Which blocks of layers a scramble turns (from the definition).
     pub scramble_blocks: ScrambleBlocks,
+    /// For a puzzle whose turns can jam ([`PuzzleDefinition::jamming`]), what its pieces' poses need: the rotations
+    /// they can reach and where each piece lies in each. Such a puzzle has no orbits, no layer
+    /// moves and only the identity among its rotations, since a turn is no permutation of fixed
+    /// positions ([`crate::jam`]). `None` for every other puzzle.
+    pub jamming: Option<Jamming>,
 }
 
 /// A face of the outer solid.
@@ -255,6 +261,12 @@ impl CompiledPuzzle {
 
 /// Compiles a definition.
 pub fn compile(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileError> {
+    if definition.jamming {
+        return compile_jamming(definition);
+    }
+    if !definition.regions.is_empty() {
+        return error("regions are only for a jamming puzzle");
+    }
     let axes = compile_axes(definition)?;
     let faces: Vec<Face> = definition
         .faces
@@ -415,9 +427,234 @@ pub fn compile(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileE
         notation: definition.notation.clone(),
         scramble_length: definition.scramble_length,
         scramble_blocks: definition.scramble_blocks,
+        jamming: None,
     };
     puzzle.rotations = whole_rotations(&puzzle);
     Ok(puzzle)
+}
+
+/// The most cells a jamming puzzle may have: every combination of layers is looked at
+/// once, so this bounds the work as well as the size.
+const MAX_JAMMING_CELLS: usize = 20_000;
+
+/// A cell as the planes that bound it, each tagged with the solid's face it lies on, if any.
+type CellPlanes = Vec<(Plane, Option<usize>)>;
+
+/// Compiles a puzzle whose turns can jam ([`PuzzleDefinition::jamming`]).
+///
+/// Every cell of the cut solid becomes a piece, those inside without stickers: the inside of a
+/// 3×3×5 is solid, and once layers turn out of line, a piece inside can lie across a cut and
+/// block a turn, or come to the surface and show its plastic. A [region](crate::definition::Region)
+/// replaces the cells it is made of by its own pieces. A piece's stickers are its cell's faces on
+/// the solid's surface. No layer moves are made, since a turn moves whatever pieces lie in its
+/// layers at the time; [`Jamming`] holds what deciding that takes.
+fn compile_jamming(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileError> {
+    let axes = compile_axes(definition)?;
+    let faces: Vec<Face> = definition
+        .faces
+        .iter()
+        .map(|f| Face {
+            name: f.name.clone(),
+            colour: f.colour.clone(),
+            normal: f.plane.normal,
+        })
+        .collect();
+    face_polygons(definition)?;
+    let solid: CellPlanes = definition
+        .faces
+        .iter()
+        .enumerate()
+        .map(|(face, f)| (f.plane, Some(face)))
+        .collect();
+    let count: usize = axes.iter().map(Axis::layer_count).product();
+    if count > MAX_JAMMING_CELLS {
+        return error(format!(
+            "a jamming puzzle has at most {MAX_JAMMING_CELLS} cells, not {count}"
+        ));
+    }
+    let inside = |vertices: &[Vec3], region: &crate::definition::Region| {
+        vertices.iter().all(|&v| {
+            region
+                .bounds
+                .iter()
+                .all(|b| b.signed_distance(v) <= POINT_TOLERANCE)
+        })
+    };
+    let regions = &definition.regions;
+    let mut used = vec![false; regions.len()];
+    let mut cells: Vec<(Vec<usize>, CellPlanes)> = Vec::new();
+    for index in 0..count {
+        let mut rest = index;
+        let layers: Vec<usize> = axes
+            .iter()
+            .map(|a| {
+                let layer = rest % a.layer_count();
+                rest /= a.layer_count();
+                layer
+            })
+            .collect();
+        let mut planes = solid.clone();
+        for (axis, &layer) in axes.iter().zip(&layers) {
+            planes.extend(slab_planes(axis, layer).map(|p| (p, None)));
+        }
+        let vertices = cell_vertices(&planes);
+        if vertices.is_empty() {
+            continue;
+        }
+        if let Some(r) = regions.iter().position(|r| inside(&vertices, r)) {
+            used[r] = true;
+            continue;
+        }
+        let centre = mean(&vertices);
+        if regions.iter().any(|r| {
+            r.bounds
+                .iter()
+                .all(|b| b.signed_distance(centre) < -POINT_TOLERANCE)
+        }) {
+            return error("a region must be made of whole cells of the turning cuts");
+        }
+        cells.push((layers, planes));
+    }
+    for (r, region) in regions.iter().enumerate() {
+        if !used[r] {
+            return error(format!("region {r} holds no whole cell"));
+        }
+        let mut whole = solid.clone();
+        whole.extend(region.bounds.iter().map(|&b| (b, None)));
+        let mut parts = vec![whole];
+        for cut in &region.cuts {
+            let mut next = Vec::with_capacity(parts.len() * 2);
+            for part in parts {
+                let vertices = cell_vertices(&part);
+                let above = vertices
+                    .iter()
+                    .any(|&v| cut.signed_distance(v) > POINT_TOLERANCE);
+                let below = vertices
+                    .iter()
+                    .any(|&v| cut.signed_distance(v) < -POINT_TOLERANCE);
+                if above && below {
+                    let mut lower = part.clone();
+                    lower.push((*cut, None));
+                    let mut upper = part;
+                    upper.push((Plane::new(-cut.normal, -cut.offset), None));
+                    next.push(lower);
+                    next.push(upper);
+                } else {
+                    next.push(part);
+                }
+            }
+            parts = next;
+        }
+        for part in parts {
+            let vertices = cell_vertices(&part);
+            if vertices.is_empty() {
+                continue;
+            }
+            let centre = mean(&vertices);
+            let layers = axes.iter().map(|a| layer_at(a, centre)).collect();
+            cells.push((layers, part));
+        }
+    }
+
+    let mut stickers = Vec::new();
+    let mut pieces: Vec<Piece> = Vec::with_capacity(cells.len());
+    for (layers, planes) in cells {
+        let id = pieces.len();
+        let mut cell = Vec::new();
+        let mut list = Vec::new();
+        for (plane, polygon, face) in cell_polygons(&planes) {
+            let sticker = face.map(|face| {
+                let centroid = polygon.centroid();
+                let first = frame_vertex(&polygon, faces[face].normal);
+                let tangent = (polygon.vertices[first] - centroid).normalized();
+                stickers.push(Sticker {
+                    face,
+                    piece: id,
+                    polygon: polygon.clone(),
+                    centroid,
+                    normal: faces[face].normal,
+                    tangent,
+                });
+                list.push(stickers.len() - 1);
+                stickers.len() - 1
+            });
+            cell.push(CellFace {
+                plane,
+                polygon,
+                sticker,
+            });
+        }
+        order_stickers(&mut list, &stickers)?;
+        pieces.push(Piece {
+            stickers: list,
+            layers,
+            orbit: 0,
+            index_in_orbit: id,
+            cell,
+        });
+    }
+
+    let jamming = Jamming::new(&axes, &pieces, &stickers, &faces)?;
+    Ok(CompiledPuzzle {
+        name: definition.name.clone(),
+        rotations: vec![Permutation::identity(stickers.len())],
+        faces,
+        stickers,
+        pieces,
+        orbits: Vec::new(),
+        axes,
+        moves: Vec::new(),
+        reference_piece: 0,
+        notation: definition.notation.clone(),
+        scramble_length: definition.scramble_length,
+        scramble_blocks: definition.scramble_blocks,
+        jamming: Some(jamming),
+    })
+}
+
+/// Each bounding plane's face of a cell: a big square in the plane clipped by all the others.
+/// Planes that do not touch the cell are left out.
+fn cell_polygons(planes: &[(Plane, Option<usize>)]) -> Vec<(Plane, Polygon, Option<usize>)> {
+    let mut out = Vec::new();
+    for (i, &(plane, face)) in planes.iter().enumerate() {
+        let mut polygon = Polygon::square_in(&plane, FACE_SEED_HALF_SIZE);
+        for (j, (other, _)) in planes.iter().enumerate() {
+            if i != j {
+                polygon = polygon.clip(other);
+            }
+        }
+        if !polygon.is_empty() {
+            out.push((plane, polygon.deduplicated(), face));
+        }
+    }
+    out
+}
+
+/// A cell's vertices, each once; none when the planes leave no solid.
+fn cell_vertices(planes: &[(Plane, Option<usize>)]) -> Vec<Vec3> {
+    let polygons = cell_polygons(planes);
+    if polygons.len() < 4 {
+        return Vec::new();
+    }
+    let mut vertices: Vec<Vec3> = Vec::new();
+    for (_, polygon, _) in &polygons {
+        for &v in &polygon.vertices {
+            if !vertices.iter().any(|w| w.close_to(v)) {
+                vertices.push(v);
+            }
+        }
+    }
+    vertices
+}
+
+fn mean(points: &[Vec3]) -> Vec3 {
+    points.iter().fold(Vec3::default(), |acc, &p| acc + p) * (1.0 / points.len() as f64)
+}
+
+/// The layer of `axis` that holds `point`.
+fn layer_at(axis: &Axis, point: Vec3) -> usize {
+    let along = point.dot(axis.direction);
+    axis.cuts.iter().take_while(|&&c| along < c).count()
 }
 
 fn compile_axes(definition: &PuzzleDefinition) -> Result<Vec<Axis>, CompileError> {
@@ -490,7 +727,23 @@ fn piece_cell(
     piece_stickers: &[usize],
     stickers: &[Sticker],
 ) -> Result<Vec<CellFace>, CompileError> {
-    let mut planes: Vec<(Plane, Option<usize>)> = definition
+    let cell = cell_faces(definition, axes, layers, piece_stickers, stickers)?;
+    if cell.len() < 4 {
+        return error("a piece's cell is not a solid");
+    }
+    Ok(cell)
+}
+
+/// The faces of the cell at `layers`, as [`piece_cell`] describes; fewer than four when the
+/// layers do not meet inside the solid.
+fn cell_faces(
+    definition: &PuzzleDefinition,
+    axes: &[Axis],
+    layers: &[usize],
+    piece_stickers: &[usize],
+    stickers: &[Sticker],
+) -> Result<Vec<CellFace>, CompileError> {
+    let mut planes: CellPlanes = definition
         .faces
         .iter()
         .enumerate()
@@ -500,16 +753,7 @@ fn piece_cell(
         planes.extend(slab_planes(axis, layer).map(|p| (p, None)));
     }
     let mut cell = Vec::new();
-    for (i, &(plane, face)) in planes.iter().enumerate() {
-        let mut polygon = Polygon::square_in(&plane, FACE_SEED_HALF_SIZE);
-        for (j, (other, _)) in planes.iter().enumerate() {
-            if i != j {
-                polygon = polygon.clip(other);
-            }
-        }
-        if polygon.is_empty() {
-            continue;
-        }
+    for (plane, polygon, face) in cell_polygons(&planes) {
         let sticker = match face {
             None => None,
             Some(face) => Some(
@@ -527,12 +771,9 @@ fn piece_cell(
         };
         cell.push(CellFace {
             plane,
-            polygon: polygon.deduplicated(),
+            polygon,
             sticker,
         });
-    }
-    if cell.len() < 4 {
-        return error("a piece's cell is not a solid");
     }
     Ok(cell)
 }

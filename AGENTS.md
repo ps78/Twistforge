@@ -18,9 +18,13 @@ layers) and the Megaminx at 3, 5, 7, 9 (commutators) through engine, bridges, re
 page, each size's count checked against a published formula ([docs/m4-plan.md](docs/m4-plan.md));
 then the octahedra and icosahedra, each turned by faces and by vertices, counts checked against
 closed formulas derived orbit by orbit, all solved by commutators (the icosahedra with 3-cycles
-that are pure relative to an order of their orbits).
-What is left of M3 is **true N×N reduction**. What is left of M4 is the cuboids, bandaged cubes and
-the even Megaminx sizes (Kilominx, Master Kilominx), which need axes other than face axes; see
+that are pure relative to an order of their orbits); then the shape-shifting cuboids (2 to 10
+per side, 2026-11-08), whose pieces carry their own pose and whose turns can be blocked
+(`engine/core/src/jam.rs`, "jamming" puzzles), and the cube-shaped cuboids with squashed layers
+(3×3×9, 3×3×9 II, 3×3×5), all played but not yet solved.
+What is left of M3 is **true N×N reduction**. What is left of M4 is a solver for the shape-shifting
+cuboids, building any cube-shaped cuboid in the app, bandaged cubes and the even Megaminx sizes
+(Kilominx, Master Kilominx), which need axes other than face axes; see
 [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
 Do not settle one silently. Record the outcome in [docs/decisions.md](docs/decisions.md).
 
@@ -39,7 +43,8 @@ Each toolchain's folder README has its commands: [engine/](engine/README.md),
   visible. Never compare against a single hard-coded solved state.
 - **Camera images never leave the device.**
 - **The group-order tests are the compiler's oracle.** A change to the geometry compiler is not
-  done until they pass for every family.
+  done until they pass for every family. A shape-shifting puzzle is not a group; its oracle is the
+  cube (`core/tests/cuboids.rs`).
 - **Every solver's answer is checked by look** (`solve/mod.rs`) before it is returned. A new
   solver plugs in behind that check and falls back to the commutator solver, never around it.
 

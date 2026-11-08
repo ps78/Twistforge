@@ -1,0 +1,631 @@
+//! The shape-shifting cuboids through the engine: shape, poses, blocked turns, the solved check
+//! and scrambles.
+//!
+//! A jamming puzzle has no group order to check the compiler against. The oracle instead is
+//! the cube: a cuboid with three equal sides never changes shape, so turned by the pose model it
+//! must show exactly what the cube of that size, turned by its layer moves, shows, sticker for
+//! sticker. The rest are properties that follow from the geometry by hand: which turns a quarter
+//! turn of a 2×3×4's `R` blocks, that half turns and square faces never block, and that a whole
+//! cuboid turned over still looks solved.
+
+use std::collections::HashMap;
+
+use twistforge_core::appearance::Appearance;
+use twistforge_core::compile::{CompiledPuzzle, compile};
+use twistforge_core::cube::cube;
+use twistforge_core::cuboid::{CubeShaped, MAX_CUBOID_SIDE, MIN_CUBOID_SIDE, cube_shaped, cuboid};
+use twistforge_core::geometry::Vec3;
+use twistforge_core::jam::{self, PoseState};
+use twistforge_core::notation::{self, Turn};
+use twistforge_core::protocol::{JobEvent, run_job_json};
+use twistforge_core::rng::Rng;
+use twistforge_core::state::State;
+
+fn shifting(x: u32, y: u32, z: u32) -> CompiledPuzzle {
+    compile(&cuboid(x, y, z).unwrap()).unwrap()
+}
+
+fn moves(p: &CompiledPuzzle, text: &str) -> Vec<notation::Move> {
+    notation::parse(p, text).unwrap()
+}
+
+/// The state `text` reaches from solved, or the index of the first blocked move.
+fn after(p: &CompiledPuzzle, text: &str) -> Result<PoseState, usize> {
+    let mut state = PoseState::solved(p);
+    jam::apply_moves(p, &mut state, &moves(p, text)).map_err(|(i, _)| i)?;
+    Ok(state)
+}
+
+fn turned(m: &[[f64; 3]; 3], v: Vec3) -> Vec3 {
+    Vec3::new(
+        m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z,
+        m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z,
+        m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z,
+    )
+}
+
+fn key(v: Vec3) -> [i64; 3] {
+    [v.x, v.y, v.z].map(|c| (c * 1e4).round() as i64)
+}
+
+#[test]
+fn every_size_compiles_with_a_piece_per_cube() {
+    for x in MIN_CUBOID_SIDE..=MAX_CUBOID_SIDE {
+        for y in MIN_CUBOID_SIDE..=MAX_CUBOID_SIDE {
+            for z in [MIN_CUBOID_SIDE, 3, 7, MAX_CUBOID_SIDE] {
+                let p = shifting(x, y, z);
+                assert_eq!(p.name, format!("{x}×{y}×{z}"));
+                assert_eq!(p.pieces.len() as u32, x * y * z, "{}", p.name);
+                assert_eq!(p.stickers.len() as u32, 2 * (x * y + y * z + z * x));
+                let inside = p.pieces.iter().filter(|q| q.stickers.is_empty()).count();
+                let core = (x - 2) * (y - 2) * (z - 2);
+                assert_eq!(inside as u32, core, "{}", p.name);
+                let s = p.jamming.as_ref().unwrap();
+                assert_eq!(s.poses.len(), 24, "the rotations of a cube");
+                assert!(p.moves.is_empty() && p.orbits.is_empty());
+                assert_eq!(
+                    p.axes
+                        .iter()
+                        .map(|a| a.layer_count() as u32)
+                        .collect::<Vec<_>>(),
+                    [x, y, z]
+                );
+            }
+        }
+    }
+    assert!(cuboid(1, 3, 3).is_err() && cuboid(3, 11, 3).is_err());
+}
+
+#[test]
+fn a_cuboid_with_equal_sides_shows_what_the_cube_shows() {
+    let mut rng = Rng::new(7);
+    for n in 2..=6 {
+        let block = shifting(n, n, n);
+        let solid = compile(&cube(n).unwrap()).unwrap();
+        let poses = &block.jamming.as_ref().unwrap().poses;
+        let appearance = Appearance::plain(&solid);
+        let position_of: HashMap<[i64; 3], usize> = solid
+            .stickers
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (key(s.centroid), i))
+            .collect();
+        for round in 0..20 {
+            let sequence: Vec<_> = (0..30)
+                .map(|_| {
+                    let axis = rng.below(3);
+                    let a = rng.below(n as usize);
+                    let b = rng.below(n as usize);
+                    Turn {
+                        axis,
+                        layers: a.min(b)..=a.max(b),
+                        amount: 1 + rng.below(3) as u32,
+                    }
+                })
+                .collect();
+            let mut pose = PoseState::solved(&block);
+            let mut state = State::solved(&solid);
+            for turn in &sequence {
+                pose.turn(&block, turn).expect("a cube never blocks");
+                state.apply_turn(&solid, turn.axis, turn.layers.clone(), turn.amount);
+            }
+            let look = state.look(&solid, &appearance);
+            for (piece, &g) in pose.poses.iter().enumerate() {
+                for &s in &block.pieces[piece].stickers {
+                    let at = turned(&poses[g as usize], block.stickers[s].centroid);
+                    let position = position_of[&key(at)];
+                    assert_eq!(
+                        look.colours[position], block.stickers[s].face as u16,
+                        "{n}×{n}×{n}, round {round}"
+                    );
+                }
+            }
+            let solved = twistforge_core::state::SolvedLooks::new(&solid, &appearance).is_solved(
+                &state,
+                &solid,
+                &appearance,
+            );
+            assert_eq!(pose.is_solved(&block), solved, "{n}×{n}×{n}, round {round}");
+        }
+    }
+}
+
+#[test]
+fn a_quarter_turn_of_a_two_by_three_layer_blocks_the_turns_across_it() {
+    // x = 2, y = 3, z = 4: R turns a 3×4 layer, whose sides differ in parity, so it comes out half
+    // a cube off the grid in y and z.
+    let p = shifting(2, 3, 4);
+    let r = after(&p, "R").unwrap();
+    assert!(!r.is_solved(&p));
+    for blocked in ["U", "D", "E", "F", "B", "S", "Uw", "Fw"] {
+        assert_eq!(after(&p, &format!("R {blocked}")), Err(1), "R {blocked}");
+    }
+    for free in ["R", "R'", "R2", "L", "L'", "x", "y", "z2"] {
+        assert!(after(&p, &format!("R {free}")).is_ok(), "R {free}");
+    }
+    assert!(after(&p, "R R'").unwrap().is_solved(&p));
+    assert_eq!(after(&p, "R R'").unwrap(), PoseState::solved(&p));
+}
+
+#[test]
+fn sides_of_one_parity_never_lie_across_a_cut() {
+    // When every side is even (or every side odd), every piece's centre lies on one grid, which
+    // every rotation about the centre keeps, and the cuts lie between its points: no piece ever
+    // lies across a cut. A 2×2×4 turned by R stands its 2×4 layer up, and U still turns.
+    let p = shifting(2, 2, 4);
+    let state = after(&p, "R U F' D2 L").unwrap();
+    assert!(!state.is_solved(&p));
+    let back = notation::invert(&p, &moves(&p, "R U F' D2 L"));
+    let mut undone = state.clone();
+    jam::apply_moves(&p, &mut undone, &back).unwrap();
+    assert_eq!(undone, PoseState::solved(&p));
+    let mut rng = Rng::new(3);
+    for (x, y, z) in [(2, 2, 4), (2, 4, 6), (3, 5, 3), (3, 5, 9)] {
+        let p = shifting(x, y, z);
+        let mut state = PoseState::solved(&p);
+        for _ in 0..300 {
+            let turn = random_turn(&p, &mut rng);
+            state
+                .turn_pieces(&p, &turn)
+                .expect("one parity never lies across a cut");
+            // It can still be refused for leaving pieces hanging; then nothing changes.
+            let before = state.clone();
+            if state.turn(&p, &turn).is_err() {
+                assert_eq!(state, before);
+            }
+            assert!(state.holds_together(&p), "{}", p.name);
+        }
+    }
+}
+
+/// Any block of layers on any axis, by any amount.
+fn random_turn(p: &CompiledPuzzle, rng: &mut Rng) -> Turn {
+    let axis = rng.below(3);
+    let n = p.axes[axis].layer_count();
+    let (a, b) = (rng.below(n), rng.below(n));
+    Turn {
+        axis,
+        layers: a.min(b)..=a.max(b),
+        amount: 1 + rng.below(3) as u32,
+    }
+}
+
+#[test]
+fn no_turn_leaves_pieces_hanging_free() {
+    // The owner's 2×2×6 scrambled to pieces floating in the air: a block that holds only part of
+    // a layer's section swings round the centre and came to rest touching nothing. Every turn
+    // that would do that is refused now; random turns would have made it often.
+    let mut rng = Rng::new(26);
+    for (x, y, z) in [(2, 2, 6), (2, 2, 4), (2, 3, 4), (3, 3, 5), (2, 4, 10)] {
+        let p = shifting(x, y, z);
+        let mut state = PoseState::solved(&p);
+        let mut refused = 0;
+        for _ in 0..1000 {
+            let turn = random_turn(&p, &mut rng);
+            match state.turn(&p, &turn) {
+                Ok(()) => assert!(state.holds_together(&p), "{}", p.name),
+                Err(blocked) => refused += usize::from(blocked.apart),
+            }
+        }
+        if (x, y, z) == (2, 2, 6) {
+            assert!(refused > 0, "the 2×2×6 never even tried to fall apart");
+        }
+        for seed in 0..5 {
+            let mut scrambled = PoseState::solved(&p);
+            for m in jam::scramble(&p, seed, p.scramble_length) {
+                scrambled
+                    .turn(&p, &m.turn(&p))
+                    .expect("scramble moves are possible");
+                assert!(scrambled.holds_together(&p), "{}, seed {seed}", p.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn half_turns_and_square_faces_never_block_and_keep_the_shape() {
+    let mut rng = Rng::new(11);
+    for (x, y, z) in [(2, 3, 4), (3, 3, 5), (2, 2, 7), (4, 5, 6), (3, 10, 3)] {
+        let p = shifting(x, y, z);
+        let mut state = PoseState::solved(&p);
+        for _ in 0..200 {
+            let axis = rng.below(3);
+            let n = p.axes[axis].layer_count();
+            let (a, b) = (rng.below(n), rng.below(n));
+            let sides: Vec<u32> = [x, y, z]
+                .iter()
+                .enumerate()
+                .filter(|&(i, _)| i != axis)
+                .map(|(_, &s)| s)
+                .collect();
+            let amount = if sides[0] == sides[1] {
+                1 + rng.below(3) as u32
+            } else {
+                2
+            };
+            let turn = Turn {
+                axis,
+                layers: a.min(b)..=a.max(b),
+                amount,
+            };
+            state.turn(&p, &turn).expect("a shape-keeping turn");
+        }
+        // Every piece where a cube of the block is: the outline is the cuboid's.
+        let s = p.jamming.as_ref().unwrap();
+        for (piece, &g) in state.poses.iter().enumerate() {
+            for axis in 0..3 {
+                let (low, high) = s.extent(piece, g, axis);
+                assert!(
+                    -1.0 - 1e-9 <= low && high <= 1.0 + 1e-9,
+                    "{}: piece {piece} reaches {low}..{high}",
+                    p.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_whole_cuboid_turned_over_looks_solved() {
+    let p = shifting(2, 3, 4);
+    for text in ["x", "y", "z", "x2 y'", "R L'", "U D' E'"] {
+        assert!(after(&p, text).unwrap().is_solved(&p), "{text}");
+    }
+    for text in ["R", "U", "R2", "E2", "R L"] {
+        assert!(!after(&p, text).unwrap().is_solved(&p), "{text}");
+    }
+}
+
+/// The pose whose matrix is `m`.
+fn pose_of(p: &CompiledPuzzle, m: [[f64; 3]; 3]) -> u8 {
+    let poses = &p.jamming.as_ref().unwrap().poses;
+    poses
+        .iter()
+        .position(|q| {
+            q.iter()
+                .flatten()
+                .zip(m.iter().flatten())
+                .all(|(a, b)| (a - b).abs() < 1e-9)
+        })
+        .unwrap() as u8
+}
+
+/// The piece whose home centre is nearest `at` (in the compiled puzzle's units).
+fn piece_at(p: &CompiledPuzzle, at: Vec3) -> usize {
+    let centre = |piece: usize| {
+        let vertices: Vec<Vec3> = p.pieces[piece]
+            .cell
+            .iter()
+            .flat_map(|f| f.polygon.vertices.iter().copied())
+            .collect();
+        let sum = vertices.iter().fold(Vec3::default(), |acc, &v| acc + v);
+        sum * (1.0 / vertices.len() as f64)
+    };
+    (0..p.pieces.len())
+        .min_by(|&a, &b| centre(a).distance(at).total_cmp(&centre(b).distance(at)))
+        .unwrap()
+}
+
+#[test]
+fn centres_turned_in_place_still_look_solved() {
+    // A 3×3×5's F face is square (3×3). Its centre spun by a half turn about z, everything else
+    // home, looks solved; a corner turned the same way does not.
+    let p = shifting(3, 3, 5);
+    let unit = 2.0 / 5.0;
+    let half_turn_about_z = pose_of(&p, [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]]);
+    let centre = piece_at(&p, Vec3::new(0.0, 0.0, 2.0 * unit));
+    assert_eq!(p.pieces[centre].stickers.len(), 1);
+    let mut state = PoseState::solved(&p);
+    state.poses[centre] = half_turn_about_z;
+    assert!(state.is_solved(&p));
+    // The same pose on the front-right-up corner carries it to the front-left-down corner.
+    let corner = piece_at(&p, Vec3::new(unit, unit, 2.0 * unit));
+    let mut state = PoseState::solved(&p);
+    state.poses[corner] = half_turn_about_z;
+    let other = piece_at(&p, Vec3::new(-unit, -unit, 2.0 * unit));
+    state.poses[other] = half_turn_about_z;
+    assert!(!state.is_solved(&p));
+}
+
+#[test]
+fn a_layer_off_the_centre_turns_about_the_centre() {
+    // After U on a 2×3×4 (a 2×4 layer stood on end, still on the grid), F turns only the lower two
+    // rows: a 2×2 layer centred half a cube below the middle. Turned about the centre, it lands
+    // half a cube to the side, across R's cut.
+    let p = shifting(2, 3, 4);
+    assert!(after(&p, "U F'").is_ok());
+    assert_eq!(after(&p, "U F' R"), Err(2));
+    assert_eq!(after(&p, "U F R"), Err(2));
+    assert!(after(&p, "U F2 R").is_ok());
+}
+
+#[test]
+fn pieces_inside_can_come_to_the_surface() {
+    // A 3×3×7's middle slice turned by a quarter stands its 3×7 section 7 high: the two ends of
+    // the hidden column of five inside reach past the slices beside it, where nothing covers them.
+    let p = shifting(3, 3, 7);
+    let state = after(&p, "M").unwrap();
+    let s = p.jamming.as_ref().unwrap();
+    let unit = 2.0 / 7.0;
+    let centre_of = |piece: usize| {
+        let reach: Vec<(f64, f64)> = (0..3)
+            .map(|a| s.extent(piece, state.poses[piece], a))
+            .collect();
+        Vec3::new(
+            (reach[0].0 + reach[0].1) / 2.0,
+            (reach[1].0 + reach[1].1) / 2.0,
+            (reach[2].0 + reach[2].1) / 2.0,
+        )
+    };
+    let occupied: Vec<Vec3> = (0..p.pieces.len()).map(centre_of).collect();
+    let exposed = (0..p.pieces.len())
+        .filter(|&piece| p.pieces[piece].stickers.is_empty())
+        .filter(|&piece| {
+            let c = occupied[piece];
+            [
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+            ]
+            .into_iter()
+            .flat_map(|d| [d, -d])
+            .any(|d| {
+                let neighbour = c + d * unit;
+                !occupied.iter().any(|&o| o.close_to(neighbour))
+            })
+        })
+        .count();
+    assert_eq!(exposed, 2);
+}
+
+#[test]
+fn scrambles_are_reproducible_possible_and_unsolved() {
+    for (x, y, z) in [(2, 3, 4), (2, 2, 4), (3, 3, 5), (5, 7, 2), (10, 10, 9)] {
+        let p = shifting(x, y, z);
+        let a = jam::scramble(&p, 42, p.scramble_length);
+        assert_eq!(a, jam::scramble(&p, 42, p.scramble_length));
+        assert_eq!(a.len() as u32, p.scramble_length, "{}", p.name);
+        let mut state = PoseState::solved(&p);
+        jam::apply_moves(&p, &mut state, &a).expect("every scramble move is possible");
+        assert!(!state.is_solved(&p), "{}", p.name);
+        // An axis comes twice in a row only where nothing else could turn.
+        let (mut walk, mut repeats) = (PoseState::solved(&p), 0);
+        for pair in a.windows(2) {
+            walk.turn(&p, &pair[0].turn(&p)).unwrap();
+            if pair[0].axis(&p) == pair[1].axis(&p) {
+                repeats += 1;
+                let other_axes_blocked =
+                    (0..3).filter(|&axis| axis != pair[0].axis(&p)).all(|axis| {
+                        let n = p.axes[axis].layer_count();
+                        // Every block a scramble draws: up to half the layers, from either end.
+                        let blocks = (1..=n / 2).flat_map(|d| [0..=d - 1, n - d..=n - 1]);
+                        blocks.into_iter().all(|layers| {
+                            walk.turn_pieces(
+                                &p,
+                                &Turn {
+                                    axis,
+                                    layers,
+                                    amount: 1,
+                                },
+                            )
+                            .is_err()
+                        })
+                    });
+                assert!(
+                    other_axes_blocked,
+                    "{}: {}",
+                    p.name,
+                    notation::format(&p, pair)
+                );
+            }
+        }
+        if x % 2 == y % 2 && y % 2 == z % 2 {
+            assert_eq!(repeats, 0, "{}", p.name);
+        }
+        let text = notation::format(&p, &a);
+        assert_eq!(notation::parse(&p, &text).unwrap(), a, "{text}");
+    }
+}
+
+#[test]
+fn the_protocol_names_blocked_moves_and_offers_no_count_or_solver() {
+    let event = |json: &str| run_job_json(json, |_| std::ops::ControlFlow::Continue(()));
+    let puzzle = r#""puzzle":{"family":"cuboid","size":[2,3,4]}"#;
+    match event(&format!(r#"{{"kind":"compile",{puzzle}}}"#)) {
+        JobEvent::Done { result } => {
+            let json = serde_json::to_value(&result).unwrap();
+            assert_eq!(json["jamming"]["poses"].as_array().unwrap().len(), 24);
+            assert_eq!(json["pieces"].as_array().unwrap().len(), 24);
+            assert!(json["moves"].as_array().unwrap().is_empty());
+        }
+        other => panic!("{other:?}"),
+    }
+    match event(&format!(r#"{{"kind":"algorithm",{puzzle},"moves":"R x"}}"#)) {
+        JobEvent::Done { result } => {
+            let json = serde_json::to_value(&result).unwrap();
+            assert_eq!(json["solved"], false);
+            assert_eq!(json["poses"].as_array().unwrap().len(), 24);
+        }
+        other => panic!("{other:?}"),
+    }
+    match event(&format!(r#"{{"kind":"algorithm",{puzzle},"moves":"R U"}}"#)) {
+        JobEvent::Failed { message } => {
+            assert_eq!(
+                message,
+                "move 2 (U) is blocked: a piece lies across its cut"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    // Where the moves start matters: R F alone is blocked (above), but after an R it is R2 F.
+    let from = r#""from":[{"axis":0,"layers":[0,0],"amount":1}]"#;
+    match event(&format!(
+        r#"{{"kind":"algorithm",{puzzle},{from},"moves":"R F"}}"#
+    )) {
+        JobEvent::Done { result } => {
+            let json = serde_json::to_value(&result).unwrap();
+            assert_eq!(json["moves"], "R F");
+            assert_eq!(json["turns"].as_array().unwrap().len(), 2);
+            assert_eq!(json["solved"], false);
+        }
+        other => panic!("{other:?}"),
+    }
+    for kind in ["countStates", "solve"] {
+        assert!(matches!(
+            event(&format!(r#"{{"kind":"{kind}",{puzzle}}}"#)),
+            JobEvent::Failed { .. }
+        ));
+    }
+    match event(&format!(r#"{{"kind":"scramble",{puzzle},"seed":5}}"#)) {
+        JobEvent::Done { result } => {
+            let json = serde_json::to_value(&result).unwrap();
+            assert_eq!(json["randomState"], false);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+fn shaped(model: CubeShaped) -> CompiledPuzzle {
+    compile(&cube_shaped(model)).unwrap()
+}
+
+const MODELS: [CubeShaped; 3] = [
+    CubeShaped::ThreeByThreeByNine,
+    CubeShaped::ThreeByThreeByNineII,
+    CubeShaped::ThreeByThreeByFive,
+];
+
+#[test]
+fn the_cube_shaped_cuboids_have_their_pieces() {
+    // (pieces, stickers, pieces inside, stickers on U)
+    // The II's top and bottom centre columns are strips that reach the face: only the middle
+    // third's three are hidden.
+    let expected = [(81, 126, 7, 9), (81, 130, 3, 11), (45, 78, 3, 9)];
+    for (model, (pieces, stickers, inside, on_u)) in MODELS.into_iter().zip(expected) {
+        let p = shaped(model);
+        assert_eq!(p.pieces.len(), pieces, "{}", p.name);
+        assert_eq!(p.stickers.len(), stickers, "{}", p.name);
+        let hidden = p.pieces.iter().filter(|q| q.stickers.is_empty()).count();
+        assert_eq!(hidden, inside, "{}", p.name);
+        let u = p
+            .stickers
+            .iter()
+            .filter(|s| p.faces[s.face].name == "U")
+            .count();
+        assert_eq!(u, on_u, "{}", p.name);
+    }
+}
+
+#[test]
+fn the_cube_shaped_cuboids_turn_their_regular_layers_always() {
+    // As the owner describes the real puzzles: the outline never changes, and every turn of the
+    // regular layers (the sides, and the thin slices a third at a time) is always possible.
+    for model in MODELS {
+        let p = shaped(model);
+        let n = p.axes[1].layer_count();
+        let thirds: Vec<std::ops::RangeInclusive<usize>> = if n == 9 {
+            vec![0..=2, 3..=5, 6..=8, 0..=5, 3..=8]
+        } else {
+            vec![0..=1, 2..=2, 3..=4, 0..=2, 2..=4]
+        };
+        let mut rng = Rng::new(17);
+        let mut state = PoseState::solved(&p);
+        for _ in 0..400 {
+            let axis = rng.below(3);
+            let layers = if axis == 1 {
+                thirds[rng.below(thirds.len())].clone()
+            } else {
+                let layer = rng.below(3);
+                layer..=layer
+            };
+            let turn = Turn {
+                axis,
+                layers,
+                amount: 1 + rng.below(3) as u32,
+            };
+            state.turn(&p, &turn).expect("a regular layer always turns");
+        }
+        let s = p.jamming.as_ref().unwrap();
+        for (piece, &g) in state.poses.iter().enumerate() {
+            for axis in 0..3 {
+                let (low, high) = s.extent(piece, g, axis);
+                assert!(-1.0 - 1e-9 <= low && high <= 1.0 + 1e-9, "{}", p.name);
+            }
+        }
+        let scramble = jam::scramble(&p, 3, p.scramble_length);
+        let mut scrambled = PoseState::solved(&p);
+        jam::apply_moves(&p, &mut scrambled, &scramble).unwrap();
+        assert!(!scrambled.is_solved(&p), "{}", p.name);
+    }
+}
+
+#[test]
+fn the_cube_shaped_cuboids_block_their_thin_slices_once_scrambled() {
+    for model in [
+        CubeShaped::ThreeByThreeByNine,
+        CubeShaped::ThreeByThreeByNineII,
+    ] {
+        let p = shaped(model);
+        // Solved, or after turns of U and D blocks and half turns of the sides, every slice is
+        // in line.
+        assert!(
+            after(&p, "U 2U' 3U2 Dw R2 F2 4Uw' L2").is_ok(),
+            "{}",
+            p.name
+        );
+        // A quarter turn of a side stands its thin slices upright, three regular thirds high:
+        // every turn that cuts a third apart is blocked, every one along the thirds is not.
+        for blocked in ["U", "2U", "Uw", "4Uw", "D", "E"] {
+            assert_eq!(
+                after(&p, &format!("R {blocked}")),
+                Err(1),
+                "{}: R {blocked}",
+                p.name
+            );
+        }
+        for free in ["3Uw", "6Uw", "3Dw", "F", "B'", "L", "M", "S2", "y"] {
+            assert!(
+                after(&p, &format!("R {free}")).is_ok(),
+                "{}: R {free}",
+                p.name
+            );
+        }
+        assert!(after(&p, "R F R' F' U").is_err(), "{}", p.name);
+        assert!(after(&p, "R F F' R' U").is_ok(), "{}", p.name);
+    }
+    let p = shaped(CubeShaped::ThreeByThreeByFive);
+    assert_eq!(after(&p, "R U"), Err(1));
+    assert!(after(&p, "R Uw").is_ok());
+}
+
+#[test]
+fn the_thin_top_layers_of_the_three_by_three_by_nine_ii_turn_round_its_centre() {
+    let p = shaped(CubeShaped::ThreeByThreeByNineII);
+    let strips: Vec<usize> = (0..p.pieces.len())
+        .filter(|&q| {
+            let s = &p.pieces[q].stickers;
+            s.len() == 1
+                && p.faces[p.stickers[s[0]].face].name == "U"
+                && p.pieces[q].cell.len() == 6
+                && p.stickers[s[0]].polygon.area() < 0.2
+        })
+        .collect();
+    assert_eq!(strips.len(), 3, "the white centre is three strips");
+    // Each strip is as tall as three thin layers, so it lies across the cuts of U, 2U and Uw;
+    // together they make a column round the axis, and the thin layers turn round them.
+    for text in ["U", "2U'", "Uw2", "U 2U' 3U"] {
+        let state = after(&p, text).unwrap_or_else(|i| panic!("{text}: move {i} blocked"));
+        for &q in &strips {
+            assert_eq!(state.poses[q], 0, "{text}: the strips stay");
+        }
+        assert!(!state.is_solved(&p), "{text}");
+    }
+    assert!(after(&p, "U U U U").unwrap().is_solved(&p));
+    // The whole top third turns the strips with it, and then they still look solved after y.
+    let turned = after(&p, "3Uw").unwrap();
+    assert!(strips.iter().all(|&q| turned.poses[q] != 0));
+    assert!(after(&p, "3Uw 6Dw'").unwrap().is_solved(&p));
+    // After M the whole middle slice of the top third stands upright, which is no column round
+    // the axis: the thin top layers are blocked, as on the plain 3×3×9.
+    assert_eq!(after(&p, "M U"), Err(1));
+}

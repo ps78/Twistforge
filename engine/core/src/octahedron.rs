@@ -147,6 +147,8 @@ pub fn face_octahedron(n: u32) -> Result<PuzzleDefinition, String> {
         // About ten random turns per layer: the FTO is commonly scrambled with 30 or so.
         scramble_length: 10 * n + 5,
         scramble_blocks: ScrambleBlocks::EitherEnd,
+        jamming: false,
+        regions: Vec::new(),
     })
 }
 
@@ -237,6 +239,8 @@ pub fn vertex_octahedron(n: u32) -> Result<PuzzleDefinition, String> {
         // The cube's random-move lengths for the same mechanism.
         scramble_length: if n == 3 { 25 } else { 20 * (n - 2) },
         scramble_blocks: ScrambleBlocks::EitherEnd,
+        jamming: false,
+        regions: Vec::new(),
     })
 }
 

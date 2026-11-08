@@ -124,5 +124,7 @@ pub fn pyraminx(n: u32) -> Result<PuzzleDefinition, String> {
         notation,
         scramble_length: scramble_length(n),
         scramble_blocks: ScrambleBlocks::FromTip,
+        jamming: false,
+        regions: Vec::new(),
     })
 }
