@@ -6,12 +6,13 @@
 // history. Every move is a turn here, so a drag, a key, a typed sequence and a solution's moves are
 // recorded the same way, and the solution player's position is read off the history.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type { CompiledPuzzle, CubeShapedModel, JobProgress, NamedMove, PuzzleSpec, SolveResult, Turn } from "@twistforge/engine";
 import { PuzzleView, type ViewStats } from "@twistforge/render";
 import { emptyHistory, invertTurn, record, redo, solutionStep, undo, type History } from "@twistforge/runtime";
 import { engine } from "../engine/session";
 import { solver } from "../engine/solver";
+import { PuzzleIcon } from "./icons";
 import { SolutionPanel, SolvingNote } from "./SolutionPanel";
 
 /** A move as the page records it: the turn, and its name once the engine has given one. */
@@ -47,8 +48,8 @@ const CUBE_SHAPED: readonly { model: CubeShapedModel; label: string; title: stri
   { model: "3x3x9-ii", label: "3×3×9 II", title: "Nine thin layers; the white and yellow centres are three upright strips each (WitEden 3×3×9 II)" },
   { model: "3x3x5", label: "3×3×5", title: "A regular middle layer; the top and bottom thirds cut once each (C4U 3×3×5)" },
 ];
-/** The cuboid's three sizes, as the picker labels them. */
-const CUBOID_AXES = ["x (L–R)", "y (D–U)", "z (B–F)"] as const;
+/** The cuboid's three sizes, as the dropdowns name them to a screen reader. */
+const CUBOID_AXES = ["left to right", "bottom to top", "back to front"] as const;
 const offered = (family: string, size: number | readonly number[]) => {
   const sizes = FAMILIES.find((f) => f.family === family)?.sizes;
   if (!sizes) return false;
@@ -460,38 +461,45 @@ export function PlayPage({ active }: { active: boolean }) {
     <main className="play" hidden={!active}>
       <div className="stage" ref={host} aria-label={puzzle ? `${puzzle.name}, drag a sticker to turn` : "Loading"} />
       <aside className="panel">
-        <div className="row families" role="group" aria-label="Puzzle">
+        <div className="families" role="group" aria-label="Puzzle">
           {FAMILIES.map((f) => (
             <button
               key={f.family}
               className={f.family === spec.family ? "primary" : undefined}
               aria-pressed={f.family === spec.family}
+              aria-label={f.label}
+              title={f.label}
               onClick={() => choose(lastSpec.current[f.family] ?? firstSpec(f.family))}
             >
-              {f.label}
+              <PuzzleIcon family={f.family} />
             </button>
           ))}
         </div>
         {spec.family === "cuboid"
-          ? CUBOID_AXES.map((label, axis) => (
-              <div key={label} className="row sizes" role="group" aria-label={`Cuboid size along ${label}`}>
-                <span className="axis-label">{label}</span>
-                {FAMILIES.find((f) => f.family === "cuboid")!.sizes.map((n) => {
-                  const size = [...spec.size] as [number, number, number];
-                  size[axis] = n;
-                  return (
-                    <button
-                      key={n}
-                      className={n === spec.size[axis] ? "primary" : undefined}
-                      aria-pressed={n === spec.size[axis]}
-                      onClick={() => choose({ family: "cuboid", size })}
+          ? (
+              <div className="row cuboid-size" role="group" aria-label="Cuboid size">
+                {CUBOID_AXES.map((label, axis) => (
+                  <Fragment key={label}>
+                    {axis > 0 && <span aria-hidden="true">×</span>}
+                    <select
+                      aria-label={`Cubes from ${label}`}
+                      value={spec.size[axis]}
+                      onChange={(e) => {
+                        const size = [...spec.size] as [number, number, number];
+                        size[axis] = Number(e.target.value);
+                        choose({ family: "cuboid", size });
+                      }}
                     >
-                      {n}
-                    </button>
-                  );
-                })}
+                      {FAMILIES.find((f) => f.family === "cuboid")!.sizes.map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                  </Fragment>
+                ))}
               </div>
-            ))
+            )
           : spec.family === "cubeShaped"
             ? (
                 <div className="row" role="group" aria-label="Cube-shaped cuboid">
@@ -524,6 +532,7 @@ export function PlayPage({ active }: { active: boolean }) {
               ))}
 
         <p className={`verdict ${solved && scrambled && history.done.length > 0 ? "ok" : ""}`} aria-live="polite">
+          {puzzle && <span className="puzzle-name">{puzzle.name} · </span>}
           {status}
         </p>
 

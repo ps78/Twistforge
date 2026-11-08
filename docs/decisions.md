@@ -700,3 +700,22 @@ a 4×4×4 and 6×6×6 cube with parts removed".
   halves; and the N×N×N's outer layers are not separate layers yet, so pieces that stick out from
   a face cannot be turned on their own.
 
+
+## 2026-11-08 — Puzzle icons
+
+The owner asked for the Play page's puzzle buttons to become icons, to save space, and for the
+cuboid's three size rows to become dropdowns on one line without labels.
+
+- **One icon per family, all nine on one row.** Each is a small line drawing of the solid with
+  its cuts, and one turning layer tinted in the accent colour, so the face- and vertex-turning
+  octahedra and icosahedra tell themselves apart by the shape of that layer. The name is the
+  button's tooltip and accessible name, and the picked puzzle's name (the engine's) now stands
+  before its status, since the buttons no longer say it.
+- **The icons are drawn in the front end, from a few corners and planes** (`ui/apps/twistforge/src/play/icons.tsx`),
+  not from the compiled puzzle. They are pictures, not the puzzle: the picker shows every family
+  before any is compiled, and compiling nine puzzles for nine icons would cost far more than it
+  tells. Nothing in play reads them, so the rule that the front end never re-derives geometry is
+  kept where it matters. Drawn by code rather than by hand, so every one is exact and a new
+  family's icon is a few lines.
+- **The cuboid's size: three dropdowns, x × y × z,** each named for screen readers by its axis.
+  The other families keep their size buttons: one row each already.
