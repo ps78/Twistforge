@@ -5,10 +5,11 @@
 // the engine worker. It never decides anything the engine decides: names and "solved" stay there.
 // The tests replay random turns through the real WASM engine and require the same state.
 //
-// A jamming puzzle (the cuboids) has no orbits: its state is every piece's pose, a turn
-// moves whatever pieces lie in its layers at the time, and it is blocked while a piece lies across
-// one of its cuts. That is the engine's rule (engine/core/src/jam.rs), mirrored here so that a
-// drag or a key can be refused at once; the engine checks every move again.
+// A jamming puzzle (the cuboids, the bandaged cubes) has no orbits: its state is every piece's
+// pose, a turn moves whatever pieces lie in its layers at the time, and it is blocked while a
+// piece lies across one of its cuts or when it would split a group of pieces fused together. That is the engine's rule (engine/core/src/jam.rs), mirrored here so that a
+// drag or a key can be refused at once; the engine checks every move again. A drag that would
+// strand pieces beyond its block carries them along instead (`makeTurn`), as the engine does.
 
 import type { CompiledPuzzle, LayerMove, Turn } from "@twistforge/engine";
 
@@ -185,8 +186,9 @@ function blockBounds(puzzle: CompiledPuzzle, axis: number, layers: [number, numb
 
 /**
  * The pieces a turn of `amount` steps of `layers` on `axis` moves on a jamming puzzle, or `null`
- * when a piece lies across one of the block's cuts and blocks it. Pieces across the cuts that
- * make a column round the axis do not block; they stay, and the rest turns round them.
+ * when a piece lies across one of the block's cuts and blocks it, or the turn would split a group
+ * of pieces fused together. Pieces across the cuts that make a column round the axis do not
+ * block; they stay, and the rest turns round them.
  */
 function jammingPieces(puzzle: CompiledPuzzle, state: PuzzleState, axis: number, layers: [number, number], amount: number): number[] | null {
   const [top, bottom] = blockBounds(puzzle, axis, layers);
@@ -199,8 +201,22 @@ function jammingPieces(puzzle: CompiledPuzzle, state: PuzzleState, axis: number,
     if (across(low, high, top) || across(low, high, bottom)) crossing.push(piece);
     else if (high <= top + CUT_TOLERANCE && low >= bottom - CUT_TOLERANCE) moved.push(piece);
   }
-  if (crossing.length === 0) return moved;
-  return aColumn(puzzle, state, axis, amount, crossing, moved) ? moved : null;
+  if (crossing.length > 0 && !aColumn(puzzle, state, axis, amount, crossing, moved)) return null;
+  return splitsGroup(puzzle, moved) ? null : moved;
+}
+
+/**
+ * Whether `moved` takes only part of a group of pieces fused together (a bandaged puzzle): a
+ * fused group moves as one, so such a turn is blocked (`split_group` in engine/core/src/jam.rs).
+ */
+function splitsGroup(puzzle: CompiledPuzzle, moved: number[]): boolean {
+  const groups = puzzle.jamming!.bandages;
+  if (!groups || groups.length === 0) return false;
+  const inside = new Set(moved);
+  return groups.some((group) => {
+    const count = group.filter((piece) => inside.has(piece)).length;
+    return count !== 0 && count !== group.length;
+  });
 }
 
 /** The steps of a turn, `0 .. order - 1`. */
@@ -429,10 +445,31 @@ function turnedPoses(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): nu
 
 /**
  * Whether a turn cannot be made now: only ever on a jamming puzzle, with a piece across one of its
- * cuts, or when the turn would leave pieces hanging free or turn an inside face outward.
+ * cuts, or when the turn would split pieces fused together, leave pieces hanging free or turn an
+ * inside face outward.
  */
 export function isBlocked(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): boolean {
   return puzzle.jamming !== undefined && turnedPoses(puzzle, state, turn) === null;
+}
+
+/**
+ * The turn a hand makes for `turn` now, or `null` when none can be made (`PoseState::make` in
+ * engine/core/src/jam.rs). Usually `turn` itself. On a jamming puzzle, a turn refused because it
+ * would leave pieces hanging free or turn an inside face outward strands pieces beyond its block
+ * that are held only through it, and in the hand they ride along: the block is widened to the end
+ * of its axis on one side or the other, short of the whole axis, and if exactly one of the two
+ * can be made, that is the turn. A piece across a cut still blocks outright.
+ */
+export function makeTurn(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): Turn | null {
+  if (!puzzle.jamming || turnedPoses(puzzle, state, turn)) return turn;
+  if (!jammingPieces(puzzle, state, turn.axis, turn.layers, stepsOf(puzzle, turn))) return null;
+  const last = layerCount(puzzle, turn.axis) - 1;
+  const [low, high] = turn.layers;
+  if (low === 0 || high === last) return null;
+  const made = ([[0, high], [low, last]] as [number, number][])
+    .map((layers): Turn => ({ axis: turn.axis, layers, amount: turn.amount }))
+    .filter((wider) => turnedPoses(puzzle, state, wider) !== null);
+  return made.length === 1 ? made[0]! : null;
 }
 
 /**
@@ -487,7 +524,7 @@ export function applyTurn(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn
   const steps = ((turn.amount % order) + order) % order;
   if (puzzle.jamming) {
     const poses = turnedPoses(puzzle, state, turn);
-    if (!poses) throw new Error("the turn is blocked: a piece lies across its cut, it would leave pieces hanging free, or it would turn an inside face outward");
+    if (!poses) throw new Error("the turn is blocked: a piece lies across its cut, it would split pieces that are fused together, leave pieces hanging free, or turn an inside face outward");
     state.poses = poses;
     return;
   }

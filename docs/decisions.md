@@ -738,3 +738,210 @@ on each function and class that says what it is for.
 - **Two public docs linked to private items** (`REPORT_EVERY`, `jam::draw`), which breaks the
   links in the published docs and fails `cargo doc` with warnings denied. They now name the
   item in code style instead.
+
+## 2026-11-09 — A layer carries the pieces held only through it
+
+The owner's 2×2×4, shape-shifted so that one cube is left in `F`: turning the plane behind `F` was
+refused ("it would turn an inside face outward"), but on the real puzzle that turn is made and the
+cube in `F` turns with it. The rule was right about the end state (the cube's bare foot would show
+if it stayed) and wrong about the motion: the cube has nothing else to hold it, so it rides along.
+
+- **A turn refused for an inside face or for leaving pieces hanging free is made with its block
+  widened** to the end of its axis, on the side that lets it pass (`PoseState::make` in `jam.rs`,
+  `makeTurn` in the runtime). A piece across a cut still blocks outright, an outer layer is never
+  widened (the whole axis would only turn the puzzle over), and if both sides or neither pass, the
+  turn stays refused for its own reason, since a hand could not say which way it goes.
+- **Why this and not a per-piece "stuck to" relation:** it needs nothing per puzzle and follows
+  from the rules already there. Searched exhaustively near solved (2×2×4 to five turns, 3×3×5 to
+  four, 4×4×6 to three), every inner layer refused for an inside face is made this way and always
+  on exactly one side; over 100 000 random turns on five cuboids, both sides never passed. A wide
+  turn carries every piece of the outer layers, which matches the owner's puzzle where those
+  layers hold only stranded pieces; if a real puzzle ever holds a piece there by something else,
+  this is the place to refine.
+- **The move is recorded as made**: `R U 2F` comes back as `R U Fw` in the algorithm job's
+  `moves`, `turns` and `inverse`, and a drag commits the wider turn. So the move list says what
+  happened and undo turns back exactly what turned (from the state a turn reached, its own block
+  turned back is never blocked). The wire format is unchanged; only what it reports is.
+- **Scrambles keep the strict turn** (`PoseState::turn`): a wide block is a scramble candidate of
+  its own, and a scramble records exactly what it drew, so seeds still give the same scrambles.
+- **A drag carries the pieces from the start**, read for a quarter turn, so the cube in `F` turns
+  with the pointer; the release checks the amount it snapped to, and if that carries other pieces,
+  they join for the rest of the turn.
+
+## 2026-11-09 — Jamming and bandaged puzzles are to be solved through their shape graph (spike)
+
+The owner asked for a solver for the shape-shifting cuboids and for bandaged cubes, one of which
+they own: a 3×3×3 with the `UFR` corner free, one edge fused with its two centres and every other
+piece fused in pairs, turning only `U`, `F` and `R` at home. A spike measured the approach
+([m4-plan.md](m4-plan.md#spike-the-shape-graph-2026-11-09), `engine/core/examples/shape_graph.rs`).
+
+- **The approach: shape × colouring.** Which turns are legal depends only on the shape (which
+  kind of piece is where, which faces carry stickers, which pieces are fused). A solver restores
+  the shape by search in the shape graph S, then solves the colours in G\*, the group generated
+  by the loops at the home shape (Schreier's lemma over a spanning tree of S), with the existing
+  Schreier–Sims and commutator machinery. Why: it reuses the group tools, gives an exact state
+  count (|S| × |G\*|) as the oracle these puzzles lacked, and has no per-puzzle path. The design
+  table's earlier plans (half turns and square quarter turns for the cuboids, IDA\* for bandaged
+  cubes) are special cases or fallbacks of it. Evidence: the claim held on every random state
+  tried, and |S| × |G\*| matched an outright count on the 2×2×3 (13 547 520) and the bandaged
+  3×3×3.
+- **The owner's cube is small enough for an optimal table.** All 16 fusings that fit the
+  description (48 counting the three turns about the free corner) have 440 shapes up to rotation
+  and G\* of order 2 520 (even permutations of the seven corner+edge blocks): 1 108 800 states up
+  to rotation.
+- **The shape graph is small for small cuboids and large for big ones.** 2×2×3 to 3×3×4 have 1
+  to 2 187 shapes; 3×3×5, 3×4×5 and 4×4×6 grow 10–30 times a level and were stopped at the cap.
+  For those, the shape phase needs a heuristic search and G\* loops from a bounded search; not
+  measured yet.
+- **The owner's cube is fusing [6]** (`--list`), which they picked from drawings of all 16:
+  `BL+L+B BR+R DB+D DBL+DL DBR+DR DF+F DFL+FL DFR+FR UBL+UB UBR+UR UFL+UF UL+U`, `UFR` free.
+- **Still open:** how bandages
+  enter the engine. The spike fuses groups of cells outside it; the definition's `regions` are
+  convex and cannot describe an edge fused with two centres, so the engine needs fused groups of
+  cells (a list of cell sets on the definition, enforced in `jam.rs`). Not settled yet.
+
+## 2026-11-09 — Bandaged cubes in the engine; the owner's cube solved optimally
+
+Built: the owner's bandaged 3×3×3 (fusing [6] of the spike, `UFR` free) through engine, both
+bridges, runtime, renderer and Play page, with an optimal solver.
+[m4-plan.md](m4-plan.md#fifth-slice-bandaged-cubes-2026-11-09) has the details.
+
+- **Bandages are fused groups of cells, on a jamming definition** (`PuzzleDefinition::bandages`:
+  each group a list of points, one inside each fused cell). A turn that would move part of a group
+  is blocked (`Why::Fused`, "it would split pieces that are fused together"), and a hand never
+  widens its way past one (`make` treats it like a piece across a cut). Why groups of cells and not
+  regions: regions are convex and the owner's edge fused with its two centres is an L. Why not one
+  piece made of several cells: a piece's reach is a box, which for an L covers the core's cell and
+  would wrongly fill the grid that holding together and inside faces are checked on. Why the
+  jamming (pose) model, although a bandaged cube's turns are symmetries of the cube: whether a
+  turn can be made depends on the state there already, and the runtime's mirror, the refusal
+  messages and the renderer come with it. A non-jamming definition with bandages is refused.
+- **The generator** (`bandaged.rs`) writes groups as positions by face letters (`BL+L+B`). The
+  owner's cube is the model `one-free-corner` on the wire, "Bandaged 3×3×3 · one free corner" in
+  the app; to be renamed if the owner names the product.
+- **The solver is a complete distance table** (`solve/poses.rs`), not the spike's two phases:
+  the owner's cube has only 1 108 800 states up to a turn of the whole puzzle, so a breadth-first
+  search over all of them is optimal and simple. States are told apart by look and stored once per
+  orientation (turned by a *frame symmetry*, a rotation that maps the axes and cuts onto
+  themselves). Which turns are possible is asked of the full rules once per shape and reused, the
+  spike's finding that legality depends on the shape alone; every solution is made again with the
+  full rules and checked by look. The table holds exactly the spike's 1 108 800 states (a test),
+  and builds in 2.9 s natively and about 3 s in the browser, once per worker. Every block short of
+  a whole axis is one move (slice turns count one); `optimal` says so in the protocol's docs.
+  Puzzles past 3 million states are refused as too big.
+- **Solve is offered for the bandaged family only.** The engine would try any jamming puzzle,
+  but the cuboids have billions of states and would search for a while before giving up; the
+  Play page keeps Solve disabled for them, with a tooltip. Their solver remains the spike's plan.
+- **Scrambles of a bandaged cube turn slices too** (`ScrambleBlocks::EveryLayer`): often only a
+  slice and a face can turn, and a scramble of faces alone ran into dead ends after four or five
+  moves. **A jamming scramble now backs out of a dead end** (a state where only the block just
+  turned can turn): it takes the move back and tries another turn from there, remembering per
+  state which turns led nowhere, up to 200 times a scramble. Cuboid scrambles change only where
+  they used to stop early.
+- **The renderer bridges fused neighbours**: a cell from the middle of one to the middle of the
+  other, meshed like any cell and carried by the first, so a fused group shows as one block with
+  joined stickers. A drag that starts on the thin bridge counts as on that piece.
+- **The picker has ten icons on one row**; the bandaged cube's is a 3×3×3 whose top layer is
+  fused into blocks round one free corner.
+
+## 2026-11-09: The cuboid solver
+
+The owner asked for the solver to be extended to the cuboids, once the bandaged cube had been
+merged into `main`. Built on the shape-graph spike's plan, the shape first and then the colours.
+[m4-plan.md](m4-plan.md#sixth-slice-the-cuboid-solver-2026-11-09) has the details and the
+measurements.
+
+- **Two phases, one new method** (`solve/shapes.rs`, `Method::Shape`, `shape` on the wire):
+  phase 1 restores the home shape, phase 2 solves the colours with move sequences that keep it.
+  Every solution is replayed with the full rules and checked by look, as the table's is. `Auto`
+  takes the pose table where it fits (every bandaged puzzle; a cuboid whose shapes are all known
+  and whose states fit, which today is the 2×2×3, solved optimally) and the shape solver
+  otherwise.
+- **Phase 2 reuses the group solvers on H**, the shape-keeping moves compiled as an ordinary
+  puzzle: the same faces, axes and cuts, each axis's order lowered to the step that keeps the shape
+  (half turns; quarter turns of square layers). Why: H is a puzzle the engine already compiles,
+  so a cuboid with equal sides gets the cube's solvers (two-phase, staged) and every other gets
+  commutators, with no code for cuboids. Its layer moves are checked against the jamming turns
+  sticker for sticker before use. Alternative not taken: a synthetic compiled puzzle whose moves
+  are the loops, for the commutator solver; it would have needed orbits merged by hand and the
+  commutator solver's search shapes rethought.
+- **G\* is bigger than H** where the cuboid shifts shape (72 × on a 2×3×4, 2 × on a 3×3×4,
+  16 × on a 3×3×5): loops reach colourings that the shape-keeping moves cannot. A colouring
+  outside H is moved into it first by a short product of loops, found breadth-first with
+  Schreier–Sims membership.
+- **A second generic solver: Minkwitz's word tables over a stabiliser chain** (`solve/words.rs`).
+  Why: the commutator solver cannot finish some of these groups (a 2×3×4 or 3×4×5 turns only by
+  halves, and its orbits of four have no pure 3-cycle and too many arrangements for the parity
+  stage), nor states with orientation rules beyond a twist sum; the tables work for any group
+  given by generators. Their solutions are longer, so they are the fallback, not the first choice.
+- **Loops come from two searches.** The spike's: every edge outside a breadth-first tree over
+  shapes round home closes one (Schreier's lemma); where every shape is known, all are looked at
+  and G\* is exact (the tests compare the spike's orders). Where not, random walks out past the
+  table and phase 1 back home: the edges round home only close short loops, and on a 3×3×5 they
+  found 2 × |H| of the 16 ×. A state outside the loops found is reported as beyond reach, not
+  solved some other way.
+- **Phase 1 is a heuristic descent, not optimal.** The estimate is, over the pieces, the moves
+  each would need alone to reach a home placement. Each step takes a single move that lowers it,
+  else a commutator or conjugate of two moves, else a short best-first search; a dead end starts
+  a new descent with random improving moves, up to 16 descents and a budget of shapes. Why not a
+  complete search: a 3×3×5's shapes grow ten- to thirty-fold a level, and checking which moves are
+  allowed costs about 10 µs a move, so a table past three or four levels takes minutes.
+- **Moves in a fixed frame are single layers and blocks from an end** (`Blocks::FixedFrame`):
+  the turns a hand makes, widened ones included. Middle blocks of several layers multiply the
+  moves on a big cuboid for little gain. The table keeps every block, up to a turn of the whole
+  puzzle, as before.
+- **Solve is offered for every puzzle.** The engine says why where it cannot: the cuboids with
+  two sides two apart and of one parity, from 3×4×5 and 4×4×6 up (34 sizes, the owner's 4×4×6
+  among them), and the 3×3×9s, whose phase 1 ends in dead ends; and 9×10×10, whose group is too
+  big for the word tables. Of the 165 cuboid sizes, 129 solved both seeded scrambles of the
+  sweep. The hints on the Play page say which.
+
+## 2026-11-09 — The lighting turns with the camera
+
+Orbiting moved the camera round a puzzle lit from fixed points in the world, so the shading and
+the shadows travelled across the pieces as one looked round: it read as walking round a still
+puzzle, where it should feel like turning the puzzle in one's hands under a lamp.
+
+- **The light, its target and the ground ride on a rig that follows the camera's rotation**, and
+  the room's reflections turn with it (`scene.environmentRotation`). The rig's rotation is the
+  camera's rotation away from where the view was framed, so a freshly framed puzzle looks exactly
+  as before, and the soft shadow stays under the puzzle on screen, from any side. Why this and
+  not rotating the puzzle under a fixed camera: the two look the same, but picking, the drag
+  picker's projections, click-to-turn and the turn animation all work in world space with the
+  pieces at rest at the origin. Turning the lights changes none of them; turning the puzzle would
+  mean either replacing the orbit controls (damping, zoom, pinch) or driving them on a hidden
+  camera, and carrying every hit point and projection through the puzzle's rotation.
+
+## 2026-11-09 — Satin plastic with a fine grain
+
+The owner found the puzzles too shiny: glassy stickers (full clearcoat, roughness 0.3) on a
+polished body read as a render, not as plastic in the hand.
+
+- **Rougher materials with little lacquer**: the body at roughness 0.62 with a trace of
+  clearcoat, the stickers at 0.48 with a quarter. Highlights spread instead of mirroring the room.
+- **A procedural grain** (`render/src/grain.ts`): smooth noise of each piece's home position
+  tilts the shading normal slightly and varies the roughness, about sixty grains across the
+  smallest piece; the clearcoat keeps the smooth normal, as a lacquer over a textured surface
+  would. Why procedural rather than a texture map: the meshes have no texture coordinates (they
+  come straight from the engine's cells), there is no file to fetch, and noise of the home
+  position stays on the piece as it turns. The grain fades out where it would be finer than about
+  two pixels, so a 10×10×10 seen whole does not shimmer; it shows from close up.
+
+## 2026-11-09 — Megaminx edge pieces as wide as on the real puzzles
+
+The owner found the Megaminx's edge pieces too wide. Its cut crossed each edge at `cos 72°`
+(0.309) from either corner, which left the middle edge piece 0.382 of the edge, wider than the
+corner's 0.309. The bigger sizes divided the same stretch evenly, so their wings and middle
+edges were wide too.
+
+- **Cut `j` now crosses the edges leaving a face's corners at `2j / (4k + 1)` of their length**
+  (`k = (n − 1)/2`). Each edge is crossed from both ends, so along it the corner piece takes
+  `f_1`, each wing `f_j − f_(j−1)` and the middle edge piece `1 − 2 f_k`. These fractions make a
+  corner and every wing the same length and the middle edge piece half of it, as the owner asked
+  and as the real puzzles are cut: 0.4 / 0.2 / 0.4 on the Megaminx (cut at 0.694 of the
+  inradius), 2/9 for the Gigaminx's corners and wings, 2/17 for the Petaminx's.
+- **The pieces are the same.** The deepest crossing, the Petaminx's 8/17, is still below a half,
+  so every cut stays above `1/φ` and the face keeps its grid. The group-order tests, the family
+  tests and the bigger sizes' commutator solves pass unchanged.
+- **The face-turning icosahedra keep the old rule.** They took it from the Megaminx for its
+  geometry, not its looks, and there is no real puzzle to match; changing them was not asked for.

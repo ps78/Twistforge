@@ -1,6 +1,6 @@
-# M4 plan — all families (so far: every Pyraminx and Megaminx, the octahedra and icosahedra, the shape-shifting cuboids)
+# M4 plan — all families (so far: every Pyraminx and Megaminx, the octahedra and icosahedra, the shape-shifting cuboids and their solver, the owner's bandaged cube)
 
-**Status: 2026-11-08, four slices built.** Milestone M4 of [design.md](design.md#milestones) is "all
+**Status: 2026-11-09, six slices built.** Milestone M4 of [design.md](design.md#milestones) is "all
 families": cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes. The first slice (2026-11-06)
 was the classic **Pyraminx** and the classic **Megaminx**, through the engine, both bridges, the
 renderer and the solvers. The second ([below](#second-slice-every-size-2026-11-07)) is every size
@@ -9,8 +9,11 @@ Petaminx** (3, 5, 7, 9). The third ([below](#third-slice-the-octahedra-and-icosa
 adds the two Platonic solids that were missing, the **octahedron** and the **icosahedron**, each
 turned about its faces and about its vertices; the octahedra are solved, the icosahedra not yet.
 The fourth ([below](#fourth-slice-shape-shifting-cuboids-2026-11-08)) is the **shape-shifting
-cuboids**, 2 to 10 cubes per side, played but not yet solved. The cube-shaped cuboids with squashed
-layers and the bandaged cubes are still to come.
+cuboids**, 2 to 10 cubes per side, played but not yet solved, and the cube-shaped cuboids with
+squashed layers. The fifth ([below](#fifth-slice-bandaged-cubes-2026-11-09)), after a spike on how
+to solve such puzzles, is the owner's **bandaged 3×3×3**, solved optimally. The sixth
+([below](#sixth-slice-the-cuboid-solver-2026-11-09)) is the **cuboid solver**: the shape first,
+then the colours, for 129 of the 165 cuboid sizes and the cube-shaped 3×3×5.
 
 The point of the slice is the one the design is built on: neither family has a code path outside
 its generator. Each is a few dozen lines that *describe* a solid, axes and cuts; the compiler,
@@ -175,6 +178,9 @@ double the count; Schreier–Sims says they do, as every face turn is a 5-cycle.
   corners. Now cut `j` crosses the edges leaving a face's corners at `j · 3 cos 72° / n` of their
   length: the classic's `cos 72°` for `n = 3`, and always below a half, so every cut stays above
   `1/φ`. The faces then show the pentagonal grid of the real puzzles: `1 + 5k(k + 1)` stickers.
+  (Since 2026-11-09 the fraction is `2j / (4k + 1)`: along an edge a corner and each wing take
+  the same length and the middle edge piece half of it, as on the real puzzles. Same pieces; see
+  decisions.md.)
 - **Even Megaminx sizes are rejected.** A Master Kilominx (4) has no face centre: its centre
   pieces meet in the middle of the face. Cuts perpendicular to the face axes cross a face in lines
   parallel to its edges, and the only way to remove the centre is to pass those lines through it,
@@ -569,6 +575,20 @@ since a turn into the same cells can still bring a bare face round. What follows
   scrambles and random turns of seven cuboids; with the rule switched off, it fails on the first
   4×4×6 scramble.
 
+**But pieces held only through a block ride along with it** (2026-11-09, the owner, from their
+2×2×4: the plane behind `F` turns, and the one cube left in `F` turns with it). Turning that plane
+alone would leave the cube's bare foot showing, so it was refused; in the hand the cube has nothing
+else to hold it. `PoseState::make` makes a turn refused for an inside face or for leaving pieces
+hanging free with its block widened to the end of the axis, on whichever side lets it pass, short
+of the whole axis (which would only turn the puzzle over), and only when exactly one side does.
+The move is recorded as made (`R U 2F` comes back as `R U Fw`), so undo and the move list say
+what happened. Over every state within five single-layer turns of solved on a 2×2×4 (four on a
+3×3×5, three on a 4×4×6), every inner layer refused for an inside face was made this way, always
+on exactly one side; over 100 000 random turns on five cuboids, both sides never passed. Scrambles
+keep the strict `PoseState::turn`, since a wide block is a scramble turn of its own. The Play
+page's runtime mirrors it (`makeTurn`): a drag carries the pieces from the start and commits the
+wider turn.
+
 The geometry decides the rest, with no special cases:
 
 - **Sides of one parity never block.** When all three sides are even, every piece's centre has
@@ -696,3 +716,289 @@ The 3×3×9 draws 81 pieces in 68 000 triangles at under 4 ms a frame.
 Open: which way the strips of the yellow centre run relative to the white one's on the real II
 (both are built across x, that is parallel to each other); a different choice changes which
 states are reachable, not how the puzzle turns.
+
+## Spike: the shape graph (2026-11-09)
+
+The question: can one solver handle the shape-shifting cuboids and bandaged cubes, which are not
+groups, by reusing what the group puzzles have (Schreier–Sims, the commutator solver)? The idea:
+
+- **Legality depends only on the shape.** Every rule in `jam.rs` (a piece across a cut, the
+  column exception, pieces left hanging free, inside faces turned outward, widened turns) and
+  bandaging (a turn may not split a fused group) reads where pieces are, which faces carry
+  stickers and which pieces are fused, never their colours. So a state splits into **shape ×
+  colouring**.
+- **The shape graph S**: a node per shape (identity-free: which kind of piece is where), an edge
+  per legal turn. Restoring the shape is a search in S, which is far smaller than the puzzle.
+- **G\***: at the home shape, any turn sequence that leaves it and comes back acts as a fixed
+  permutation of the home stickers, since every turn on the way treats a piece by where it is.
+  These loops form a group, and by Schreier's lemma the loops closed by the edges outside a
+  spanning tree of S generate all of it. Schreier–Sims on G\* gives a count (an oracle again)
+  and a membership test, and the commutator solver could take the loops as its moves.
+- **Then every state is counted**: each node of S holds exactly |G\*| states, so the puzzle has
+  |S| × |G\*| of them.
+
+The spike is `engine/core/examples/shape_graph.rs` (outside the engine's API; nothing in the
+engine changed). It searches S breadth-first on every core, computes each loop's permutation
+without replaying paths (the loop's end state against its node's representative, piece by
+piece), keeps a loop as a generator only if the chain so far does not contain it, checks the
+claim on random states (their legal turns and next shapes must be those of their node's
+representative), and can count every state outright to compare with |S| × |G\*|.
+
+```bash
+cargo run --release -p twistforge-core --example shape_graph -- cube
+cargo run --release -p twistforge-core --example shape_graph -- cuboid 2 2 4 --cap 3000000 --full 20000000
+cargo run --release -p twistforge-core --example shape_graph -- bandaged [--list] [--only 0] [--full 40000000]
+```
+
+Turns searched: every block of layers short of a whole axis, by every amount, so S is in a fixed
+frame (a home shape turned over is a node of its own; "up to rotation" counts them once).
+Bandages are applied outside the engine: the 3×3×3 is compiled with `jamming` set (every cell a
+piece) and a turn that moves part of a fused group is refused. That handles any group, including
+the owner's edge fused to its two centres, an L that the definition's convex `regions` cannot
+describe.
+
+### The owner's bandaged 3×3×3
+
+The owner's cube: the `UFR` corner free, one edge fused with its two centres, every other visible
+piece fused to exactly one neighbour, and at home exactly `U`, `F` and `R` turn (no slice).
+Trying every such fusing: 1 980 have the corner, the triple and the pairs; **48** of them turn
+exactly `U`, `F`, `R` at home (and the rest of the puzzle beyond each, the same motion). Up to the
+three turns about the free corner that is **16**, in 8 mirror pairs (`--list` prints them). By
+hand the same follows: `UFL+UF`, `UBR+UR` and `DFR+FR` are forced; `UBL`, `DFL` and `DBR` each pair
+with one of their two edges inside a free face, and the other edge with that face's centre; the
+triple is one of `DL`, `DB`, `BL` with its two centres, and `DBL` pairs with one of the two edges
+left.
+
+The owner's is **[6]**: `BL+L+B BR+R DB+D DBL+DL DBR+DR DF+F DFL+FL DFR+FR UBL+UB UBR+UR
+UFL+UF UL+U`, with `UFR` free (the edge `BL` fused with the `L` and `B` centres).
+
+All 16 measure the same:
+
+| | |
+| --- | --- |
+| S | 10 560 nodes in a fixed frame, **440 up to rotation**; the home shape in 24 orientations; depth 10 to 14 from home (in turns of any block); 0.2–2 s |
+| G\* | order **2 520 = 7!/2**: the seven corner+edge blocks, the only units alike, in even permutations; 2 to 4 generators from 61–94 distinct loops; under 1 s |
+| States | 26 611 200 labelled, so **1 108 800 up to turning the whole cube** |
+| Claim | 0 of 2 000 random states disagree with their node, for each of the 16 |
+
+So the owner's cube is a small puzzle: a complete distance table of 1.1 M states (up to rotation)
+gives optimal solutions outright, and the two-phase route (shape, then a 7-block permutation) is
+not even needed for it.
+
+### Cross-checks
+
+- **3×3×3 (no bandages, as a jamming puzzle):** S is one node, G\* has order
+  1 038 048 078 587 756 544 000 = 24 × 43 252 003 274 489 856 000 (the cube's order times its 24
+  orientations, since slices move the centres). The claim holds on 2 000 random states.
+- **2×2×3:** S has 7 nodes (2 up to rotation), G\* order 1 935 360, |S| × |G\*| = 13 547 520, and
+  **counting every state outright gives 13 547 520** (158 s).
+- **The owner's kind of bandaged 3×3×3, fusing [0]:** counting every state outright gives
+  **26 611 200 = 10 560 × 2 520** (437 s).
+
+### The shape-shifting cuboids
+
+Searched in a fixed frame; "≥" where the search stopped at its cap (checked after each
+breadth-first level, so it overshoots).
+
+| Cuboid | S (fixed frame) | S up to rotation | G\* order | \|S\| × \|G\*\| | S search |
+| --- | --- | --- | --- | --- | --- |
+| 2×2×3 | 7 | 2 | 1 935 360 | 13 547 520 (counted outright too) | 1 ms |
+| 2×2×4 | 2 187 | 102 | 1 625 702 400 | 3 555 411 148 800 | 74 ms |
+| 2×3×4 | 156 | 23 | 191 102 976 | 29 812 064 256 | 19 ms |
+| 3×3×4 | 15 | 3 | 5 285 816 586 731 520 000 | 79 287 248 800 972 800 000 | 4 ms |
+| 2×2×5 | 1 | 1 | 78 033 715 200 | 78 033 715 200 | < 1 ms |
+| 2×2×6 | 1 | 1 | 65 548 320 768 000 | 65 548 320 768 000 | < 1 ms |
+| 3×3×5 | ≥ 55 640 (level 4 alone 52 152) | ≥ 2 488 | – | – | 0.6 s to the cap |
+| 3×4×5 | ≥ 251 530 (level 6 alone 216 938) | ≥ 31 724 | – | – | 11 s to the cap |
+| 4×4×6 | ≥ 930 994 (level 4 alone 904 946) | ≥ 48 779 | – | – | 14 s to the cap |
+
+The claim held wherever S was complete (0 of 2 000 random states disagreeing, every puzzle), and
+no loop failed to match its node's representative piece by piece. The towers that keep their
+shape (2×2×5, 2×2×6) have a single shape, so G\* is simply their group of legal turns.
+
+What it means for a solver:
+
+- **Small S (the owner's bandaged cube, 2×2×3 to 3×3×4):** a complete distance table over S, and
+  G\* from every loop: exact counts, and phase 2 by the commutator solver on the loops (or, for a
+  state space as small as the owner's cube, one optimal table over everything).
+- **Large S (3×3×5, 3×4×5, 4×4×6, growing 10–30 times a level):** no complete table. Phase 1
+  needs a heuristic search (IDA\* with an admissible estimate, such as each layer's shape on its
+  own), and G\* has to come from loops found by a bounded search, extended until a membership test
+  accepts every state phase 1 delivers. Neither is measured yet.
+- Larger cuboids were not tried; the 10×10×9 is out of reach of anything complete.
+
+### Still not done
+
+- Fused groups of cells in the engine (the definition's convex `regions` cannot hold the L).
+- The solver itself: phase 1 over S, phase 2 over G\*, behind the check by look.
+- Phase 1 for the large cuboids (a heuristic), and how many loops G\* needs there.
+
+## Fifth slice: bandaged cubes (2026-11-09)
+
+The owner's bandaged 3×3×3, fusing [6] of the spike: the `UFR` corner free, the `BL` edge fused
+with the `L` and `B` centres, every other visible piece fused to one neighbour, so that at home
+only `U`, `F` and `R` turn. Played and solved optimally. The decisions and why are in
+[decisions.md](decisions.md) (2026-11-09).
+
+### What the slice delivers
+
+| Where | What |
+| --- | --- |
+| `engine/core/src/definition.rs`, `compile.rs` | `bandages`: groups of cells fused together, each named by a point inside each cell, on a jamming definition. The compiler finds each point's piece and refuses a point on a cut or in no piece, a piece fused twice, a group of one, and bandages on a definition that does not jam. |
+| `engine/core/src/jam.rs` | `Jamming::bandages`; a turn that would move part of a group is blocked (`Why::Fused`), and `make` never widens past one. Scrambles may turn every single layer (`ScrambleBlocks::EveryLayer`), and back out of dead ends: a move after which only its own block can turn is taken back and another tried, remembered per state, up to `MAX_BACKTRACKS`. |
+| `engine/core/src/bandaged.rs` | The generator: the 3×3×3 with `jamming` set and groups written by face letters (`BL+L+B`); the owner's cube as `BandagedModel::OneFreeCorner`. |
+| `engine/core/src/solve/poses.rs`, `solve/mod.rs` | The distance-table solver for small jamming puzzles (`PoseTable`, `Solvers::solve_poses`). |
+| `engine/core/src/protocol.rs` | `{"family": "bandaged", "model": "one-free-corner"}`; the compiled puzzle's `jamming.bandages`; `solve` on a jamming puzzle, named turn by turn. |
+| `ui/packages/runtime/src/state.ts` | The fused rule mirrored (`splitsGroup`). |
+| `ui/packages/render/src/mesh.ts`, `view.ts` | `fusedBridge`: a cell across the gap between fused neighbours, so a group looks like one block with joined stickers. |
+| `ui/apps/twistforge/src/play/` | The tenth icon, the model button, Solve enabled for bandaged cubes, a hint, the blocked message. |
+
+### The solver
+
+A breadth-first search from solved over every state, each stored once: by look (the colour at
+each place a sticker can be, and where the pieces without stickers lie) and up to a turn of the
+whole puzzle, the state first turned by the frame symmetry that gives a reference piece the least
+pose. Which turns a state allows is asked of the full rules once per *shape* and reused for every
+state of that shape; what a turn moves is a table per move, piece and pose. Moves are every block
+short of a whole axis by every amount, except that where turning the whole axis is a frame
+symmetry, of a block and the rest of the axis beyond it only the smaller is kept (`R`, not
+`Lw'`). A solution steps from the state, with the full rules, to any neighbour one closer,
+outer layers tried first, and is replayed and checked by look before it is returned.
+
+### Measurements
+
+| | |
+| --- | --- |
+| States in the owner's table | 1 108 800, the spike's count (`tests/bandaged.rs`) |
+| Building it, native release | 12.9 s first; 2.9 s after dropping duplicate blocks, a cheaper hash, and a table of what each move turns |
+| Building it, in the browser | about 3 s (917 504 states at 2.4 s), once per solver worker |
+| A random 25-move scramble | solved in 14 moves in the browser, marked optimal; 10 seeded scrambles in the tests, each solved in no more moves than the scramble |
+
+### Still not done
+
+- More bandaged models, and building one in the app (the definition takes any groups).
+- Merging the renderer's per-cell meshes of a group into one, rather than bridging them.
+- A solver for jamming puzzles too big for a table (the cuboids): the spike's plan.
+
+## Sixth slice: the cuboid solver (2026-11-09)
+
+The owner asked, once the bandaged cube's solver had landed on `main`, for the solver to be
+extended to the cuboids. Built on the spike's plan: the shape first, then the colours. The
+decisions and why are in [decisions.md](decisions.md) (2026-11-09, "The cuboid solver").
+
+### What the slice delivers
+
+| Where | What |
+| --- | --- |
+| `engine/core/src/solve/poses.rs` | `Model`, what both jamming solvers share: the moves (`Blocks::UpToRotation` for the table, `Blocks::FixedFrame` for the shape solver: every single layer and every block from an end), the frame symmetries, each piece's placement in each pose, a state's shape, which moves the full rules allow, and a move made cheaply once it is allowed. The pose table keeps its behaviour (the owner's cube still has 1 108 800 states). |
+| `engine/core/src/solve/shapes.rs` | `ShapeSolver`: the table of shapes round home, the loops, H as a compiled puzzle (`HomeGroup`), phase 1 (`restore`) and phase 2 (`solve_colours`); `merge_turns`. |
+| `engine/core/src/solve/words.rs` | `Words`: Minkwitz's word tables over a stabiliser chain, a solver for any group given by generators with move sequences. |
+| `engine/core/src/group.rs` | `StabiliserChain::levels`: each level's base point and orbit, which the word tables are filled against. |
+| `engine/core/src/solve/mod.rs` | `Method::Shape`; `solve_poses` takes the table where it fits (bandaged puzzles, and a cuboid whose shapes are all known and whose states fit) and the shape solver otherwise, and checks both by look. |
+| `engine/core/src/protocol.rs`, `ui/packages/engine/src/protocol.ts`, `job.ts` | The method `shape` ("shape first, then colours"). |
+| `ui/apps/twistforge/src/play/PlayPage.tsx` | Solve offered for every puzzle; the hints say what the cuboid solver does and where it cannot yet. |
+| `engine/core/tests/cuboid_solver.rs` | The oracle and the solves below. |
+| `engine/core/examples/solve_cuboids.rs` | The measurements below. |
+
+### The solver
+
+**Phase 1, the shape.** A breadth-first search from home over shapes, in a fixed frame, kept in
+whole levels up to 6 000 shapes, gives every shape near home its exact distance; a solution walks
+down it. A shape outside it is walked in by a descent, led by an estimate: over the pieces, how
+many moves each would need alone, nothing blocking, to reach a placement some piece has at home (a
+breadth-first search over placements, done once). Each step takes the single move that lowers the
+estimate most; where none does, a commutator `A B A⁻¹ B⁻¹` or conjugate `A B A⁻¹` of two moves;
+where neither does, a best-first search of up to 4 000 shapes for anything lower. Why commutators:
+a 3×3×5 is a 5×5×5's inner 3×3×3 and its F and B centres, and the pieces that stray behave like a
+big cube's centres, which a single move cannot place without displacing others. The estimate does
+not see every dead end (three corners sticking out and three edges with a sticker turned inward,
+on a 3×3×5, needs more than any of these), so a failed descent is started again with a random
+improving move at each step instead of the best, up to 16 descents and 150 000 shapes looked at
+(fewer on puzzles of more than 64 pieces).
+
+**Phase 2, the colours.** At the home shape a state is a permutation of the home stickers, and
+every loop (a move sequence that leaves the home shape and comes back) is a fixed permutation, so
+the colourings phase 1 can bring home form a group G\*. Its subgroup H, the moves that keep the
+shape (half turns, and quarter turns of square layers), is compiled as an ordinary puzzle: the
+same faces, axes and cuts, each axis turning by the step that keeps the shape. Each of its layer
+moves is checked against the jamming puzzle's turn of that layer, sticker for sticker, before it
+is used. The group solvers then apply as they are: a cuboid with equal sides is the cube, so it
+gets two-phase or the staged solver; every other gets commutators. A colouring outside H is first
+moved into it by a short product of loops (breadth-first over products, membership by
+Schreier–Sims). Where that fails, or the commutator solver cannot finish (the half-turn groups of
+a 2×3×4 or 3×4×5 have orbits of four with no pure 3-cycle and too many arrangements for its parity
+stage), the word tables solve in G\* directly.
+
+**The loops.** Breadth-first over shapes from home, every edge outside the search tree closes one
+(the spike's Schreier generators); where the search reaches every shape all of them are looked at,
+so G\* is exact. Where it cannot, random walks out past the table and phase 1 back home close the
+long loops that colourings brought home from far shapes need: a 3×3×5's G\* is 16 × |H|, of which
+the edges round home found only 2 ×. A walk that phase 1 cannot bring home counts as one that
+added nothing, so the walks stop early on a puzzle phase 1 cannot handle.
+
+### The oracle
+
+- **The spike's group orders.** Where every shape is known, the loops generate exactly the G\*
+  the spike measured: 1 935 360 (2×2×3), 1 625 702 400 (2×2×4), 191 102 976 (2×3×4),
+  5 285 816 586 731 520 000 (3×3×4), 78 033 715 200 (2×2×5), 65 548 320 768 000 (2×2×6).
+- **H is the cube where it must be.** A 3×3×3 cuboid's H has order 24 × 43 252 003 274 489 856 000
+  (the cube's, times the 24 orientations slices make); a 2×3×4 turns every axis by halves, a
+  2×2×4 its square layers by quarters.
+- **Every solution solves**, replayed move by move with the full rules (`tests/cuboid_solver.rs`),
+  on top of the solver's own check; through the protocol too, as a scramble and its solution
+  played back by `algorithm`.
+- **The word tables** solve 50 random elements of a group with two linked orbits, and refuse an
+  element outside it (`words.rs`).
+
+### Measurements
+
+Native release build on the development machine, two seeded scrambles per size
+(`examples/solve_cuboids.rs`); the first solve of a size includes building its tables.
+
+| Puzzle | Shapes round home | \|G\*\| / \|H\| | Build | Moves, two scrambles | Route |
+| --- | --- | --- | --- | --- | --- |
+| 2×2×3 | 7 (all) | 1 | the table: 5–8 s | 9, 9 | optimal table |
+| 2×2×4 | 2 187 (all) | 1 | 1.0 s | 45, 48 | H, commutators |
+| 2×3×4 | 156 (all) | 72 | 0.1–0.2 s | 84, 129 | word tables |
+| 3×3×3 | 1 | 1 | 3 ms | 21, 20 | H is the cube: two-phase |
+| 4×4×4 | 1 | 1 | 10 ms | 172, 176 | H is the cube: staged |
+| 3×3×5 | 3 488 | 16 | 7–11 s | 163, 118 | loops into H, commutators |
+| 2×4×6 | 4 228 | 1 632 960 | 4.5–6.5 s | 473, 425 | |
+| 3×3×5 cube-shaped | 3 488 | 32 | 10–17 s | 541, 416 | |
+| 6×6×6 | 1 | 1 | 60 ms | 460, 453 | staged |
+| 8×8×9 | 511 (all) | 32.8 | 13–27 s | 3 451, 969 | word tables, H |
+| 10×10×10 | 1 | 1 | 1 s | 1 426, 1 478 | staged |
+
+In the browser (the app's own pane, WASM, while the machine ran the sweep): a scrambled 2×2×4
+solved in 71 moves, the 3×3×5 in 582 moves after 19 s (its first solve, tables included), each
+played back to solved, no console errors.
+
+**Coverage**: every shape-shifting cuboid size with x ≤ y ≤ z from 2 to 10 (165), two seeded scrambles
+each, three minutes each at most, natively with six at a time. **129 solve both**, one (3×4×6)
+one of the two. The other 35 are, but for one, the cuboids with two sides two apart and of one
+parity that shift shape freely, from 3×4×5 and 4×4×6 up: 3×4×5, 2×5×7, 2×6×8, 2×7×9, 2×8×10,
+3×5×7, 3×6×8, 3×7×9, 3×8×10, 4×4×6, 4×5×6, 4×5×7, 4×6×6, 4×6×8, 4×7×9, 4×8×10, 5×5×7, 5×6×7,
+5×6×8, 5×7×7, 5×7×9, 5×8×10, 6×6×8, 6×7×8, 6×7×9, 6×8×8, 6×8×10, 7×7×9, 7×8×9, 7×8×10, 7×9×9,
+8×8×10, 8×9×10, 8×10×10: phase 1 gives up, after up to a minute and a half (their tables take
+up to two minutes to build, too). The one more is 9×10×10, whose H the commutator solver cannot
+finish (a twist it cannot pair) and whose group is too big for the word tables. The smaller ones
+of the free kind are solved: 2×2×4, 2×4×4, 2×3×5, 3×3×5, 3×5×5, 2×4×6. Of the cube-shaped
+cuboids, the 3×3×5 is solved, the 3×3×9 and 3×3×9 II not (phase 1, as above; the II's centre
+strips are regions, so its H cannot be compiled either).
+
+### Still not done
+
+- **Phase 1 for the cuboids with two sides two apart and of one parity**: the 34 cuboids with two sides two apart and of one parity, from 3×4×5 and 4×4×6 up (the owner's
+4×4×6 among them). The descent
+  ends in dead ends its estimate cannot see, sixteen times over. A larger table round home (with
+  frame symmetries, a level or two more), conjugated commutators, or a better estimate (a pattern
+  database over the pieces that stray) are the candidates; the cost of checking which moves are
+  allowed (about 10 µs a move on a 3×3×5) is what bounds every one of them.
+- **The 3×3×9 and 3×3×9 II**: the same, phase 1 does not bring their thin slices back.
+- **Lengths**: hundreds of moves on the bigger cuboids, mostly from the commutator solver on H;
+  the word tables' solutions are longer still. The loops products that move a colouring into H
+  are long too (a random walk and its way back).
+- **Time**: building a free shape-shifter's tables takes seconds (a 3×3×5 7–11 s natively, its
+  first solve 19 s in the browser), once per solver worker; the sizes that are not solved take up
+  to two minutes to say so natively, longer in the browser (the job can be cancelled).
+- **Not verified**: a real phone, the Compose smoke test, CI.

@@ -447,7 +447,7 @@ fn scrambles_are_reproducible_possible_and_unsolved() {
 }
 
 #[test]
-fn the_protocol_names_blocked_moves_and_offers_no_count_or_solver() {
+fn the_protocol_names_blocked_moves_and_offers_no_count() {
     let event = |json: &str| run_job_json(json, |_| std::ops::ControlFlow::Continue(()));
     let puzzle = r#""puzzle":{"family":"cuboid","size":[2,3,4]}"#;
     match event(&format!(r#"{{"kind":"compile",{puzzle}}}"#)) {
@@ -499,11 +499,31 @@ fn the_protocol_names_blocked_moves_and_offers_no_count_or_solver() {
         }
         other => panic!("{other:?}"),
     }
-    for kind in ["countStates", "solve"] {
-        assert!(matches!(
-            event(&format!(r#"{{"kind":"{kind}",{puzzle}}}"#)),
-            JobEvent::Failed { .. }
-        ));
+    // A move that carries the pieces beyond its block comes back as made: on the 2×2×4, the
+    // plane behind F after R U carries the cube left in F, and is reported as Fw.
+    let tower = r#""puzzle":{"family":"cuboid","size":[2,2,4]}"#;
+    match event(&format!(
+        r#"{{"kind":"algorithm",{tower},"moves":"R U 2F"}}"#
+    )) {
+        JobEvent::Done { result } => {
+            let json = serde_json::to_value(&result).unwrap();
+            assert_eq!(json["moves"], "R U Fw");
+            assert_eq!(json["inverse"], "Fw' U' R'");
+            assert_eq!(json["turns"][2]["layers"], serde_json::json!([0, 1]));
+        }
+        other => panic!("{other:?}"),
+    }
+    // No group, so no count. A solved cuboid is solved at once; a scrambled one would need a
+    // distance table over all its states, which only the smallest have room for.
+    assert!(matches!(
+        event(&format!(r#"{{"kind":"countStates",{puzzle}}}"#)),
+        JobEvent::Failed { .. }
+    ));
+    match event(&format!(r#"{{"kind":"solve",{puzzle}}}"#)) {
+        JobEvent::Done { result } => {
+            assert_eq!(serde_json::to_value(&result).unwrap()["moves"], "");
+        }
+        other => panic!("{other:?}"),
     }
     match event(&format!(r#"{{"kind":"scramble",{puzzle},"seed":5}}"#)) {
         JobEvent::Done { result } => {
@@ -799,4 +819,91 @@ fn cuboids_shape_shift_where_real_ones_do() {
         state.clone().turn(&p, &m.turn(&p)).unwrap_err().why,
         jam::Why::Inside
     );
+}
+
+#[test]
+fn a_turn_carries_the_pieces_held_only_through_it() {
+    // The owner's 2×2×4 after R U has one cube left in F. Turning the plane behind F alone would
+    // leave that cube's bare foot showing, so it was refused; in the hand the cube rides along,
+    // since nothing else holds it. The turn made is then F and the plane behind together: Fw.
+    let p = shifting(2, 2, 4);
+    let state = after(&p, "R U").unwrap();
+    let front = Turn {
+        axis: 2,
+        layers: 0..=0,
+        amount: 2,
+    };
+    assert_eq!(state.turn_pieces(&p, &front).unwrap().len(), 1);
+    let slice = moves(&p, "2F")[0].turn(&p);
+    let refused = state.clone().turn(&p, &slice).unwrap_err();
+    assert_eq!(refused.why, jam::Why::Inside);
+    let mut carried = state.clone();
+    let made = carried.make(&p, &slice).unwrap();
+    assert_eq!(made, moves(&p, "Fw")[0].turn(&p));
+    let mut wide = state.clone();
+    wide.turn(&p, &made).unwrap();
+    assert_eq!(carried, wide);
+    // Applying moves reports them as made, so undoing them undoes what happened.
+    let mut walked = PoseState::solved(&p);
+    let made = jam::apply_moves(&p, &mut walked, &moves(&p, "R U 2F")).unwrap();
+    assert_eq!(notation::format(&p, &made), "R U Fw");
+    jam::apply_moves(&p, &mut walked, &notation::invert(&p, &made)).unwrap();
+    assert_eq!(walked, PoseState::solved(&p));
+    // After R alone two cubes are left in F, and they ride along the same way.
+    let mut state = after(&p, "R").unwrap();
+    assert_eq!(state.make(&p, &slice).unwrap(), made[2].turn(&p));
+    // An outer layer is never widened: that would only turn the whole puzzle over.
+    let f = moves(&p, "F")[0].turn(&p);
+    let blocked = after(&p, "U").unwrap().make(&p, &f).unwrap_err();
+    assert_eq!(blocked.why, jam::Why::Inside);
+}
+
+#[test]
+fn a_carried_turn_widens_one_way_only_and_is_undone_by_its_inverse() {
+    // Over random turns: a turn made other than asked was refused as asked, reaches an end of
+    // its axis from the block asked for, is the only widening that passes, and its inverse
+    // restores the state.
+    let mut rng = Rng::new(52);
+    for (x, y, z) in [(2, 2, 4), (3, 3, 5), (4, 4, 6), (2, 3, 4)] {
+        let p = shifting(x, y, z);
+        let mut state = PoseState::solved(&p);
+        let mut carried = 0;
+        for _ in 0..3000 {
+            let turn = random_turn(&p, &mut rng);
+            let before = state.clone();
+            let Ok(made) = state.make(&p, &turn) else {
+                assert_eq!(state, before, "{}", p.name);
+                continue;
+            };
+            if made == turn {
+                continue;
+            }
+            carried += 1;
+            assert!(before.clone().turn(&p, &turn).is_err(), "{}", p.name);
+            let last = p.axes[turn.axis].layer_count() - 1;
+            let (low, high) = (*turn.layers.start(), *turn.layers.end());
+            let other = if *made.layers.start() == 0 {
+                assert_eq!(*made.layers.end(), high);
+                low..=last
+            } else {
+                assert_eq!(made.layers, low..=last);
+                0..=high
+            };
+            let mut elsewhere = before.clone();
+            let other = Turn {
+                layers: other,
+                ..turn.clone()
+            };
+            assert!(elsewhere.turn(&p, &other).is_err(), "{}: both ways", p.name);
+            let mut back = state.clone();
+            let order = p.axes[made.axis].order;
+            let inverse = Turn {
+                amount: (order - made.amount % order) % order,
+                ..made.clone()
+            };
+            back.turn(&p, &inverse).unwrap();
+            assert_eq!(back, before, "{}", p.name);
+        }
+        assert!(carried > 0, "{} carried nothing", p.name);
+    }
 }

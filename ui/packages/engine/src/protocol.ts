@@ -41,10 +41,21 @@ export type PuzzleSpec =
        * middle layer with the top and bottom thirds cut once (`3x3x5`, C4U's).
        */
       model: CubeShapedModel;
+    }
+  | {
+      family: "bandaged";
+      /**
+       * A bandaged 3×3×3: the `UFR` corner free, the `BL` edge fused with its two centres, every
+       * other piece fused to one neighbour, so that only U, F and R turn at home (`one-free-corner`).
+       */
+      model: BandagedModel;
     };
 
 /** The cube-shaped cuboids on offer. */
 export type CubeShapedModel = "3x3x9" | "3x3x9-ii" | "3x3x5";
+
+/** The bandaged cubes on offer. */
+export type BandagedModel = "one-free-corner";
 
 /** Compile a puzzle into the contract the renderer and runtime consume. */
 export interface CompileRequest {
@@ -96,7 +107,7 @@ export interface ScrambleRequest {
 }
 
 /** A solver, by name. `auto` picks the best the puzzle has. */
-export type SolveMethod = "auto" | "optimal" | "twoPhase" | "staged" | "commutator";
+export type SolveMethod = "auto" | "optimal" | "twoPhase" | "staged" | "commutator" | "shape";
 
 /** Solve the state that `moves` (text) and then `turns` reach from solved. */
 export interface SolveRequest {
@@ -211,6 +222,11 @@ export interface Jamming {
   compose: number[][];
   /** Per axis, the pose of one step clockwise seen from its tip. */
   steps: number[];
+  /**
+   * Groups of pieces fused together, by piece id (a bandaged puzzle): a turn that would move part
+   * of a group is blocked. Absent when there are none.
+   */
+  bandages?: number[][];
 }
 
 /** One face of a piece's cell: the plane `normal · p = offset` and its outline in it. */
@@ -261,7 +277,10 @@ export interface Metrics {
 /** What a move sequence is and does. */
 export interface AlgorithmResult {
   kind: "algorithm";
-  /** Canonical spelling. */
+  /**
+   * Canonical spelling. On a jamming puzzle, the moves as made: one whose block carried the pieces
+   * beyond it along comes back widened (`2F` as `Fw`), here and in every field below.
+   */
   moves: string;
   simplified: string;
   inverse: string;
@@ -273,7 +292,7 @@ export interface AlgorithmResult {
   state: { pieces: number[]; orientations: number[] }[];
   /** For a jamming puzzle: every piece's pose, by piece id. */
   poses?: number[];
-  /** Every move as written (text, then turns), with its name. */
+  /** Every move as written (text, then turns), with its name; as made, on a jamming puzzle. */
   turns: NamedMove[];
 }
 
@@ -292,7 +311,7 @@ export interface SolveResult {
   kind: "solve";
   /** The solver that found it (never `auto`). */
   method: Exclude<SolveMethod, "auto">;
-  /** As short as possible (HTM). Say "optimal" only when this is true, "efficient" otherwise. */
+  /** As short as possible (HTM; on a jamming puzzle, moves of one block each). Say "optimal" only when this is true, "efficient" otherwise. */
   optimal: boolean;
   /** Simplified, in the puzzle's notation. */
   moves: string;

@@ -86,6 +86,7 @@ pub fn cuboid(x: u32, y: u32, z: u32) -> Result<PuzzleDefinition, String> {
         scramble_blocks: ScrambleBlocks::EitherEnd,
         jamming: true,
         regions: Vec::new(),
+        bandages: Vec::new(),
     })
 }
 
@@ -168,5 +169,6 @@ pub fn cube_shaped(model: CubeShaped) -> PuzzleDefinition {
         scramble_blocks: ScrambleBlocks::EitherEnd,
         jamming: true,
         regions,
+        bandages: Vec::new(),
     }
 }

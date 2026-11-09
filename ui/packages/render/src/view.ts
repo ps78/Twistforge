@@ -9,9 +9,10 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import type { CompiledPuzzle, Turn } from "@twistforge/engine";
-import { applyTurn, cloneState, isBlocked, isLayerStuck, layerOf, piecesInLayers, solvedState, type PuzzleState } from "@twistforge/runtime";
-import { cellWidth, merge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
+import type { CellFace, CompiledPuzzle, Turn } from "@twistforge/engine";
+import { applyTurn, cloneState, isBlocked, isLayerStuck, layerOf, makeTurn, piecesInLayers, solvedState, type PuzzleState } from "@twistforge/runtime";
+import { addGrain, type GrainScale } from "./grain";
+import { cellWidth, fusedBridge, merge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
 import {
   chooseCandidate,
   clickTurn,
@@ -72,8 +73,12 @@ interface Drag {
   piece: number;
   point: Vec3;
   normal: Vec3;
-  /** The layer the drag turns; `blocked` when a piece lies across its cut, so nothing moves. */
-  chosen?: { candidate: DragCandidate; pieces: number[]; angle: number; blocked?: boolean };
+  /**
+   * The layer the drag turns, and the block that turns with it (`layers`: wider than the layer
+   * when it carries pieces held only through it); `blocked` when a piece lies across its cut, so
+   * nothing moves.
+   */
+  chosen?: { candidate: DragCandidate; layers: [number, number]; pieces: number[]; angle: number; blocked?: boolean };
 }
 
 /** A Three.js geometry from mesh data, with a colour per vertex if given. */
@@ -120,20 +125,32 @@ export class PuzzleView {
   private readonly root = new THREE.Group();
   private readonly ground: THREE.Mesh;
   private readonly light = new THREE.DirectionalLight(0xffffff, 1.7);
+  /**
+   * The light, its target and the ground, turned with the camera so the lighting stays where it
+   * is relative to the viewer: orbiting reads as the puzzle turning in front of a fixed lamp. Its
+   * rotation is the camera's rotation away from where {@link frameCamera} put it.
+   */
+  private readonly rig = new THREE.Group();
+  /** The inverse of the camera's rotation when it was framed: the rig's identity pose. */
+  private readonly homeView = new THREE.Quaternion();
+  /** Satin plastic: rough enough that highlights spread, with only a trace of lacquer. */
   private readonly body = new THREE.MeshPhysicalMaterial({
     color: 0x131417,
-    roughness: 0.42,
+    roughness: 0.62,
     metalness: 0,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.35,
+    clearcoat: 0.12,
+    clearcoatRoughness: 0.5,
   });
+  /** Stickers a little smoother than the body, as printed vinyl is, but no longer glassy. */
   private readonly sticker = new THREE.MeshPhysicalMaterial({
     vertexColors: true,
-    roughness: 0.3,
+    roughness: 0.48,
     metalness: 0,
-    clearcoat: 1,
-    clearcoatRoughness: 0.06,
+    clearcoat: 0.25,
+    clearcoatRoughness: 0.3,
   });
+  /** The grain's size for the puzzle shown (see {@link addGrain}). */
+  private readonly grainScale: GrainScale = { value: 1 };
   private readonly resize: ResizeObserver;
   private readonly raycaster = new THREE.Raycaster();
   private frame = 0;
@@ -182,21 +199,24 @@ export class PuzzleView {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environmentIntensity = 0.85;
     pmrem.dispose();
+    addGrain(this.body, this.grainScale, { bump: 0.09, roughness: 0.15 });
+    addGrain(this.sticker, this.grainScale, { bump: 0.04, roughness: 0.1 });
 
     this.light.castShadow = true;
     this.light.shadow.mapSize.set(2048, 2048);
     this.light.shadow.radius = 4;
-    this.scene.add(this.light, this.light.target);
     // The light's shadows fall on the pieces themselves (into the gaps, across a turning layer).
     // Under the puzzle a soft contact shadow does better than a cast one, which seen at a
-    // grazing angle reads as a dark plinth.
+    // grazing angle reads as a dark plinth. Light, target and ground ride on the rig, which
+    // follows the camera (see followCamera); the puzzle stays put at the origin.
     this.ground = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
       new THREE.MeshBasicMaterial({ map: contactShadow(), transparent: true, depthWrite: false, toneMapped: false }),
     );
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.renderOrder = -1;
-    this.scene.add(this.ground, this.root);
+    this.rig.add(this.light, this.light.target, this.ground);
+    this.scene.add(this.rig, this.root);
 
     // Registered before the controls, so a drag that starts on a piece can switch them off
     // before they see the event.
@@ -227,16 +247,30 @@ export class PuzzleView {
     this.axes = puzzle.axes.map((a) => new THREE.Vector3(...a.direction));
     const size = Math.min(...puzzle.pieces.map((p) => cellWidth(p.cell)));
     const style = styleFor(size, puzzle.pieces.length);
+    // About sixty grains across the smallest piece, whatever the puzzle's size.
+    this.grainScale.value = 60 / size;
     const colours = puzzle.faces.map((f) => new THREE.Color(f.colour));
     let radius = 0;
     const bodies: THREE.BufferGeometry[] = [];
     const tiles: (THREE.BufferGeometry | null)[] = [];
-    for (const piece of puzzle.pieces) {
+    // Fused neighbours (a bandaged puzzle) get a bridge across the gap between them, carried by
+    // the first of the two: they always turn together, so it never shows which one carries it.
+    const bridges = puzzle.pieces.map((): CellFace[][] => []);
+    for (const group of puzzle.jamming?.bandages ?? []) {
+      group.forEach((a, i) =>
+        group.slice(i + 1).forEach((b) => {
+          const bridge = fusedBridge(puzzle.pieces[a]!.cell, puzzle.pieces[b]!.cell);
+          if (bridge) bridges[a]!.push(bridge);
+        }),
+      );
+    }
+    puzzle.pieces.forEach((piece, id) => {
       for (const f of piece.cell) for (const v of f.vertices) radius = Math.max(radius, length(v));
-      bodies.push(geometryOf(roundedCell(piece.cell, style)));
+      const cells = [piece.cell, ...bridges[id]!];
+      bodies.push(geometryOf(cells.map((cell) => roundedCell(cell, style)).reduce(merge)));
       let tile: MeshData = { positions: [], normals: [], indices: [] };
       const colour: number[] = [];
-      for (const face of piece.cell) {
+      for (const face of cells.flat()) {
         if (face.sticker === undefined) continue;
         const one = stickerTile(face, style);
         const c = colours[puzzle.stickers[face.sticker]!.face]!;
@@ -245,7 +279,7 @@ export class PuzzleView {
       }
       tiles.push(tile.indices.length > 0 ? geometryOf(tile, colour) : null);
       this.resting.push(new THREE.Quaternion());
-    }
+    });
     const sets: [(THREE.BufferGeometry | null)[], THREE.Material][] = [
       [bodies, this.body],
       [tiles, this.sticker],
@@ -497,6 +531,7 @@ export class PuzzleView {
     if (this.controls.update()) this.dirty = true;
     if (this.dirty) {
       this.dirty = false;
+      this.followCamera();
       const started = performance.now();
       this.renderer.render(this.scene, this.camera);
       const info = this.renderer.info.render;
@@ -570,13 +605,16 @@ export class PuzzleView {
       // How far the drag will turn is not known yet: only a piece across the layer's cuts stops it
       // now. Whether the turn it ends on leaves pieces hanging is checked on release.
       if (candidate.layer < 0 || isLayerStuck(this.puzzle, this.state, candidate.axis, layers)) {
-        drag.chosen = { candidate, pieces: [], angle: 0, blocked: true };
+        drag.chosen = { candidate, layers, pieces: [], angle: 0, blocked: true };
         this.options.onBlocked?.({ axis: candidate.axis, layers, amount: 1 });
         return;
       }
       const order = this.puzzle.axes[candidate.axis]!.order;
-      const pieces = piecesInLayers(this.puzzle, this.state, candidate.axis, layers, order % 2 === 0 ? order / 2 : 1);
-      drag.chosen = { candidate, pieces, angle: 0 };
+      // A layer that would strand pieces held only through it carries them along, so they turn
+      // with the pointer from the start. Read for a quarter turn; the release checks the amount.
+      const block = makeTurn(this.puzzle, this.state, { axis: candidate.axis, layers, amount: 1 })?.layers ?? layers;
+      const pieces = piecesInLayers(this.puzzle, this.state, candidate.axis, block, order % 2 === 0 ? order / 2 : 1);
+      drag.chosen = { candidate, layers: block, pieces, angle: 0 };
     }
     if (drag.chosen.blocked) return;
     drag.chosen.angle = dragAngle(drag.chosen.candidate, moved);
@@ -585,7 +623,8 @@ export class PuzzleView {
 
   /**
    * Ends a drag: a click turns the face it was on, a drag snaps to the nearest whole turn, and a
-   * turn that would leave pieces hanging springs back.
+   * turn that cannot be made springs back. A layer that carries pieces held only through it
+   * turns as the wider block it makes, and that is the turn recorded.
    */
   private readonly onPointerUp = (event: PointerEvent) => {
     const drag = this.drag;
@@ -599,16 +638,21 @@ export class PuzzleView {
       return;
     }
     if (drag.chosen.blocked) return;
-    const { candidate, pieces, angle } = drag.chosen;
+    const { candidate, layers, angle } = drag.chosen;
+    let { pieces } = drag.chosen;
     const order = this.puzzle.axes[candidate.axis]!.order;
     let steps = snapSteps(angle, order);
     const amount = ((steps % order) + order) % order;
     const turn: Turn = { axis: candidate.axis, layers: [candidate.layer, candidate.layer], amount };
-    const refused = amount !== 0 && isBlocked(this.puzzle, this.state, turn);
+    const made = amount === 0 ? null : makeTurn(this.puzzle, this.state, turn);
+    const refused = amount !== 0 && !made;
     if (refused) {
-      // It would leave pieces hanging free: the layer springs back.
+      // It would leave pieces hanging free or bare an inside face: the layer springs back.
       steps = 0;
       this.options.onBlocked?.(turn);
+    } else if (made && (made.layers[0] !== layers[0] || made.layers[1] !== layers[1])) {
+      // The amount carries other pieces than the drag showed: they join it for the rest.
+      pieces = piecesInLayers(this.puzzle, this.state, made.axis, made.layers, made.amount);
     }
     const to = (steps * 2 * Math.PI) / order;
     this.current = {
@@ -619,7 +663,7 @@ export class PuzzleView {
       start: performance.now(),
       duration: Math.min(260, 60 + (Math.abs(to - angle) / (Math.PI / 2)) * QUARTER_TURN_MS) / this.speed,
       easing: easeOut,
-      commit: amount === 0 || refused ? undefined : turn,
+      commit: made ?? undefined,
       dragged: true,
     };
   };
@@ -635,10 +679,12 @@ export class PuzzleView {
       const layer = layerOf(puzzle, this.state, drag.piece, turn.axis);
       if (layer === undefined) return;
       turn.layers = [layer, layer];
-      if (isBlocked(puzzle, this.state, turn)) {
+      const made = makeTurn(puzzle, this.state, turn);
+      if (!made) {
         this.options.onBlocked?.(turn);
         return;
       }
+      turn.layers = made.layers;
     }
     const to = this.shortest(turn);
     const quarters = Math.abs(to) / (Math.PI / 2);
@@ -677,10 +723,21 @@ export class PuzzleView {
     const direction = new THREE.Vector3(0.95, 0.8, 1.5).normalize();
     this.camera.position.copy(direction.multiplyScalar(this.fitDistance(radius)));
     this.camera.lookAt(0, 0, 0);
+    this.homeView.copy(this.camera.quaternion).invert();
     this.controls.target.set(0, 0, 0);
     this.controls.minDistance = radius * 1.6;
     this.controls.maxDistance = radius * 8;
     this.controls.update();
+  }
+
+  /**
+   * Turns the light rig and the room's reflections by the camera's rotation since it was framed,
+   * so they keep their place on screen while the camera orbits. Rotating the lights rather than
+   * the puzzle leaves the pieces, their turn axes and every pick and projection in world space.
+   */
+  private followCamera(): void {
+    this.rig.quaternion.multiplyQuaternions(this.camera.quaternion, this.homeView);
+    this.scene.environmentRotation.setFromQuaternion(this.rig.quaternion);
   }
 
   /** How far away the camera must be for a sphere of this radius to fit with a margin. */

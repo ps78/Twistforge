@@ -24,7 +24,10 @@
 //!   cube turns round its centre. A 3×3×9 whose white centre is three upright strips, each as
 //!   tall as three thin layers, turns its thin top layers round them;
 //! - otherwise turns every piece that lies wholly inside the block: its pose gains the turn's
-//!   rotation about the axis, which passes through the centre.
+//!   rotation about the axis, which passes through the centre;
+//! - unless that would move part of a group of pieces **fused together** (a bandaged puzzle):
+//!   a fused group moves as one, so a turn that would split it is blocked. Bandaged cubes are
+//!   jamming puzzles for this reason alone, since their turns are symmetries of the cube.
 //!
 //! - and is **blocked too if it would leave pieces hanging free**: after it, every piece must
 //!   still be joined to the rest, face to face. A block that holds only part of a layer's
@@ -38,6 +41,12 @@
 //!   piece on that cube's top may show a bare side, never a bare top or bottom. Every other
 //!   piece shows only stickers. A 2×2×10's long sides cannot turn by a quarter then, as with
 //!   real towers: the layer beside would show its bare inner face.
+//!
+//! A turn refused for either of those last two reasons is often one a hand makes anyway: the
+//! pieces beyond the block that would hang free or show a bare foot are held only through the
+//! block, so they ride along with it. [`PoseState::make`] makes such a turn with the block widened
+//! to the end of its axis on the side that lets it pass, when exactly one side does, and says so;
+//! [`PoseState::turn`] makes only the block asked for.
 //!
 //! Turns are rotations about the centre, so a piece's place follows from its pose alone, and two
 //! pieces never overlap: the turning block is rigid, and everything else lies outside its slab.
@@ -188,6 +197,8 @@ pub enum Why {
     Apart,
     /// The turn would leave a face without a sticker facing outward.
     Inside,
+    /// The turn would move part of a group of pieces fused together (a bandaged puzzle).
+    Fused,
 }
 
 /// A turn that cannot be made now, and why.
@@ -206,6 +217,7 @@ impl fmt::Display for Blocked {
             Why::Across => "a piece lies across its cut",
             Why::Apart => "it would leave pieces hanging free",
             Why::Inside => "it would turn an inside face outward",
+            Why::Fused => "it would split pieces that are fused together",
         })
     }
 }
@@ -302,16 +314,19 @@ pub struct Jamming {
     looks: Vec<Vec<(Vec3, usize)>>,
     /// The piece whose home centre is at each place.
     home: HashMap<[i64; 3], usize>,
+    /// Groups of pieces fused together, by piece id (a bandaged puzzle); usually none.
+    pub bandages: Vec<Vec<usize>>,
 }
 
 impl Jamming {
-    /// Works out the poses and every piece's reach in each. Fails when the axes generate more
-    /// than [`MAX_POSES`] rotations.
+    /// Works out the poses and every piece's reach in each, and keeps the fused groups. Fails
+    /// when the axes generate more than [`MAX_POSES`] rotations.
     pub fn new(
         axes: &[Axis],
         pieces: &[Piece],
         stickers: &[Sticker],
         faces: &[Face],
+        bandages: Vec<Vec<usize>>,
     ) -> Result<Self, CompileError> {
         let step_matrices: Vec<Matrix> = axes
             .iter()
@@ -452,6 +467,7 @@ impl Jamming {
             centres,
             looks,
             home,
+            bandages,
         })
     }
 
@@ -500,13 +516,35 @@ impl Jamming {
             }
         }
         match crossing.first() {
-            None => Ok(moved),
-            Some(_) if self.a_column(axis_id, poses, &crossing, &moved, amount) => Ok(moved),
-            Some(&piece) => Err(Blocked {
-                piece,
-                why: Why::Across,
-            }),
+            None => {}
+            Some(_) if self.a_column(axis_id, poses, &crossing, &moved, amount) => {}
+            Some(&piece) => {
+                return Err(Blocked {
+                    piece,
+                    why: Why::Across,
+                });
+            }
         }
+        if let Some(piece) = self.split_group(&moved) {
+            return Err(Blocked {
+                piece,
+                why: Why::Fused,
+            });
+        }
+        Ok(moved)
+    }
+
+    /// A piece of a fused group that `moved` (ascending) takes only part of, if any: the first
+    /// member it leaves behind.
+    fn split_group(&self, moved: &[usize]) -> Option<usize> {
+        self.bandages.iter().find_map(|group| {
+            let left: Vec<usize> = group
+                .iter()
+                .copied()
+                .filter(|p| moved.binary_search(p).is_err())
+                .collect();
+            (!left.is_empty() && left.len() != group.len()).then(|| left[0])
+        })
     }
 
     /// Whether the pieces `moved` fill, in `after`, exactly the boxes they filled in `before`:
@@ -811,6 +849,49 @@ impl PoseState {
         Ok((Self { poses }, unsure))
     }
 
+    /// Makes a turn as a hand would, and says which turn that was. Usually it is `turn` itself.
+    /// But when `turn` is refused because it would leave pieces hanging free or turn an inside
+    /// face outward, the pieces beyond the block that cause it are held only through the block,
+    /// and in the hand they ride along with it: the owner's 2×2×4 after `R` turns the plane behind
+    /// `F` and the two cubes left in `F` with it. So the block is widened to the end of the axis
+    /// on one side or the other, short of the whole axis (which would only turn the puzzle over).
+    /// If exactly one of the two passes every rule, that is the turn made; if neither or both
+    /// does, `turn` stays refused for its own reason, since a hand could not say which.
+    ///
+    /// Scrambles use [`PoseState::turn`] instead: a widened block is a turn of its own there.
+    pub fn make(&mut self, puzzle: &CompiledPuzzle, turn: &Turn) -> Result<Turn, Blocked> {
+        let blocked = match self.turn(puzzle, turn) {
+            Ok(()) => return Ok(turn.clone()),
+            // Nothing a hand does widens a turn past a piece across its cut or a fused group
+            // it would split: those block outright.
+            Err(blocked) if matches!(blocked.why, Why::Across | Why::Fused) => return Err(blocked),
+            Err(blocked) => blocked,
+        };
+        let last = puzzle.axes[turn.axis].layer_count() - 1;
+        let (low, high) = (*turn.layers.start(), *turn.layers.end());
+        let mut wider = Vec::with_capacity(2);
+        if low > 0 && high < last {
+            wider.push(0..=high);
+            wider.push(low..=last);
+        }
+        let mut made = wider.into_iter().filter_map(|layers| {
+            let widened = Turn {
+                axis: turn.axis,
+                layers,
+                amount: turn.amount,
+            };
+            let mut next = self.clone();
+            next.turn(puzzle, &widened).ok().map(|()| (next, widened))
+        });
+        match (made.next(), made.next()) {
+            (Some((next, widened)), None) => {
+                *self = next;
+                Ok(widened)
+            }
+            _ => Err(blocked),
+        }
+    }
+
     /// Whether the puzzle is still one thing: every piece joined to the rest face to face.
     pub fn holds_together(&self, puzzle: &CompiledPuzzle) -> bool {
         data(puzzle).holds_together(&self.poses)
@@ -822,19 +903,28 @@ impl PoseState {
     }
 }
 
-/// Applies moves in order. Stops at the first blocked one and says which it was; the moves before
-/// it stay made.
+/// Applies moves in order, as a hand would ([`PoseState::make`]), and returns the moves made: a
+/// move whose block had to carry pieces beyond it comes back widened (`2F` as `Fw`), so that
+/// undoing it and naming it say what happened. Stops at the first blocked one and says which it
+/// was; the moves before it stay made.
 pub fn apply_moves(
     puzzle: &CompiledPuzzle,
     state: &mut PoseState,
     moves: &[Move],
-) -> Result<(), (usize, Blocked)> {
+) -> Result<Vec<Move>, (usize, Blocked)> {
+    let mut made = Vec::with_capacity(moves.len());
     for (index, m) in moves.iter().enumerate() {
-        state
-            .turn(puzzle, &m.turn(puzzle))
+        let turn = state
+            .make(puzzle, &m.turn(puzzle))
             .map_err(|blocked| (index, blocked))?;
+        // A widened block reaches an end of its axis, which notation always names.
+        made.push(if turn == m.turn(puzzle) {
+            *m
+        } else {
+            name_turn(puzzle, &turn).expect("a block from an end of its axis has a name")
+        });
     }
-    Ok(())
+    Ok(made)
 }
 
 /// The blocks of layers a scramble turns on an axis of `n` layers ([`ScrambleBlocks`]).
@@ -854,6 +944,7 @@ fn scramble_blocks(puzzle: &CompiledPuzzle, n: usize) -> Vec<RangeInclusive<usiz
                 blocks.push(0..=last);
             }
         }
+        ScrambleBlocks::EveryLayer => blocks.extend((0..n).map(|layer| layer..=layer)),
     }
     blocks
 }
@@ -880,7 +971,8 @@ fn leaves_open(puzzle: &CompiledPuzzle, next: &PoseState, turn: &Turn) -> bool {
 /// The next turn of a scramble, drawn evenly from the turns allowed now, or `None` if there is
 /// none. Preferred: on any axis but `previous`'s, leaving every other axis free to turn. Else any
 /// possible turn on those axes; else, when a layer out of line blocks them all, another block of
-/// `previous`'s axis.
+/// `previous`'s axis. Turns in `avoid`, found to lead only into dead ends from here, are never
+/// drawn (the same block by another amount still may be).
 ///
 /// Candidates that nothing lies across are drawn at random and only then checked in full (holding
 /// together is the dearest test); one that fails is dropped and another drawn. That is still an
@@ -889,6 +981,7 @@ fn draw(
     puzzle: &CompiledPuzzle,
     state: &PoseState,
     previous: Option<&Turn>,
+    avoid: &[Turn],
     rng: &mut Rng,
 ) -> Option<Turn> {
     for same_axis in [false, true] {
@@ -910,7 +1003,7 @@ fn draw(
                         layers: layers.clone(),
                         amount,
                     };
-                    if state.turn_pieces(puzzle, &turn).is_ok() {
+                    if !avoid.contains(&turn) && state.turn_pieces(puzzle, &turn).is_ok() {
                         candidates.push(turn);
                     }
                 }
@@ -935,21 +1028,52 @@ fn draw(
     None
 }
 
+/// How often a scramble may take a move back to leave a dead end (see [`scramble`]).
+pub const MAX_BACKTRACKS: u32 = 200;
+
 /// A random scramble of `length` moves, every one of them possible where it is made.
 ///
 /// The rules of [`crate::scramble`] hold where they can (blocks from either end up to half the
 /// layers, or from the tip; no axis twice in a row), and each move is drawn evenly from the blocks
 /// and amounts they allow that are not blocked at that point and leave every other axis free to
 /// turn (`draw`). So a scramble never jams the puzzle on the way, and ends on a
-/// state any axis can turn from. It stops early only if nothing at all is possible.
+/// state any axis can turn from where it can. When only the previous move's block can turn (a
+/// bandaged cube corners itself so), that move is taken back and another turn tried from where
+/// it was made, up to [`MAX_BACKTRACKS`] times a scramble; it stops early only past that, or
+/// when nothing at all is possible.
 pub fn scramble(puzzle: &CompiledPuzzle, seed: u64, length: u32) -> Vec<Move> {
     let mut rng = Rng::new(seed);
     let mut state = PoseState::solved(puzzle);
     let mut moves = Vec::with_capacity(length as usize);
-    let mut previous: Option<Turn> = None;
+    let mut turns: Vec<Turn> = Vec::with_capacity(length as usize);
+    // Per state on the way (solved first), the turns found to lead only into dead ends from it.
+    let mut dead: Vec<Vec<Turn>> = vec![Vec::new()];
+    let mut backtracks = 0;
     while moves.len() < length as usize {
-        let Some(turn) = draw(puzzle, &state, previous.as_ref(), &mut rng) else {
-            break;
+        let avoid = dead.last().expect("a list per state");
+        let Some(turn) = draw(puzzle, &state, turns.last(), avoid, &mut rng) else {
+            // Cornered: a bandaged cube can reach states where only the block just turned can
+            // turn, by any amount. The move is taken back and another tried from where it was
+            // made, which reaches the full length unless dead ends are everywhere.
+            backtracks += 1;
+            let Some(last) = turns.pop().filter(|_| backtracks <= MAX_BACKTRACKS) else {
+                break;
+            };
+            moves.pop();
+            dead.pop();
+            let order = puzzle.axes[last.axis].order;
+            let back = Turn {
+                axis: last.axis,
+                layers: last.layers.clone(),
+                amount: order - last.amount % order,
+            };
+            state
+                .turn(puzzle, &back)
+                .expect("a turn just made can be turned back");
+            dead.last_mut()
+                .expect("the state it was made from")
+                .push(last);
+            continue;
         };
         let Some(named) = name_turn(puzzle, &turn) else {
             break;
@@ -958,7 +1082,8 @@ pub fn scramble(puzzle: &CompiledPuzzle, seed: u64, length: u32) -> Vec<Move> {
             .turn(puzzle, &turn)
             .expect("only turns that are not blocked are offered");
         moves.push(named);
-        previous = Some(turn);
+        turns.push(turn);
+        dead.push(Vec::new());
     }
     moves
 }

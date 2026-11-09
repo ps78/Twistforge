@@ -34,6 +34,13 @@ pub struct PuzzleDefinition {
     /// own instead: a cube-shaped 3×3×9 whose white centre is three upright strips where the rest
     /// of its top third is three thin layers. Only for a jamming puzzle; usually empty.
     pub regions: Vec<Region>,
+    /// Groups of pieces fused together (a bandaged puzzle): each group names its pieces by a
+    /// point inside each one's cell. A fused group moves as one, so a turn that would move part
+    /// of it is blocked. The groups may have any shape (an edge fused with its two centres is
+    /// an L), which is why they are lists of cells rather than regions. Only for a jamming
+    /// puzzle, since whether a turn can be made then depends on where the groups are; usually
+    /// empty.
+    pub bandages: Vec<Vec<Vec3>>,
 }
 
 /// A part of the solid cut its own way ([`PuzzleDefinition::regions`]).
@@ -61,6 +68,9 @@ pub enum ScrambleBlocks {
     /// Blocks of one up to all but the last layer, counted from the tip: a tetrahedron's
     /// vertices turn, and the base layer is the rest of the puzzle.
     FromTip,
+    /// Every single layer, the inner ones too: a bandaged cube, whose slices often turn where
+    /// none of its faces can, so a scramble of faces alone runs into dead ends.
+    EveryLayer,
 }
 
 /// One face of the outer solid, and the colour its stickers have when solved.

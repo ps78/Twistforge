@@ -185,6 +185,15 @@ impl StabiliserChain {
             .fold(BigUint::one(), |acc, l| acc.mul_small(l.orbit.len() as u32))
     }
 
+    /// The levels that move something, in base order: each one's base point and orbit. A solver
+    /// that fills a table per level needs both (`solve/words.rs`).
+    pub fn levels(&self) -> impl Iterator<Item = (u16, &[u16])> {
+        self.levels
+            .iter()
+            .filter(|l| l.orbit.len() > 1)
+            .map(|l| (l.base_point, l.orbit.as_slice()))
+    }
+
     /// Whether `element` (images of `0..degree`) is in the group.
     pub fn contains(&self, element: &[u16]) -> bool {
         assert_eq!(element.len(), self.degree);

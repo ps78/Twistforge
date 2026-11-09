@@ -149,6 +149,29 @@ function box(lo: Vec, hi: Vec, turn: number, tinted: boolean): Body {
   return { vertices, normals: OCTA.map(r), cuts, tints: tinted ? [{ n: [0, 1, 0], d: lo[1] - 1 }] : [] };
 }
 
+/** A block of pieces fused together: a box with no cuts inside it. */
+const block = (lo: Vec, hi: Vec, tinted = false): Body => ({ ...box(lo, hi, 0, tinted), cuts: [] });
+
+/**
+ * A bandaged 3×3×3 seen from above: the two lower layers cut as usual, the top layer in fused
+ * blocks of two around one free corner, which is tinted. Blocks are listed back to front.
+ */
+function bandagedBodies(yaw: number): Body[] {
+  const top = [
+    block([0, 2, 2], [1, 3, 3], true),
+    block([1, 2, 2], [3, 3, 3]),
+    block([0, 2, 0], [1, 3, 2]),
+    block([1, 2, 0], [3, 3, 1]),
+    block([1, 2, 1], [3, 3, 2]),
+  ];
+  // How near a block's middle is to the viewer, who looks from z after turning `yaw` about y.
+  const near = (b: Body) => {
+    const m = b.vertices.reduce((a, v) => [a[0] + v[0], a[1] + v[1], a[2] + v[2]] as Vec, [0, 0, 0] as Vec);
+    return -Math.sin(yaw) * m[0] + Math.cos(yaw) * m[2];
+  };
+  return [box([0, 0, 0], [3, 2, 3], 0, false), ...top.sort((a, b) => near(a) - near(b))];
+}
+
 /** A puzzle family, by its wire name. */
 type Family = PuzzleSpec["family"];
 /** The three axes of a cube, up first. */
@@ -191,6 +214,8 @@ const DRAWINGS: Record<Family, Drawing> = {
     yaw: 0.62,
     pitch: 0.5,
   },
+  // A 3×3×3 whose top layer is fused into blocks of two round one free corner.
+  bandaged: { bodies: bandagedBodies(0.62), yaw: 0.62, pitch: 0.5 },
 };
 
 /** The corners of the face of `vertices` facing `n`, in order round it. */

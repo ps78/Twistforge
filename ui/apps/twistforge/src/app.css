@@ -303,7 +303,7 @@ button:disabled {
 /* The puzzle picker: one icon per family, all on one line. */
 .families {
   display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
+  grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 4px;
   /* The tinted turning layer; on the picked (accent) button it turns white. */
   --icon-layer: var(--accent);

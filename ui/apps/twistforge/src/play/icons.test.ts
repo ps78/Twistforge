@@ -15,6 +15,7 @@ const FAMILIES: PuzzleSpec["family"][] = [
   "vertexIcosahedron",
   "cuboid",
   "cubeShaped",
+  "bandaged",
 ];
 
 /** Every number in a set of paths. */

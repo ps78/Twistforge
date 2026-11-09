@@ -41,12 +41,12 @@ project images onto it, and later design whole new mechanisms and print them.
 | Family | Range | Notes |
 | --- | --- | --- |
 | Cubes | 2×2×2 … 10×10×10 | Odd sizes have fixed centres, even sizes do not. |
-| Cuboids | x×y×z, each side 2…10 | **Built shape-shifting** (2026-11-08, the owner's choice): every layer turns by a quarter, so a non-square layer leaves the outline, and a turn is blocked while a piece lies across its cut ([jamming puzzles](#jamming-puzzles)). The 180°-only cuboid is the same puzzle turned by half turns and square faces only. Not solved yet. **Built too: cube-shaped cuboids with squashed layers** (the 3×3×9, WitEden's 3×3×9 II with its white and yellow centres in three strips, C4U's 3×3×5), which do not shift shape: every quarter turn of a regular layer is possible, and the thin slices jam once the puzzle is scrambled. Next: building any such cube in the app (cuts per axis plus regions). |
+| Cuboids | x×y×z, each side 2…10 | **Built shape-shifting** (2026-11-08, the owner's choice): every layer turns by a quarter, so a non-square layer leaves the outline, and a turn is blocked while a piece lies across its cut ([jamming puzzles](#jamming-puzzles)). The 180°-only cuboid is the same puzzle turned by half turns and square faces only. **Solved 2026-11-09**, shape first and then colours, except the cuboids with two sides two apart and of one parity (4×4×6, 3×5×7, …) ([solvers](#2-efficient-solver)). **Built too: cube-shaped cuboids with squashed layers** (the 3×3×9, WitEden's 3×3×9 II with its white and yellow centres in three strips, C4U's 3×3×5), which do not shift shape: every quarter turn of a regular layer is possible, and the thin slices jam once the puzzle is scrambled. Next: building any such cube in the app (cuts per axis plus regions). |
 | Pyraminx | 3 layers (classic) and up: Master (4), Professor (5), … | Tips are trivial pieces but are part of the state. **Built: 3 to 10 layers**, each checked against a published closed formula ([m4-plan.md](m4-plan.md)). |
 | Megaminx | Kilominx (2), Megaminx (3), Master Kilominx (4), Gigaminx (5), … Teraminx (7), Petaminx (9) | Even sizes have no fixed centres. **Built: the odd sizes 3, 5, 7, 9**, each checked against a published closed formula. The even ones (Kilominx, Master Kilominx) cannot be described by cuts perpendicular to face axes (their centre pieces meet in the face's middle); they need other axes. |
 | Octahedra | Face-turning: Skewb Diamond (2), FTO (3), … ; vertex-turning: Trajber's Octahedron (3), … | **Built: face-turning 2 to 10, vertex-turning 3, 5, 7, 9** (a cube's mechanism; even sizes cut along the solid's edges), each checked against a closed formula and the published figures ([m4-plan.md](m4-plan.md#third-slice-the-octahedra-and-icosahedra-2026-11-07)). Solved by commutators. |
 | Icosahedra | Face-turning (ten axes of order 3), vertex-turning (the Megaminx's six axes) | **Built: face-turning 2 to 5, vertex-turning 2 to 9**, each checked against a closed formula, and solved by commutators: 3-cycles pure relative to an order of the orbits, and twist pairs for the odd vertex-turning tips. |
-| Bandaged cubes | Any of the above with pieces fused together | Read as **bandaged** (fused pieces block some turns), see [open decisions](#open-decisions). |
+| Bandaged cubes | Any of the above with pieces fused together | Read as **bandaged** (fused pieces block some turns), see [open decisions](#open-decisions). **Built 2026-11-09: the owner's 3×3×3 with one free corner**, played and solved optimally; bandages are fused groups of cells on a jamming definition ([jamming puzzles](#jamming-puzzles)). Next: more models, then building one in the app. |
 | Builder variants | Any of the above with a new outer shape or images | Same mechanism, new appearance. |
 | New mechanisms | Optional | User-defined cut planes and axes. |
 
@@ -121,9 +121,10 @@ all?"), which is how a camera scan or a hand-entered state is checked. And it gi
 solver that always works, though its solutions are long.
 
 **Bandaged puzzles are not groups.** Whether a move is legal depends on the state, since a fused
-block may straddle a cut. The model carries a legality check per move. Solvers that assume a group
-(Schreier–Sims, commutators) do not apply, and bandaged puzzles get search-based solving instead,
-see [risks](#risks).
+block may straddle a cut. Solvers that assume a group (Schreier–Sims, commutators) do not apply.
+A bandaged puzzle is a jamming puzzle with groups of cells fused (`bandages`, below); the small
+ones are solved from a complete distance table, see [the solver table](#2-efficient-solver) and
+[risks](#risks).
 
 ### Jamming puzzles
 
@@ -139,8 +140,13 @@ moves the pieces lying wholly inside it, and is **blocked** while a piece lies a
 cuts (unless those pieces make a column round the axis, which stays while the rest turns round
 it), when it would leave pieces hanging free (after a turn every piece is joined to the rest
 face to face), or when it would turn an inside face outward: as on the owner's 2×2×4 and 4×4×6,
-bare faces show only on the sides of pieces that stick out from a face. That is the same "legality depends on the state" as a bandaged puzzle, here
-following from geometry alone. "Solved" is by look, as always: the outline and every sticker as at home, up to a turn of
+bare faces show only on the sides of pieces that stick out from a face. A turn refused for either
+of those last two reasons is made anyway when the pieces it would strand are held only through
+its block: they ride along, so the block widens to the end of its axis on the one side that lets
+it pass (the plane behind `F` on a shape-shifted 2×2×4 turns with the cube left in `F`, as `Fw`),
+and the move is recorded as made. That is the same "legality depends on the state" as a bandaged puzzle, here
+following from geometry alone. **Bandages** are groups of cells fused together, on any jamming
+definition: a turn that would move part of a group is blocked (2026-11-09). "Solved" is by look, as always: the outline and every sticker as at home, up to a turn of
 the whole puzzle. Such a puzzle is not a group, so it has no order to count; its oracle is the
 cube (a cuboid with equal sides must show what the cube shows). The decision and the details are
 in [decisions.md](decisions.md) (2026-11-08) and [m4-plan.md](m4-plan.md).
@@ -257,10 +263,10 @@ mainly as a correctness reference.
 | 2×2×2 | Optimal from a full distance table (3.67 M states, a few MB) | ≤ 11 HTM |
 | 3×3×3 | Kociemba two-phase | ~20–22 HTM in milliseconds |
 | N×N×N, N ≥ 4 | Reduction: centres → edge pairing → 3×3 two-phase, plus parity fixes | grows with N |
-| Cuboids (shape-shifting) | Not yet. Plan: restore the outline by search, then solve the rest with half turns and square quarter turns (a group) | |
+| Cuboids (shape-shifting, cube-shaped) | Built 2026-11-09 (`solve/shapes.rs`): the shape restored by a search over shapes (a table round home, a descent with commutators beyond it), then the colours by the group solvers on the shape-keeping turns compiled as an ordinary puzzle (the cube's own for equal sides), after a product of loops; word tables over a stabiliser chain where those cannot finish. The 2×2×3 by its complete table. Not yet: phase 1 for the cuboids with two sides two apart and of one parity (4×4×6, 3×5×7, …) and the 3×3×9s | optimal for the 2×2×3, hundreds of moves for big cuboids |
 | Pyraminx | Optimal from a full table (933 120 states without tips) | ≤ 11 + tips |
 | Megaminx family | Phase-based IDA* (block building) with small pruning tables, commutators for the last pieces | |
-| Bandaged | IDA* / bidirectional BFS over legal moves, see [risks](#risks) | |
+| Bandaged | Optimal from a complete distance table over the states up to a turn of the whole puzzle, where it fits (up to 3 million; the owner's cube has 1 108 800). Bigger ones: the cuboids' shape-first solver, once it takes fused groups (H cannot be compiled with them; the word tables can) | optimal, slice turns counting one |
 
 A specialised solver is an accelerator: it must produce a solution the generic checker confirms,
 and if it cannot handle a state the generic solver takes over.
@@ -299,8 +305,8 @@ Solves are jobs, not requests: started, progress-streamed (current search depth)
 
 ### 4. 3D visualization and play
 
-- **Renderer**: Three.js with physically-based materials: plastic body with a light clearcoat,
-  glossy stickers, image-based lighting from an HDR environment, soft shadows, ambient occlusion.
+- **Renderer**: Three.js with physically-based materials: satin plastic body with a fine grain
+  and a trace of clearcoat, satin stickers, image-based lighting from an HDR environment, soft shadows, ambient occlusion.
   Each piece is a real solid from the CSG step. It has rounded edges, visible gaps, and stickers as
   slightly inset rounded tiles. A stickerless (tiled) look is an option.
 - **Scale**: a 10×10×10 has 488 visible pieces, and a Teraminx several hundred more. Each piece is merged into
@@ -476,7 +482,7 @@ Each one ships something usable.
 | **M1** | Engine core: cubes | Geometry compiler, state, moves, notation for N×N×N. Group-order tests pass for 2…10. **Done 2026-11-06**, see [m1-plan.md](m1-plan.md). |
 | **M2** | Play a cube | Three.js renderer at the realism bar, drag-to-turn, animation, scramble, undo. 2×2 … 10×10. **Done 2026-11-06**, see [m2-plan.md](m2-plan.md). |
 | **M3** | Solve a cube | Generic commutator solver; 2×2 optimal; 3×3 two-phase; solution playback. Then N×N reduction. **Built 2026-11-06 except true reduction** (big cubes are solved in stages meanwhile), see [m3-plan.md](m3-plan.md). |
-| **M4** | All families | Cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes in engine, renderer and solvers. **Started 2026-11-06: the classic Pyraminx (optimal solver) and Megaminx (commutators), in engine, both bridges, renderer and Play page; 2026-11-07: every Pyraminx from 3 to 10 layers and the Megaminx at 3, 5, 7, 9 (commutators); then the octahedra and icosahedra, each by faces and by vertices, all solved by commutators; 2026-11-08: the shape-shifting cuboids, 2 to 10 per side, played but not yet solved**, see [m4-plan.md](m4-plan.md). |
+| **M4** | All families | Cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes in engine, renderer and solvers. **Started 2026-11-06: the classic Pyraminx (optimal solver) and Megaminx (commutators), in engine, both bridges, renderer and Play page; 2026-11-07: every Pyraminx from 3 to 10 layers and the Megaminx at 3, 5, 7, 9 (commutators); then the octahedra and icosahedra, each by faces and by vertices, all solved by commutators; 2026-11-08: the shape-shifting cuboids, 2 to 10 per side, played but not yet solved; 2026-11-09: the owner's bandaged cube, solved optimally, then the cuboid solver (shape first, then colours)**, see [m4-plan.md](m4-plan.md). |
 | **M5** | Optimal 3×3 | Table generation (CLI), server solve jobs with progress and cancel; measure on target hardware. |
 | **M6** | Camera scan | Guided capture, colour classification, validation, correction UI — cubes first. |
 | **M7** | Builder studio | Shape mods, cut-plane offsets, image projection, appearance-derived solved state, projects. |
@@ -496,7 +502,8 @@ contract is stable.
 - **Bandaged puzzles.** They are not groups, so the generic commutator solver and the membership
   test do not apply, and some bandaged configurations are hard even for search. Plan: search-based
   solving within a time budget, with a clear "no solution found in time" outcome. Restrict the
-  supported bandages if needed.
+  supported bandages if needed. **2026-11-09:** small ones get a complete table (refused past 3
+  million states, with that message); the shape-graph spike measured how the bigger ones split.
 - **Three toolchains, two bridges, one more container.** Cargo, dotnet and pnpm all have to build,
   the engine is reached through WASM and over HTTP, and the solver service is one more thing to
   deploy and monitor. Mitigation: M0 proves both bridges and the three-container compose file before

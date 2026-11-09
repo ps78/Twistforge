@@ -46,6 +46,10 @@ pub fn scramble(puzzle: &CompiledPuzzle, seed: u64, length: u32) -> Vec<Move> {
                 }
             }
             ScrambleBlocks::FromTip => 0..=rng.below((n - 1).max(1)),
+            ScrambleBlocks::EveryLayer => {
+                let layer = rng.below(n);
+                layer..=layer
+            }
         };
         let amount = 1 + rng.below(info.order as usize - 1) as u32;
         let turn = Turn {

@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
 use crate::appearance::Appearance;
+use crate::bandaged;
 use crate::compile::{self as compiler, CompiledPuzzle};
 use crate::count;
 use crate::cube;
@@ -116,6 +117,29 @@ pub enum PuzzleSpec {
         /// Which one.
         model: CubeShapedModel,
     },
+    /// A bandaged 3×3×3: one of the models in [`BandagedModelWire`].
+    Bandaged {
+        /// Which one.
+        model: BandagedModelWire,
+    },
+}
+
+/// The bandaged cubes on offer, by the names the wire uses.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum BandagedModelWire {
+    /// The `UFR` corner free, the `BL` edge fused with its two centres, every other piece fused
+    /// to one neighbour: only `U`, `F` and `R` turn at home.
+    #[serde(rename = "one-free-corner")]
+    OneFreeCorner,
+}
+
+/// The wire name of a bandaged cube to the generator's own type, which stays free of serde.
+impl From<BandagedModelWire> for bandaged::BandagedModel {
+    fn from(m: BandagedModelWire) -> Self {
+        match m {
+            BandagedModelWire::OneFreeCorner => Self::OneFreeCorner,
+        }
+    }
 }
 
 /// The cube-shaped cuboids on offer, by the names the wire uses.
@@ -290,6 +314,9 @@ pub enum SolveMethod {
     Staged,
     /// The generic solver: commutators, for any puzzle. Long but always found.
     Commutator,
+    /// A jamming puzzle too big for a table (the cuboids): its shape restored by search, then
+    /// its colours solved in the group of turn sequences that keep the shape.
+    Shape,
 }
 
 /// The method a request asks for, to the solver's own type.
@@ -301,6 +328,7 @@ impl From<SolveMethod> for solve::Method {
             SolveMethod::TwoPhase => Self::TwoPhase,
             SolveMethod::Staged => Self::Staged,
             SolveMethod::Commutator => Self::Commutator,
+            SolveMethod::Shape => Self::Shape,
         }
     }
 }
@@ -314,6 +342,7 @@ impl From<solve::Method> for SolveMethod {
             solve::Method::TwoPhase => Self::TwoPhase,
             solve::Method::Staged => Self::Staged,
             solve::Method::Commutator => Self::Commutator,
+            solve::Method::Shape => Self::Shape,
         }
     }
 }
@@ -379,7 +408,9 @@ pub struct CountStatesResult {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlgorithmResult {
-    /// The moves in canonical spelling.
+    /// The moves in canonical spelling. On a jamming puzzle these are the moves as made: a move
+    /// whose block carried the pieces beyond it along comes back widened (`2F` as `Fw`), here and
+    /// in every field below ([`jam::PoseState::make`]).
     pub moves: String,
     /// The moves with neighbours merged and cancelled.
     pub simplified: String,
@@ -398,7 +429,7 @@ pub struct AlgorithmResult {
     /// [`JammingWire::poses`]), by piece id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poses: Option<Vec<u8>>,
-    /// Every move as written (text, then turns), with its name.
+    /// Every move as written (text, then turns), with its name; as made, on a jamming puzzle.
     pub turns: Vec<MoveWire>,
 }
 
@@ -420,7 +451,8 @@ pub struct ScrambleResult {
 pub struct SolveResult {
     /// The solver that found it (never `auto`).
     pub method: SolveMethod,
-    /// Whether it is as short as possible (half-turn metric). The UI says "optimal" only then,
+    /// Whether it is as short as possible: in the half-turn metric, or on a jamming puzzle in moves
+    /// of one block each (slice turns count one). The UI says "optimal" only then,
     /// and "efficient" otherwise (design.md, "Optimal solver").
     pub optimal: bool,
     /// The solution in the puzzle's notation, simplified.
@@ -539,6 +571,10 @@ pub struct JammingWire {
     pub compose: Vec<Vec<u8>>,
     /// Per axis, the pose of one step clockwise seen from its tip.
     pub steps: Vec<u8>,
+    /// Groups of pieces fused together, by piece id (a bandaged puzzle): a turn that would move
+    /// part of a group is blocked. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bandages: Vec<Vec<usize>>,
 }
 
 /// A face of the outer solid.
@@ -778,6 +814,7 @@ impl CompiledPuzzleWire {
                     .collect(),
                 compose: s.compose.clone(),
                 steps: s.steps.clone(),
+                bandages: s.bandages.clone(),
             }),
         }
     }
@@ -934,6 +971,7 @@ fn compile_spec(spec: &PuzzleSpec) -> Result<Rc<CompiledPuzzle>, JobError> {
             cuboid::cuboid(*x, *y, *z).map_err(JobError::Invalid)?
         }
         PuzzleSpec::CubeShaped { model } => cuboid::cube_shaped((*model).into()),
+        PuzzleSpec::Bandaged { model } => bandaged::bandaged((*model).into()),
     };
     let puzzle = Rc::new(
         compiler::compile(&definition).map_err(|e| JobError::Invalid(format!("compile: {e}")))?,
@@ -1004,16 +1042,18 @@ fn read_moves(
 
 /// Applies moves to a jamming puzzle from solved, failing on the first that is blocked.
 fn pose_state(puzzle: &CompiledPuzzle, moves: &[Move]) -> Result<PoseState, JobError> {
-    pose_state_from(puzzle, &[], moves)
+    pose_state_from(puzzle, &[], moves).map(|(state, _)| state)
 }
 
-/// Applies `before` and then `moves` to a jamming puzzle from solved, failing on the first
-/// that is blocked. Moves are numbered within `moves`.
+/// Applies `before` and then `moves` to a jamming puzzle from solved, as a hand would
+/// ([`jam::apply_moves`]), failing on the first that is blocked. Moves are numbered within
+/// `moves`. Returns the state and `moves` as made: one whose block carried pieces beyond it
+/// comes back widened.
 fn pose_state_from(
     puzzle: &CompiledPuzzle,
     before: &[Move],
     moves: &[Move],
-) -> Result<PoseState, JobError> {
+) -> Result<(PoseState, Vec<Move>), JobError> {
     let mut state = PoseState::solved(puzzle);
     jam::apply_moves(puzzle, &mut state, before).map_err(|(index, blocked)| {
         JobError::Invalid(format!(
@@ -1021,14 +1061,14 @@ fn pose_state_from(
             index + 1
         ))
     })?;
-    jam::apply_moves(puzzle, &mut state, moves).map_err(|(index, blocked)| {
+    let made = jam::apply_moves(puzzle, &mut state, moves).map_err(|(index, blocked)| {
         JobError::Invalid(format!(
             "move {} ({}) is blocked: {blocked}",
             index + 1,
             moves[index].format(puzzle)
         ))
     })?;
-    Ok(state)
+    Ok((state, made))
 }
 
 /// Runs an `algorithm` job: applies `from` and then the moves, and reports the moves as written,
@@ -1037,13 +1077,15 @@ fn run_algorithm(request: &AlgorithmRequest) -> Result<JobResult, JobError> {
     let puzzle = compile_spec(&request.puzzle)?;
     let before = read_moves(&puzzle, "", &request.from)?;
     let moves = read_moves(&puzzle, &request.moves, &request.turns)?;
-    let simplified = notation::simplify(&puzzle, &moves);
-    let summary = |solved: bool, state: Vec<OrbitStateWire>, poses: Option<Vec<u8>>| {
+    // The moves reported are those made: on a jamming puzzle a move can carry the pieces beyond
+    // its block along, and comes back widened.
+    let summary = |moves: &[Move], solved: bool, state: Vec<OrbitStateWire>, poses| {
+        let simplified = notation::simplify(&puzzle, moves);
         JobResult::Algorithm(AlgorithmResult {
-            moves: notation::format(&puzzle, &moves),
+            moves: notation::format(&puzzle, moves),
             simplified: notation::format(&puzzle, &simplified),
-            inverse: notation::format(&puzzle, &notation::invert(&puzzle, &moves)),
-            metrics: notation::metrics(&puzzle, &moves).into(),
+            inverse: notation::format(&puzzle, &notation::invert(&puzzle, moves)),
+            metrics: notation::metrics(&puzzle, moves).into(),
             simplified_metrics: notation::metrics(&puzzle, &simplified).into(),
             solved,
             state,
@@ -1052,8 +1094,9 @@ fn run_algorithm(request: &AlgorithmRequest) -> Result<JobResult, JobError> {
         })
     };
     if puzzle.jamming.is_some() {
-        let state = pose_state_from(&puzzle, &before, &moves)?;
+        let (state, made) = pose_state_from(&puzzle, &before, &moves)?;
         return Ok(summary(
+            &made,
             state.is_solved(&puzzle),
             Vec::new(),
             Some(state.poses),
@@ -1072,7 +1115,7 @@ fn run_algorithm(request: &AlgorithmRequest) -> Result<JobResult, JobError> {
             orientations: o.orientations,
         })
         .collect();
-    Ok(summary(solved, orbits, None))
+    Ok(summary(&moves, solved, orbits, None))
 }
 
 /// Runs a `scramble` job. With no length given, a solver that can reach a uniformly random state
@@ -1132,30 +1175,45 @@ fn run_solve(
 ) -> Result<JobResult, JobError> {
     let puzzle = compile_spec(&request.puzzle)?;
     let moves = read_moves(&puzzle, &request.moves, &request.turns)?;
-    if puzzle.jamming.is_some() {
-        // Checked first, so a blocked move is reported as such rather than as no solver.
-        pose_state(&puzzle, &moves)?;
-        return Err(JobError::Invalid(
-            "there is no solver for jamming puzzles yet".into(),
-        ));
-    }
-    let mut state = State::solved(&puzzle);
-    notation::apply(&puzzle, &mut state, &moves);
-    let appearance = Appearance::plain(&puzzle);
-    let solution = solvers_for(&request.puzzle)
-        .solve(
-            &puzzle,
-            &appearance,
-            &state,
-            request.method.into(),
-            &mut on_progress,
-        )
-        .map_err(|e| match e {
-            solve::SolveError::Cancelled => JobError::Cancelled,
-            solve::SolveError::Unavailable(m) => JobError::Invalid(m),
-            solve::SolveError::Failed(m) => JobError::Invalid(format!("solver failed: {m}")),
-        })?;
-    let named = name_all(&puzzle, &solution.turns)?;
+    let failed = |e| match e {
+        solve::SolveError::Cancelled => JobError::Cancelled,
+        solve::SolveError::Unavailable(m) => JobError::Invalid(m),
+        solve::SolveError::Failed(m) => JobError::Invalid(format!("solver failed: {m}")),
+    };
+    let (solution, named) = if puzzle.jamming.is_some() {
+        // A blocked move is reported as such, before any solving.
+        let state = pose_state(&puzzle, &moves)?;
+        let solution = solvers_for(&request.puzzle)
+            .solve_poses(&puzzle, &state, request.method.into(), &mut on_progress)
+            .map_err(failed)?;
+        // Named one by one, not simplified: the solution is shortest already, and each turn is
+        // one the table checked could be made where it is made.
+        let named = solution
+            .turns
+            .iter()
+            .map(|t| {
+                notation::name_turn(&puzzle, t).ok_or_else(|| {
+                    JobError::Invalid(format!("the solver made a turn with no name: {t:?}"))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        (solution, named)
+    } else {
+        let mut state = State::solved(&puzzle);
+        notation::apply(&puzzle, &mut state, &moves);
+        let appearance = Appearance::plain(&puzzle);
+        let solution = solvers_for(&request.puzzle)
+            .solve(
+                &puzzle,
+                &appearance,
+                &state,
+                request.method.into(),
+                &mut on_progress,
+            )
+            .map_err(failed)?;
+        let named = name_all(&puzzle, &solution.turns)?;
+        (solution, named)
+    };
     Ok(JobResult::Solve(SolveResult {
         method: solution.method.into(),
         optimal: solution.optimal,
