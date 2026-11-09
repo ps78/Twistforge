@@ -9,9 +9,9 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import type { CompiledPuzzle, Turn } from "@twistforge/engine";
+import type { CellFace, CompiledPuzzle, Turn } from "@twistforge/engine";
 import { applyTurn, cloneState, isBlocked, isLayerStuck, layerOf, makeTurn, piecesInLayers, solvedState, type PuzzleState } from "@twistforge/runtime";
-import { cellWidth, merge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
+import { cellWidth, fusedBridge, merge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
 import {
   chooseCandidate,
   clickTurn,
@@ -235,12 +235,24 @@ export class PuzzleView {
     let radius = 0;
     const bodies: THREE.BufferGeometry[] = [];
     const tiles: (THREE.BufferGeometry | null)[] = [];
-    for (const piece of puzzle.pieces) {
+    // Fused neighbours (a bandaged puzzle) get a bridge across the gap between them, carried by
+    // the first of the two: they always turn together, so it never shows which one carries it.
+    const bridges = puzzle.pieces.map((): CellFace[][] => []);
+    for (const group of puzzle.jamming?.bandages ?? []) {
+      group.forEach((a, i) =>
+        group.slice(i + 1).forEach((b) => {
+          const bridge = fusedBridge(puzzle.pieces[a]!.cell, puzzle.pieces[b]!.cell);
+          if (bridge) bridges[a]!.push(bridge);
+        }),
+      );
+    }
+    puzzle.pieces.forEach((piece, id) => {
       for (const f of piece.cell) for (const v of f.vertices) radius = Math.max(radius, length(v));
-      bodies.push(geometryOf(roundedCell(piece.cell, style)));
+      const cells = [piece.cell, ...bridges[id]!];
+      bodies.push(geometryOf(cells.map((cell) => roundedCell(cell, style)).reduce(merge)));
       let tile: MeshData = { positions: [], normals: [], indices: [] };
       const colour: number[] = [];
-      for (const face of piece.cell) {
+      for (const face of cells.flat()) {
         if (face.sticker === undefined) continue;
         const one = stickerTile(face, style);
         const c = colours[puzzle.stickers[face.sticker]!.face]!;
@@ -249,7 +261,7 @@ export class PuzzleView {
       }
       tiles.push(tile.indices.length > 0 ? geometryOf(tile, colour) : null);
       this.resting.push(new THREE.Quaternion());
-    }
+    });
     const sets: [(THREE.BufferGeometry | null)[], THREE.Material][] = [
       [bodies, this.body],
       [tiles, this.sticker],

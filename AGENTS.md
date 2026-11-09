@@ -21,9 +21,12 @@ closed formulas derived orbit by orbit, all solved by commutators (the icosahedr
 that are pure relative to an order of their orbits); then the shape-shifting cuboids (2 to 10
 per side, 2026-11-08), whose pieces carry their own pose and whose turns can be blocked
 (`engine/core/src/jam.rs`, "jamming" puzzles), and the cube-shaped cuboids with squashed layers
-(3×3×9, 3×3×9 II, 3×3×5), all played but not yet solved.
+(3×3×9, 3×3×9 II, 3×3×5), all played but not yet solved; then (2026-11-09) bandaged cubes as fused
+groups of cells on a jamming definition, with the owner's 3×3×3 solved optimally from a complete
+distance table (`solve/poses.rs`), after a spike on the shape graph
+(`engine/core/examples/shape_graph.rs`).
 What is left of M3 is **true N×N reduction**. What is left of M4 is a solver for the shape-shifting
-cuboids, building any cube-shaped cuboid in the app, bandaged cubes and the even Megaminx sizes
+cuboids, building any cube-shaped cuboid in the app, more bandaged cubes and the even Megaminx sizes
 (Kilominx, Master Kilominx), which need axes other than face axes; see
 [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
 Do not settle one silently. Record the outcome in [docs/decisions.md](docs/decisions.md).

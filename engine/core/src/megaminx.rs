@@ -164,6 +164,7 @@ pub fn megaminx(n: u32) -> Result<PuzzleDefinition, String> {
         scramble_blocks: ScrambleBlocks::EitherEnd,
         jamming: false,
         regions: Vec::new(),
+        bandages: Vec::new(),
     })
 }
 

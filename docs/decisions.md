@@ -767,3 +767,79 @@ if it stayed) and wrong about the motion: the cube has nothing else to hold it, 
 - **A drag carries the pieces from the start**, read for a quarter turn, so the cube in `F` turns
   with the pointer; the release checks the amount it snapped to, and if that carries other pieces,
   they join for the rest of the turn.
+
+## 2026-11-09 — Jamming and bandaged puzzles are to be solved through their shape graph (spike)
+
+The owner asked for a solver for the shape-shifting cuboids and for bandaged cubes, one of which
+they own: a 3×3×3 with the `UFR` corner free, one edge fused with its two centres and every other
+piece fused in pairs, turning only `U`, `F` and `R` at home. A spike measured the approach
+([m4-plan.md](m4-plan.md#spike-the-shape-graph-2026-11-09), `engine/core/examples/shape_graph.rs`).
+
+- **The approach: shape × colouring.** Which turns are legal depends only on the shape (which
+  kind of piece is where, which faces carry stickers, which pieces are fused). A solver restores
+  the shape by search in the shape graph S, then solves the colours in G\*, the group generated
+  by the loops at the home shape (Schreier's lemma over a spanning tree of S), with the existing
+  Schreier–Sims and commutator machinery. Why: it reuses the group tools, gives an exact state
+  count (|S| × |G\*|) as the oracle these puzzles lacked, and has no per-puzzle path. The design
+  table's earlier plans (half turns and square quarter turns for the cuboids, IDA\* for bandaged
+  cubes) are special cases or fallbacks of it. Evidence: the claim held on every random state
+  tried, and |S| × |G\*| matched an outright count on the 2×2×3 (13 547 520) and the bandaged
+  3×3×3.
+- **The owner's cube is small enough for an optimal table.** All 16 fusings that fit the
+  description (48 counting the three turns about the free corner) have 440 shapes up to rotation
+  and G\* of order 2 520 (even permutations of the seven corner+edge blocks): 1 108 800 states up
+  to rotation.
+- **The shape graph is small for small cuboids and large for big ones.** 2×2×3 to 3×3×4 have 1
+  to 2 187 shapes; 3×3×5, 3×4×5 and 4×4×6 grow 10–30 times a level and were stopped at the cap.
+  For those, the shape phase needs a heuristic search and G\* loops from a bounded search; not
+  measured yet.
+- **The owner's cube is fusing [6]** (`--list`), which they picked from drawings of all 16:
+  `BL+L+B BR+R DB+D DBL+DL DBR+DR DF+F DFL+FL DFR+FR UBL+UB UBR+UR UFL+UF UL+U`, `UFR` free.
+- **Still open:** how bandages
+  enter the engine. The spike fuses groups of cells outside it; the definition's `regions` are
+  convex and cannot describe an edge fused with two centres, so the engine needs fused groups of
+  cells (a list of cell sets on the definition, enforced in `jam.rs`). Not settled yet.
+
+## 2026-11-09 — Bandaged cubes in the engine; the owner's cube solved optimally
+
+Built: the owner's bandaged 3×3×3 (fusing [6] of the spike, `UFR` free) through engine, both
+bridges, runtime, renderer and Play page, with an optimal solver.
+[m4-plan.md](m4-plan.md#fifth-slice-bandaged-cubes-2026-11-09) has the details.
+
+- **Bandages are fused groups of cells, on a jamming definition** (`PuzzleDefinition::bandages`:
+  each group a list of points, one inside each fused cell). A turn that would move part of a group
+  is blocked (`Why::Fused`, "it would split pieces that are fused together"), and a hand never
+  widens its way past one (`make` treats it like a piece across a cut). Why groups of cells and not
+  regions: regions are convex and the owner's edge fused with its two centres is an L. Why not one
+  piece made of several cells: a piece's reach is a box, which for an L covers the core's cell and
+  would wrongly fill the grid that holding together and inside faces are checked on. Why the
+  jamming (pose) model, although a bandaged cube's turns are symmetries of the cube: whether a
+  turn can be made depends on the state there already, and the runtime's mirror, the refusal
+  messages and the renderer come with it. A non-jamming definition with bandages is refused.
+- **The generator** (`bandaged.rs`) writes groups as positions by face letters (`BL+L+B`). The
+  owner's cube is the model `one-free-corner` on the wire, "Bandaged 3×3×3 · one free corner" in
+  the app; to be renamed if the owner names the product.
+- **The solver is a complete distance table** (`solve/poses.rs`), not the spike's two phases:
+  the owner's cube has only 1 108 800 states up to a turn of the whole puzzle, so a breadth-first
+  search over all of them is optimal and simple. States are told apart by look and stored once per
+  orientation (turned by a *frame symmetry*, a rotation that maps the axes and cuts onto
+  themselves). Which turns are possible is asked of the full rules once per shape and reused, the
+  spike's finding that legality depends on the shape alone; every solution is made again with the
+  full rules and checked by look. The table holds exactly the spike's 1 108 800 states (a test),
+  and builds in 2.9 s natively and about 3 s in the browser, once per worker. Every block short of
+  a whole axis is one move (slice turns count one); `optimal` says so in the protocol's docs.
+  Puzzles past 3 million states are refused as too big.
+- **Solve is offered for the bandaged family only.** The engine would try any jamming puzzle,
+  but the cuboids have billions of states and would search for a while before giving up; the
+  Play page keeps Solve disabled for them, with a tooltip. Their solver remains the spike's plan.
+- **Scrambles of a bandaged cube turn slices too** (`ScrambleBlocks::EveryLayer`): often only a
+  slice and a face can turn, and a scramble of faces alone ran into dead ends after four or five
+  moves. **A jamming scramble now backs out of a dead end** (a state where only the block just
+  turned can turn): it takes the move back and tries another turn from there, remembering per
+  state which turns led nowhere, up to 200 times a scramble. Cuboid scrambles change only where
+  they used to stop early.
+- **The renderer bridges fused neighbours**: a cell from the middle of one to the middle of the
+  other, meshed like any cell and carried by the first, so a fused group shows as one block with
+  joined stickers. A drag that starts on the thin bridge counts as on that piece.
+- **The picker has ten icons on one row**; the bandaged cube's is a 3×3×3 whose top layer is
+  fused into blocks round one free corner.

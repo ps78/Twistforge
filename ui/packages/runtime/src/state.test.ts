@@ -143,6 +143,8 @@ describe("the runtime state", () => {
       { family: "cubeShaped", model: "3x3x9" },
       { family: "cubeShaped", model: "3x3x9-ii" },
       { family: "cubeShaped", model: "3x3x5" },
+      // The owner's bandaged cube: turns that would split a fused group are refused on both sides.
+      { family: "bandaged", model: "one-free-corner" },
     ];
     for (const [n, spec] of specs.entries()) {
       const p = compileSync(spec);
@@ -180,6 +182,20 @@ describe("the runtime state", () => {
         for (const t of [...kept].reverse()) applyTurn(p, state, invertTurn(p, t));
         expect(sameState(state, solvedState(p))).toBe(true);
       }
+    }
+  });
+
+  it("blocks the turns of the owner's bandaged cube that would split a fused group", () => {
+    const p = compileSync({ family: "bandaged", model: "one-free-corner" });
+    expect(p.jamming?.bandages).toHaveLength(12);
+    const state = solvedState(p);
+    // At home only U, F and R turn (layer 0 of each axis); D, L, B and every slice are fused fast.
+    for (let axis = 0; axis < 3; axis++) {
+      expect(isBlocked(p, state, { axis, layers: [0, 0], amount: 1 })).toBe(false);
+      expect(isBlocked(p, state, { axis, layers: [2, 2], amount: 1 })).toBe(true);
+      expect(isBlocked(p, state, { axis, layers: [1, 1], amount: 2 })).toBe(true);
+      // A hand cannot widen its way past a fused group.
+      expect(makeTurn(p, state, { axis, layers: [1, 1], amount: 1 })).toBeNull();
     }
   });
 

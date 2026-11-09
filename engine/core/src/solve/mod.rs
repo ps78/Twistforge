@@ -8,6 +8,8 @@
 //! - [`table`]: optimal solutions from a complete distance table, for small puzzles (the 2×2×2,
 //!   and the Pyraminx's edges and axial pieces, searched together with its tips).
 //! - [`twophase`]: Kociemba's two-phase algorithm for the 3×3×3: about twenty moves.
+//! - [`poses`]: optimal solutions for small jamming puzzles (the bandaged cubes), from a complete
+//!   distance table over their states, which are no group.
 //!
 //! Big cubes are solved in stages: the commutator library's parity stage first, then the cube's
 //! corners (and, on odd cubes, its middle edges) by the 2×2×2 table or two-phase, using outer
@@ -22,6 +24,7 @@
 pub mod commutator;
 pub mod coord;
 pub mod moves;
+pub mod poses;
 pub mod table;
 pub mod twophase;
 
@@ -38,6 +41,9 @@ use crate::state::{SolvedLooks, State};
 use commutator::{CommutatorError, Library};
 use moves::{Rotation, TurnMove, apply_turns, block, find_frame, inverse, rotations, single};
 use table::{DistanceTable, TableOrbit};
+
+use crate::jam::PoseState;
+use poses::PoseTable;
 use twophase::{CubeParts, TwoPhase};
 
 /// The solvers a request may ask for.
@@ -61,7 +67,8 @@ pub enum Method {
 pub struct Solution {
     /// The solver that produced it (never [`Method::Auto`]).
     pub method: Method,
-    /// Whether it is known to be as short as possible in the half-turn metric.
+    /// Whether it is known to be as short as possible: in the half-turn metric, or on a jamming
+    /// puzzle in moves of one block each.
     pub optimal: bool,
     /// The turns, to apply in order.
     pub turns: Vec<Turn>,
@@ -209,12 +216,76 @@ pub struct Solvers {
     table: OnceLock<Result<Arc<DistanceTable>, String>>,
     two_phase: OnceLock<Result<Arc<TwoPhase>, String>>,
     pyraminx: OnceLock<Result<Arc<PyraminxParts>, String>>,
+    poses: OnceLock<Result<Arc<PoseTable>, String>>,
 }
 
 impl Solvers {
     /// No tables yet.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The distance table of a small jamming puzzle, built on first use (reporting progress, and
+    /// cancellable) and kept; a puzzle too big for one is remembered as such.
+    fn pose_table(
+        &self,
+        puzzle: &CompiledPuzzle,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Arc<PoseTable>, SolveError> {
+        if let Some(table) = self.poses.get() {
+            return table.clone().map_err(SolveError::Unavailable);
+        }
+        let built = match PoseTable::build(puzzle, on_progress) {
+            Ok(table) => Ok(Arc::new(table)),
+            Err(SolveError::Unavailable(m)) => Err(m),
+            Err(e) => return Err(e),
+        };
+        self.poses
+            .get_or_init(|| built)
+            .clone()
+            .map_err(SolveError::Unavailable)
+    }
+
+    /// Solves a jamming puzzle's state from its distance table ([`poses`]): optimal, in moves
+    /// of one block each. Only [`Method::Auto`] and [`Method::Optimal`] apply. The solution is
+    /// made again with the full rules and checked by look before it is returned.
+    pub fn solve_poses(
+        &self,
+        puzzle: &CompiledPuzzle,
+        state: &PoseState,
+        method: Method,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Solution, SolveError> {
+        if !matches!(method, Method::Auto | Method::Optimal) {
+            return Err(SolveError::Unavailable(
+                "a jamming puzzle is solved only from a distance table (optimal)".into(),
+            ));
+        }
+        if state.is_solved(puzzle) {
+            return Ok(Solution {
+                method: Method::Optimal,
+                optimal: true,
+                turns: Vec::new(),
+            });
+        }
+        let table = self.pose_table(puzzle, on_progress)?;
+        let turns = table.solve(puzzle, state).map_err(SolveError::Failed)?;
+        let mut check = state.clone();
+        for turn in &turns {
+            check.turn(puzzle, turn).map_err(|b| {
+                SolveError::Failed(format!("a turn of the solution is blocked: {b}"))
+            })?;
+        }
+        if !check.is_solved(puzzle) {
+            return Err(SolveError::Failed(
+                "the table's solution does not look solved".into(),
+            ));
+        }
+        Ok(Solution {
+            method: Method::Optimal,
+            optimal: table.optimal,
+            turns,
+        })
     }
 
     /// The puzzle's whole-puzzle rotations, found once.

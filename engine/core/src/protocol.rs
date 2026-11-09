@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
 use crate::appearance::Appearance;
+use crate::bandaged;
 use crate::compile::{self as compiler, CompiledPuzzle};
 use crate::count;
 use crate::cube;
@@ -116,6 +117,29 @@ pub enum PuzzleSpec {
         /// Which one.
         model: CubeShapedModel,
     },
+    /// A bandaged 3×3×3: one of the models in [`BandagedModelWire`].
+    Bandaged {
+        /// Which one.
+        model: BandagedModelWire,
+    },
+}
+
+/// The bandaged cubes on offer, by the names the wire uses.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum BandagedModelWire {
+    /// The `UFR` corner free, the `BL` edge fused with its two centres, every other piece fused
+    /// to one neighbour: only `U`, `F` and `R` turn at home.
+    #[serde(rename = "one-free-corner")]
+    OneFreeCorner,
+}
+
+/// The wire name of a bandaged cube to the generator's own type, which stays free of serde.
+impl From<BandagedModelWire> for bandaged::BandagedModel {
+    fn from(m: BandagedModelWire) -> Self {
+        match m {
+            BandagedModelWire::OneFreeCorner => Self::OneFreeCorner,
+        }
+    }
 }
 
 /// The cube-shaped cuboids on offer, by the names the wire uses.
@@ -422,7 +446,8 @@ pub struct ScrambleResult {
 pub struct SolveResult {
     /// The solver that found it (never `auto`).
     pub method: SolveMethod,
-    /// Whether it is as short as possible (half-turn metric). The UI says "optimal" only then,
+    /// Whether it is as short as possible: in the half-turn metric, or on a jamming puzzle in moves
+    /// of one block each (slice turns count one). The UI says "optimal" only then,
     /// and "efficient" otherwise (design.md, "Optimal solver").
     pub optimal: bool,
     /// The solution in the puzzle's notation, simplified.
@@ -541,6 +566,10 @@ pub struct JammingWire {
     pub compose: Vec<Vec<u8>>,
     /// Per axis, the pose of one step clockwise seen from its tip.
     pub steps: Vec<u8>,
+    /// Groups of pieces fused together, by piece id (a bandaged puzzle): a turn that would move
+    /// part of a group is blocked. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bandages: Vec<Vec<usize>>,
 }
 
 /// A face of the outer solid.
@@ -780,6 +809,7 @@ impl CompiledPuzzleWire {
                     .collect(),
                 compose: s.compose.clone(),
                 steps: s.steps.clone(),
+                bandages: s.bandages.clone(),
             }),
         }
     }
@@ -936,6 +966,7 @@ fn compile_spec(spec: &PuzzleSpec) -> Result<Rc<CompiledPuzzle>, JobError> {
             cuboid::cuboid(*x, *y, *z).map_err(JobError::Invalid)?
         }
         PuzzleSpec::CubeShaped { model } => cuboid::cube_shaped((*model).into()),
+        PuzzleSpec::Bandaged { model } => bandaged::bandaged((*model).into()),
     };
     let puzzle = Rc::new(
         compiler::compile(&definition).map_err(|e| JobError::Invalid(format!("compile: {e}")))?,
@@ -1139,30 +1170,45 @@ fn run_solve(
 ) -> Result<JobResult, JobError> {
     let puzzle = compile_spec(&request.puzzle)?;
     let moves = read_moves(&puzzle, &request.moves, &request.turns)?;
-    if puzzle.jamming.is_some() {
-        // Checked first, so a blocked move is reported as such rather than as no solver.
-        pose_state(&puzzle, &moves)?;
-        return Err(JobError::Invalid(
-            "there is no solver for jamming puzzles yet".into(),
-        ));
-    }
-    let mut state = State::solved(&puzzle);
-    notation::apply(&puzzle, &mut state, &moves);
-    let appearance = Appearance::plain(&puzzle);
-    let solution = solvers_for(&request.puzzle)
-        .solve(
-            &puzzle,
-            &appearance,
-            &state,
-            request.method.into(),
-            &mut on_progress,
-        )
-        .map_err(|e| match e {
-            solve::SolveError::Cancelled => JobError::Cancelled,
-            solve::SolveError::Unavailable(m) => JobError::Invalid(m),
-            solve::SolveError::Failed(m) => JobError::Invalid(format!("solver failed: {m}")),
-        })?;
-    let named = name_all(&puzzle, &solution.turns)?;
+    let failed = |e| match e {
+        solve::SolveError::Cancelled => JobError::Cancelled,
+        solve::SolveError::Unavailable(m) => JobError::Invalid(m),
+        solve::SolveError::Failed(m) => JobError::Invalid(format!("solver failed: {m}")),
+    };
+    let (solution, named) = if puzzle.jamming.is_some() {
+        // A blocked move is reported as such, before any solving.
+        let state = pose_state(&puzzle, &moves)?;
+        let solution = solvers_for(&request.puzzle)
+            .solve_poses(&puzzle, &state, request.method.into(), &mut on_progress)
+            .map_err(failed)?;
+        // Named one by one, not simplified: the solution is shortest already, and each turn is
+        // one the table checked could be made where it is made.
+        let named = solution
+            .turns
+            .iter()
+            .map(|t| {
+                notation::name_turn(&puzzle, t).ok_or_else(|| {
+                    JobError::Invalid(format!("the solver made a turn with no name: {t:?}"))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        (solution, named)
+    } else {
+        let mut state = State::solved(&puzzle);
+        notation::apply(&puzzle, &mut state, &moves);
+        let appearance = Appearance::plain(&puzzle);
+        let solution = solvers_for(&request.puzzle)
+            .solve(
+                &puzzle,
+                &appearance,
+                &state,
+                request.method.into(),
+                &mut on_progress,
+            )
+            .map_err(failed)?;
+        let named = name_all(&puzzle, &solution.turns)?;
+        (solution, named)
+    };
     Ok(JobResult::Solve(SolveResult {
         method: solution.method.into(),
         optimal: solution.optimal,

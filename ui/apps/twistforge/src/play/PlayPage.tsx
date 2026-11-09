@@ -7,7 +7,7 @@
 // recorded the same way, and the solution player's position is read off the history.
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import type { CompiledPuzzle, CubeShapedModel, JobProgress, NamedMove, PuzzleSpec, SolveResult, Turn } from "@twistforge/engine";
+import type { BandagedModel, CompiledPuzzle, CubeShapedModel, JobProgress, NamedMove, PuzzleSpec, SolveResult, Turn } from "@twistforge/engine";
 import { PuzzleView, type ViewStats } from "@twistforge/render";
 import { emptyHistory, invertTurn, record, redo, solutionStep, undo, type History } from "@twistforge/runtime";
 import { engine } from "../engine/session";
@@ -42,12 +42,21 @@ const FAMILIES: readonly { family: Family; label: string; sizes: readonly number
   { family: "vertexIcosahedron", label: "Icosahedron · vertices", sizes: [2, 3, 4, 5, 6, 7, 8, 9] },
   { family: "cuboid", label: "Cuboid · shape-shifting", sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10] },
   { family: "cubeShaped", label: "Cuboid · cube-shaped", sizes: [] },
+  { family: "bandaged", label: "Bandaged cube", sizes: [] },
 ];
 /** The cube-shaped cuboids: thin layers from U to D in a cube's outline. */
 const CUBE_SHAPED: readonly { model: CubeShapedModel; label: string; title: string }[] = [
   { model: "3x3x9", label: "3×3×9", title: "Nine equal thin layers from top to bottom" },
   { model: "3x3x9-ii", label: "3×3×9 II", title: "Nine thin layers; the white and yellow centres are three upright strips each (WitEden 3×3×9 II)" },
   { model: "3x3x5", label: "3×3×5", title: "A regular middle layer; the top and bottom thirds cut once each (C4U 3×3×5)" },
+];
+/** The bandaged cubes: 3×3×3s with pieces fused together. */
+const BANDAGED: readonly { model: BandagedModel; label: string; title: string }[] = [
+  {
+    model: "one-free-corner",
+    label: "One free corner",
+    title: "The UFR corner free, one edge fused with its two centres, every other piece fused to one neighbour: only U, F and R turn at the start",
+  },
 ];
 /** The cuboid's three sizes, as the dropdowns name them to a screen reader. */
 const CUBOID_AXES = ["left to right", "bottom to top", "back to front"] as const;
@@ -60,14 +69,19 @@ const offered = (family: string, size: number | readonly number[]) => {
     : typeof size === "number" && sizes.includes(size);
 };
 /** The families picked by one size. */
-type SizedFamily = Exclude<Family, "cuboid" | "cubeShaped">;
-/** A family's puzzle at its first offered size: the cuboid with sides 2, 3, 4, the cube-shaped 3×3×9. */
+type SizedFamily = Exclude<Family, "cuboid" | "cubeShaped" | "bandaged">;
+/**
+ * A family's puzzle at its first offered size: the cuboid with sides 2, 3, 4, the cube-shaped
+ * 3×3×9, the first bandaged cube.
+ */
 const firstSpec = (family: Family): PuzzleSpec =>
   family === "cuboid"
     ? { family, size: [2, 3, 4] }
     : family === "cubeShaped"
       ? { family, model: "3x3x9" }
-      : { family, size: family === "cube" ? 3 : FAMILIES.find((f) => f.family === family)!.sizes[0]! };
+      : family === "bandaged"
+        ? { family, model: BANDAGED[0]!.model }
+        : { family, size: family === "cube" ? 3 : FAMILIES.find((f) => f.family === family)!.sizes[0]! };
 const PUZZLE_KEY = "twistforge.play.puzzle";
 /** What an earlier version stored: the cube's size alone. */
 const SIZE_KEY = "twistforge.play.size";
@@ -82,10 +96,12 @@ const EXAMPLES: Record<PuzzleSpec["family"], string> = {
   vertexIcosahedron: "R++ D-- U",
   cuboid: "U R2 U' F2",
   cubeShaped: "U 2D' R F 3Uw",
+  bandaged: "F R U",
 };
 const SPEED_KEY = "twistforge.play.speed";
 /** What a jammed turn says. */
-const BLOCKED = "That turn is blocked: a piece lies across its cut, or the turn would leave pieces hanging free or turn an inside face outward.";
+const BLOCKED =
+  "That turn is blocked: a piece lies across its cut, or the turn would split pieces fused together, leave pieces hanging free or turn an inside face outward.";
 
 /** A number from local storage, or `fallback` if it is missing or invalid or storage is refused. */
 function stored(key: string, fallback: number, valid: (n: number) => boolean): number {
@@ -106,9 +122,12 @@ function store(key: string, value: number | string) {
   }
 }
 
-/** `cube:3`, `cuboid:2x3x4` or `cubeShaped:3x3x9-ii`: what is stored, and how two specs are compared. */
+/**
+ * `cube:3`, `cuboid:2x3x4`, `cubeShaped:3x3x9-ii` or `bandaged:one-free-corner`: what is stored,
+ * and how two specs are compared.
+ */
 const specKey = (s: PuzzleSpec) =>
-  `${s.family}:${s.family === "cubeShaped" ? s.model : Array.isArray(s.size) ? s.size.join("x") : s.size}`;
+  `${s.family}:${s.family === "cubeShaped" || s.family === "bandaged" ? s.model : Array.isArray(s.size) ? s.size.join("x") : s.size}`;
 /** Whether two specs name the same puzzle. */
 const sameSpec = (a: PuzzleSpec, b: PuzzleSpec) => specKey(a) === specKey(b);
 
@@ -120,6 +139,8 @@ function storedSpec(): PuzzleSpec {
     if (family === "cuboid" && offered(family, sizes)) return { family, size: sizes as [number, number, number] };
     const model = CUBE_SHAPED.find((m) => m.model === size)?.model;
     if (family === "cubeShaped" && model) return { family, model };
+    const bandaged = BANDAGED.find((m) => m.model === size)?.model;
+    if (family === "bandaged" && bandaged) return { family, model: bandaged };
     const n = Number(size);
     if (family !== "cuboid" && offered(family, n)) return { family: family as SizedFamily, size: n };
     const old = Number(localStorage.getItem(SIZE_KEY));
@@ -458,7 +479,9 @@ export function PlayPage({ active }: { active: boolean }) {
 
   const moves = history.done.map((e) => e.text ?? "…").join(" ");
   const scrambled = scramble.length > 0;
-  const jamming = puzzle?.jamming !== undefined;
+  // Of the puzzles whose turns can jam, only the bandaged cubes are small enough for the solver's
+  // complete table; the cuboids would search for minutes before giving up.
+  const noSolver = puzzle?.jamming !== undefined && spec.family !== "bandaged";
   const status = !puzzle
     ? "Loading…"
     : solved
@@ -512,6 +535,22 @@ export function PlayPage({ active }: { active: boolean }) {
                 ))}
               </div>
             )
+          : spec.family === "bandaged"
+            ? (
+                <div className="row" role="group" aria-label="Bandaged cube">
+                  {BANDAGED.map((m) => (
+                    <button
+                      key={m.model}
+                      title={m.title}
+                      className={m.model === spec.model ? "primary" : undefined}
+                      aria-pressed={m.model === spec.model}
+                      onClick={() => choose({ family: "bandaged", model: m.model })}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              )
           : spec.family === "cubeShaped"
             ? (
                 <div className="row" role="group" aria-label="Cube-shaped cuboid">
@@ -554,8 +593,8 @@ export function PlayPage({ active }: { active: boolean }) {
           </button>
           <button
             onClick={() => void onSolve()}
-            disabled={!puzzle || solved || solving !== null || jamming}
-            title={jamming ? "There is no solver yet for puzzles whose turns can jam" : undefined}
+            disabled={!puzzle || solved || solving !== null || noSolver}
+            title={noSolver ? "There is no solver yet for the shape-shifting and cube-shaped cuboids" : undefined}
           >
             Solve
           </button>
@@ -648,6 +687,13 @@ export function PlayPage({ active }: { active: boolean }) {
             off the grid and blocks the turns that would cut through it until it is turned back. No turn may leave pieces hanging free, and
             inside faces show only on the sides of pieces that stick out: a 2×2×4 or 4×4×6 changes shape, a longer tower turns its long sides
             only by halves.
+          </p>
+        )}
+        {spec.family === "bandaged" && (
+          <p className="hint">
+            Pieces fused together move as one, so a turn that would split them is blocked. At the start only U, F and R turn; each turn changes which
+            others can. The solver finds a shortest solution, counting every turn of one layer or slice as one move; the first solve builds its table, which
+            takes a few seconds.
           </p>
         )}
         {spec.family === "cubeShaped" && (

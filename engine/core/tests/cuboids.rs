@@ -447,7 +447,7 @@ fn scrambles_are_reproducible_possible_and_unsolved() {
 }
 
 #[test]
-fn the_protocol_names_blocked_moves_and_offers_no_count_or_solver() {
+fn the_protocol_names_blocked_moves_and_offers_no_count() {
     let event = |json: &str| run_job_json(json, |_| std::ops::ControlFlow::Continue(()));
     let puzzle = r#""puzzle":{"family":"cuboid","size":[2,3,4]}"#;
     match event(&format!(r#"{{"kind":"compile",{puzzle}}}"#)) {
@@ -513,11 +513,17 @@ fn the_protocol_names_blocked_moves_and_offers_no_count_or_solver() {
         }
         other => panic!("{other:?}"),
     }
-    for kind in ["countStates", "solve"] {
-        assert!(matches!(
-            event(&format!(r#"{{"kind":"{kind}",{puzzle}}}"#)),
-            JobEvent::Failed { .. }
-        ));
+    // No group, so no count. A solved cuboid is solved at once; a scrambled one would need a
+    // distance table over all its states, which only the smallest have room for.
+    assert!(matches!(
+        event(&format!(r#"{{"kind":"countStates",{puzzle}}}"#)),
+        JobEvent::Failed { .. }
+    ));
+    match event(&format!(r#"{{"kind":"solve",{puzzle}}}"#)) {
+        JobEvent::Done { result } => {
+            assert_eq!(serde_json::to_value(&result).unwrap()["moves"], "");
+        }
+        other => panic!("{other:?}"),
     }
     match event(&format!(r#"{{"kind":"scramble",{puzzle},"seed":5}}"#)) {
         JobEvent::Done { result } => {

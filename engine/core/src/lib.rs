@@ -16,12 +16,14 @@
 //! cube, and nothing downstream knows the difference; so are the octahedra ([`octahedron`]) and
 //! icosahedra ([`icosahedron`]), each turned about its faces or its vertices. The cuboids
 //! ([`cuboid`]) are the first jamming puzzles: their turns change the outline, so their
-//! pieces carry their own poses and a turn can be blocked ([`jam`]).
+//! pieces carry their own poses and a turn can be blocked ([`jam`]). Bandaged cubes
+//! ([`bandaged`]) are jamming puzzles too: a turn that would split a fused group is blocked.
 //!
 //! The JSON that crosses a bridge is defined in [`protocol`] and nowhere else, so the WASM
 //! exports and the solver service speak exactly the same format.
 
 pub mod appearance;
+pub mod bandaged;
 pub mod bigint;
 pub mod compile;
 pub mod count;

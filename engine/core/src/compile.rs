@@ -270,6 +270,9 @@ pub fn compile(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileE
     if !definition.regions.is_empty() {
         return error("regions are only for a jamming puzzle");
     }
+    if !definition.bandages.is_empty() {
+        return error("bandages are only for a jamming puzzle");
+    }
     let axes = compile_axes(definition)?;
     let faces: Vec<Face> = definition
         .faces
@@ -597,7 +600,8 @@ fn compile_jamming(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, Comp
         });
     }
 
-    let jamming = Jamming::new(&axes, &pieces, &stickers, &faces)?;
+    let bandages = fused_pieces(&definition.bandages, &pieces)?;
+    let jamming = Jamming::new(&axes, &pieces, &stickers, &faces, bandages)?;
     Ok(CompiledPuzzle {
         name: definition.name.clone(),
         rotations: vec![Permutation::identity(stickers.len())],
@@ -613,6 +617,40 @@ fn compile_jamming(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, Comp
         scramble_blocks: definition.scramble_blocks,
         jamming: Some(jamming),
     })
+}
+
+/// The pieces of each fused group, found by the points that name them: each point must lie
+/// inside exactly one piece's cell, each group must hold two pieces or more, and no piece may be
+/// fused twice.
+fn fused_pieces(groups: &[Vec<Vec3>], pieces: &[Piece]) -> Result<Vec<Vec<usize>>, CompileError> {
+    let mut fused = vec![false; pieces.len()];
+    let mut out = Vec::with_capacity(groups.len());
+    for (g, group) in groups.iter().enumerate() {
+        let mut members = Vec::with_capacity(group.len());
+        for &point in group {
+            let mut holding = pieces.iter().enumerate().filter(|(_, piece)| {
+                piece
+                    .cell
+                    .iter()
+                    .all(|f| f.plane.signed_distance(point) < -POINT_TOLERANCE)
+            });
+            let (Some((id, _)), None) = (holding.next(), holding.next()) else {
+                return error(format!(
+                    "bandage {g}: a point lies inside no piece, or on a cut"
+                ));
+            };
+            if fused[id] {
+                return error(format!("bandage {g}: piece {id} is fused twice"));
+            }
+            fused[id] = true;
+            members.push(id);
+        }
+        if members.len() < 2 {
+            return error(format!("bandage {g} fuses fewer than two pieces"));
+        }
+        out.push(members);
+    }
+    Ok(out)
 }
 
 /// Each bounding plane's face of a cell: a big square in the plane clipped by all the others.

@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { CompiledPuzzle } from "@twistforge/engine";
 import { compileSync } from "@twistforge/engine/node";
-import { cellWidth, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
+import { cellWidth, fusedBridge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
 import { cross, dot, length, mean, sub, type Vec3 } from "./vec";
 
 /** The compiled `size`-cube. */
@@ -153,5 +153,43 @@ describe("sticker tiles", () => {
     expect(highest).toBeCloseTo(-style.gap + style.thickness, 9);
     // The inset clears the body's rounded edge, so the tile lies on the flat part.
     expect(style.inset).toBeGreaterThan(style.gap + style.radius);
+  });
+});
+
+describe("fused bridges", () => {
+  it("span from the middle of one fused piece to the middle of the other, closed, with joined stickers", () => {
+    const p = compileSync({ family: "bandaged", model: "one-free-corner" });
+    const groups = p.jamming!.bandages!;
+    const style = styleFor(2 / 3, p.pieces.length);
+    let bridges = 0;
+    for (const group of groups) {
+      for (const [i, a] of group.entries()) {
+        for (const b of group.slice(i + 1)) {
+          const bridge = fusedBridge(p.pieces[a]!.cell, p.pieces[b]!.cell);
+          const [ca, cb] = [a, b].map((id) => mean(p.pieces[id]!.cell.flatMap((f) => f.vertices)));
+          // The edge fused with two centres: the two centres share no face, so no bridge.
+          if (length(sub(ca!, cb!)) > 0.7) {
+            expect(bridge).toBeNull();
+            continue;
+          }
+          bridges++;
+          expect(bridge).toHaveLength(6);
+          const body = roundedCell(bridge!, style);
+          expect(openEdges(body)).toBe(0);
+          expect(volume(body)).toBeGreaterThan(0);
+          // As long as from one middle to the other, as wide as a piece.
+          const centre = mean(bridge!.flatMap((f) => f.vertices));
+          expect(length(sub(centre, mean([ca!, cb!])))).toBeLessThan(1e-9);
+          // A sticker wherever both pieces have one in the same plane.
+          const shared = p.pieces[a]!.cell.filter(
+            (f) => f.sticker !== undefined && p.pieces[b]!.cell.some((g) => g.sticker !== undefined && dot(f.normal, g.normal) > 0.999),
+          ).length;
+          expect(bridge!.filter((f) => f.sticker !== undefined)).toHaveLength(shared);
+          expect(shared).toBeGreaterThan(0);
+        }
+      }
+    }
+    // Eleven pairs, and the triple's edge with each of its two centres.
+    expect(bridges).toBe(13);
   });
 });

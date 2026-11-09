@@ -303,3 +303,41 @@ export function merge(a: MeshData, b: MeshData): MeshData {
     indices: [...a.indices, ...b.indices.map((i) => i + base)],
   };
 }
+
+/**
+ * The cell that bridges two fused neighbours (a bandaged puzzle): from the middle of `a` to the
+ * middle of `b`, across the cut they share, as wide as both. Meshed like any cell, its body
+ * fills the gap between theirs and its stickers join theirs where both have one on the same face,
+ * so a fused group looks like one piece. A face of it carries `a`'s sticker where `a` and `b`
+ * both have a sticker in that plane. `null` when the two cells share no face.
+ */
+export function fusedBridge(a: readonly CellFace[], b: readonly CellFace[]): CellFace[] | null {
+  const same = (p: Plane, q: Plane) => dot(p.normal, q.normal) > 1 - 1e-6 && Math.abs(p.offset - q.offset) < 1e-6;
+  const opposite = (p: Plane, q: Plane) => dot(p.normal, q.normal) < -1 + 1e-6 && Math.abs(p.offset + q.offset) < 1e-6;
+  const units = (cell: readonly CellFace[]) => cell.map((f) => ({ face: f, plane: unitPlane(f) }));
+  const [ua, ub] = [units(a), units(b)];
+  const centre = (cell: readonly CellFace[]) => mean(cell.flatMap((f) => f.vertices));
+  // A face whose plane the other cell's touches back, across from it: two centres of a cube
+  // fused through an edge touch along a line in such a plane, but are not across it.
+  const apart = sub(centre(b), centre(a));
+  const shared = ua.find(
+    (f) => ub.some((g) => opposite(f.plane, g.plane)) && length(cross(apart, f.plane.normal)) < 1e-6 * length(apart),
+  );
+  if (!shared) return null;
+  const towards = shared.plane.normal;
+  const planes: Plane[] = [];
+  for (const { plane } of [...ua, ...ub]) {
+    // The shared cut, and the two far ends along it, give way to the planes through the middles.
+    if (Math.abs(Math.abs(dot(plane.normal, towards)) - 1) < 1e-6) continue;
+    if (!planes.some((p) => same(p, plane))) planes.push(plane);
+  }
+  planes.push({ normal: towards, offset: dot(towards, centre(b)) });
+  planes.push({ normal: scale(towards, -1), offset: -dot(towards, centre(a)) });
+  return polytope(planes).map(({ plane, polygon }) => {
+    const mine = ua.find((f) => f.face.sticker !== undefined && same(f.plane, plane));
+    const theirs = ub.find((f) => f.face.sticker !== undefined && same(f.plane, plane));
+    const face: CellFace = { normal: plane.normal, offset: plane.offset, vertices: polygon };
+    if (mine && theirs) face.sticker = mine.face.sticker;
+    return face;
+  });
+}
