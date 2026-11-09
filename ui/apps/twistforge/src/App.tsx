@@ -5,13 +5,17 @@ import { useEffect, useState } from "react";
 import { PlayPage } from "./play/PlayPage";
 import { StatusPage } from "./StatusPage";
 
+/** The app's two pages. */
 type Page = "play" | "status";
 
+/** The page a URL hash names; anything but `#/status` is the Play page. */
 const pageOf = (hash: string): Page => (hash === "#/status" ? "status" : "play");
 
+/** The whole app: the header with its navigation, and the page the hash names. */
 export function App() {
   const [page, setPage] = useState<Page>(() => pageOf(location.hash));
   useEffect(() => {
+    // Follows the hash as links and the back button change it.
     const onHash = () => setPage(pageOf(location.hash));
     addEventListener("hashchange", onHash);
     return () => removeEventListener("hashchange", onHash);

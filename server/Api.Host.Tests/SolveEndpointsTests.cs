@@ -5,12 +5,19 @@ using System.Text.Json;
 
 namespace Twistforge.Api.Host.Tests;
 
+/// <summary>
+/// The <c>/api/solve</c> endpoints and <c>/api/health</c> against a fake solver service: that
+/// calls are forwarded verbatim, streams pass through, and failures are reported as such.
+/// </summary>
 public sealed class SolveEndpointsTests : IDisposable
 {
+    /// <summary>A fresh host per test, so no test sees another's fake solver.</summary>
     private readonly HostFactory factory = new();
 
+    /// <summary>Stops the in-memory host.</summary>
     public void Dispose() => factory.Dispose();
 
+    /// <summary>A response from the fake service with a JSON body.</summary>
     private static HttpResponseMessage Json(HttpStatusCode status, string json) =>
         new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 

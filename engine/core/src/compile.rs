@@ -35,14 +35,17 @@ const FACE_SEED_HALF_SIZE: f64 = 16.0;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CompileError(pub String);
 
+/// The message alone: it already says which part of the definition is wrong.
 impl fmt::Display for CompileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
 }
 
+/// Lets a compile error travel as a `dyn Error`.
 impl std::error::Error for CompileError {}
 
+/// Shorthand for failing a compile with a message.
 fn error<T>(message: impl Into<String>) -> Result<T, CompileError> {
     Err(CompileError(message.into()))
 }
@@ -647,6 +650,7 @@ fn cell_vertices(planes: &[(Plane, Option<usize>)]) -> Vec<Vec3> {
     vertices
 }
 
+/// The centroid of a set of points, such as a polygon's corners.
 fn mean(points: &[Vec3]) -> Vec3 {
     points.iter().fold(Vec3::default(), |acc, &p| acc + p) * (1.0 / points.len() as f64)
 }
@@ -657,6 +661,8 @@ fn layer_at(axis: &Axis, point: Vec3) -> usize {
     axis.cuts.iter().take_while(|&&c| along < c).count()
 }
 
+/// Checks and normalises the definition's axes: an order that divides [`SPIN_UNITS`], a
+/// direction that is not zero, and cuts sorted from the top down with no two in one place.
 fn compile_axes(definition: &PuzzleDefinition) -> Result<Vec<Axis>, CompileError> {
     let mut axes = Vec::with_capacity(definition.axes.len());
     for axis in &definition.axes {
@@ -975,6 +981,7 @@ fn find_orbits(
     moves: &[(usize, usize, Permutation, Vec<u8>)],
 ) -> Vec<usize> {
     let mut parent: Vec<usize> = (0..piece_stickers.len()).collect();
+    /// Union–find lookup with path halving: the representative of piece `x`'s orbit.
     fn root(parent: &mut [usize], mut x: usize) -> usize {
         while parent[x] != x {
             parent[x] = parent[parent[x]];
@@ -1081,6 +1088,7 @@ fn whole_rotations(puzzle: &CompiledPuzzle) -> Vec<Permutation> {
     all
 }
 
+/// Greatest common divisor, by Euclid's algorithm; used to find the spin steps an orbit can show.
 fn gcd(mut a: u32, mut b: u32) -> u32 {
     while b != 0 {
         (a, b) = (b, a % b);
@@ -1093,6 +1101,7 @@ mod tests {
     use super::*;
     use crate::cube::cube;
 
+    /// The compiled `n`×`n`×`n` cube.
     fn compiled(n: u32) -> CompiledPuzzle {
         compile(&cube(n).unwrap()).unwrap()
     }

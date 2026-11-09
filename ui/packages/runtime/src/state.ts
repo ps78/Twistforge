@@ -127,6 +127,7 @@ function turnPose(puzzle: CompiledPuzzle, axis: number, amount: number): number 
 
 /** Two axes across `axis` and square to each other, if the puzzle has them (a cuboid's). */
 function acrossAxes(puzzle: CompiledPuzzle, axis: number): [number, number] | undefined {
+  // Whether two axes are at right angles.
   const square = (a: number, b: number) => {
     const [u, v] = [puzzle.axes[a]!.direction, puzzle.axes[b]!.direction];
     return Math.abs(u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) < CUT_TOLERANCE;
@@ -150,13 +151,16 @@ function aColumn(puzzle: CompiledPuzzle, state: PuzzleState, axis: number, amoun
   const [p, q] = pair;
   const rotation = turnPose(puzzle, axis, amount);
   const compose = puzzle.jamming!.compose;
+  // A piece's outline in a pose, seen along the axis.
   const outline = (piece: number, pose: number): Outline => [reachIn(puzzle, piece, pose, p), reachIn(puzzle, piece, pose, q)];
   const now = crossing.map((i) => outline(i, state.poses![i]!));
   const turned = crossing.map((i) => outline(i, compose[rotation]![state.poses![i]!]!));
+  // Every edge of the outlines along one of the two axes across, sorted, near ones merged.
   const lines = (pick: 0 | 1) => {
     const all = [...now, ...turned].flatMap((o) => o[pick]).sort((a, b) => a - b);
     return all.filter((x, i) => i === 0 || x - all[i - 1]! >= CUT_TOLERANCE);
   };
+  // Whether any outline of `set` covers the point (u, v).
   const covers = (set: Outline[], u: number, v: number) => set.some((o) => o[0][0] < u && u < o[0][1] && o[1][0] < v && v < o[1][1]);
   const [us, vs] = [lines(0), lines(1)];
   for (let i = 1; i < us.length; i++) {
@@ -165,6 +169,7 @@ function aColumn(puzzle: CompiledPuzzle, state: PuzzleState, axis: number, amoun
       if (covers(now, u, v) !== covers(turned, u, v)) return false;
     }
   }
+  // Whether two spans meet at most at an end.
   const apart = (x: [number, number], y: [number, number]) => x[1] <= y[0] + CUT_TOLERANCE || y[1] <= x[0] + CUT_TOLERANCE;
   return moved.every((i) => {
     const mine = outline(i, state.poses![i]!);
@@ -185,6 +190,7 @@ function blockBounds(puzzle: CompiledPuzzle, axis: number, layers: [number, numb
  */
 function jammingPieces(puzzle: CompiledPuzzle, state: PuzzleState, axis: number, layers: [number, number], amount: number): number[] | null {
   const [top, bottom] = blockBounds(puzzle, axis, layers);
+  // Whether a piece reaching from `low` to `high` lies across a cut.
   const across = (low: number, high: number, cut: number) => low < cut - CUT_TOLERANCE && high > cut + CUT_TOLERANCE;
   const moved: number[] = [];
   const crossing: number[] = [];
@@ -215,13 +221,19 @@ interface Grid {
   size: [number, number, number];
 }
 
+/** Each puzzle's grid, found once; dropped with the puzzle. */
 const grids = new WeakMap<CompiledPuzzle, Grid | null>();
 
+/**
+ * The puzzle's grid: along three axes square to each other, the finest step that every piece's
+ * reach in every pose lies on. `null` when there are no such axes or no such step.
+ */
 function gridOf(puzzle: CompiledPuzzle): Grid | null {
   const known = grids.get(puzzle);
   if (known !== undefined) return known;
   let grid: Grid | null = null;
   const n = puzzle.axes.length;
+  // Whether two axes are at right angles.
   const square = (a: number, b: number) => {
     const [u, v] = [puzzle.axes[a]!.direction, puzzle.axes[b]!.direction];
     return Math.abs(u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) < CUT_TOLERANCE;
@@ -249,6 +261,7 @@ function gridOf(puzzle: CompiledPuzzle): Grid | null {
     const distinct = values.filter((v, i) => i === 0 || v - values[i - 1]! >= CUT_TOLERANCE);
     let step = Infinity;
     for (let i = 1; i < distinct.length; i++) step = Math.min(step, distinct[i]! - distinct[i - 1]!);
+    // Whether a distance is a whole number of steps.
     const whole = (x: number) => Math.abs(x / step - Math.round(x / step)) < 1e-3;
     if (Number.isFinite(step) && distinct.every((v) => whole(v - distinct[0]!))) {
       grid = { axes: trio, low, step, size: [0, 1, 2].map((k) => Math.round((high[k]! - low[k]!) / step)) as [number, number, number] };
@@ -338,6 +351,7 @@ function showsInside(puzzle: CompiledPuzzle, poses: readonly number[]): boolean 
 
 /** The cells a piece covers in `pose`, along each grid axis: `[from, to)`. */
 function cellsOf(puzzle: CompiledPuzzle, grid: Grid, piece: number, pose: number): [[number, number], [number, number], [number, number]] {
+  // The cells the piece covers along grid axis `k`.
   const along = (k: 0 | 1 | 2): [number, number] => {
     const [l, h] = reachIn(puzzle, piece, pose, grid.axes[k]);
     return [Math.round((l - grid.low[k]) / grid.step), Math.round((h - grid.low[k]) / grid.step)];
@@ -354,13 +368,16 @@ function holdsTogether(puzzle: CompiledPuzzle, poses: readonly number[]): boolea
   if (!grid) return true;
   const [sx, sy, sz] = grid.size;
   const cells = fill(puzzle, grid, poses);
+  // A cell's index in the filled grid.
   const at = (x: number, y: number, z: number) => (x * sy + y) * sz + z;
   const parent = poses.map((_, i) => i);
+  // Union–find lookup with path halving: the representative of piece `i`'s group.
   const root = (i: number): number => {
     while (parent[i] !== i) i = parent[i] = parent[parent[i]!]!;
     return i;
   };
   let groups = poses.length;
+  // Joins the groups of the pieces in two neighbouring cells (-1 is an empty cell).
   const join = (a: number, b: number) => {
     if (a < 0 || b < 0 || a === b) return;
     const [p, q] = [root(a), root(b)];
@@ -385,6 +402,7 @@ function holdsTogether(puzzle: CompiledPuzzle, poses: readonly number[]): boolea
 function fillsTheSame(puzzle: CompiledPuzzle, moved: number[], before: readonly number[], after: readonly number[]): boolean {
   const grid = gridOf(puzzle);
   if (!grid) return true;
+  // The cells a piece covers in a pose, as one comparable string.
   const key = (piece: number, pose: number) => cellsOf(puzzle, grid, piece, pose).flat().join(",");
   const was = new Set(moved.map((i) => key(i, before[i]!)));
   return moved.every((i) => was.has(key(i, after[i]!)));

@@ -142,6 +142,7 @@ public static partial class SolveEndpoints
         }
     }
 
+    /// <summary>Logs that the service could not be reached, and at which address, for whoever runs the host.</summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Solver service unreachable at {BaseUrl}")]
     private static partial void LogUnreachable(ILogger logger, Exception error, Uri? baseUrl);
 }

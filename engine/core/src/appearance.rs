@@ -105,6 +105,7 @@ impl Appearance {
 /// For each sticker, a representative of the set of places layer moves can take it.
 fn sticker_orbits(puzzle: &CompiledPuzzle) -> Vec<usize> {
     let mut parent: Vec<usize> = (0..puzzle.stickers.len()).collect();
+    /// Union–find lookup with path halving: the representative of `x`'s sticker orbit.
     fn root(parent: &mut [usize], mut x: usize) -> usize {
         while parent[x] != x {
             parent[x] = parent[parent[x]];

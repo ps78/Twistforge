@@ -8,10 +8,12 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use twistforge_service::{AppState, ServiceConfig, router};
 
+/// A fresh service with the default configuration.
 fn app() -> Router {
     router(AppState::new(ServiceConfig::default()))
 }
 
+/// Sends one request through the router and returns its status and body.
 async fn call(app: &Router, request: Request<Body>) -> (StatusCode, String) {
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status();
@@ -19,6 +21,7 @@ async fn call(app: &Router, request: Request<Body>) -> (StatusCode, String) {
     (status, String::from_utf8(body.to_vec()).unwrap())
 }
 
+/// Starts a job, asserts that it was accepted, and returns its id.
 async fn start(app: &Router, request: Value) -> String {
     let (status, body) = call(
         app,

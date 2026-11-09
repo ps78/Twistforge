@@ -25,10 +25,12 @@ use twistforge_core::octahedron::{
 };
 use twistforge_core::pyraminx::pyraminx;
 
+/// Counts the states of the `n`-cube as `appearance` sees it.
 fn count(n: u32, appearance: fn(&CompiledPuzzle) -> Appearance) -> StateCount {
     count_definition(&cube(n).unwrap(), appearance)
 }
 
+/// Compiles a definition and counts its states as `appearance` sees it.
 fn count_definition(
     definition: &PuzzleDefinition,
     appearance: fn(&CompiledPuzzle) -> Appearance,
@@ -40,6 +42,7 @@ fn count_definition(
     .unwrap()
 }
 
+/// Shorthand for a big integer from a machine one.
 fn big(n: u64) -> BigUint {
     BigUint::from(n)
 }

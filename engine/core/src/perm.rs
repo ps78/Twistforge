@@ -31,6 +31,7 @@ pub enum PermutationError {
     },
 }
 
+/// Names the offending image, for error messages.
 impl fmt::Display for PermutationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -42,6 +43,7 @@ impl fmt::Display for PermutationError {
     }
 }
 
+/// Lets a permutation error travel as a `dyn Error`.
 impl std::error::Error for PermutationError {}
 
 impl Permutation {
@@ -146,6 +148,7 @@ impl Permutation {
     }
 }
 
+/// Greatest common divisor, by Euclid's algorithm.
 fn gcd(mut a: u64, mut b: u64) -> u64 {
     while b != 0 {
         (a, b) = (b, a % b);
@@ -153,6 +156,7 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
     a
 }
 
+/// Least common multiple, dividing first so it overflows as late as possible.
 fn lcm(a: u64, b: u64) -> u64 {
     a / gcd(a, b) * b
 }
@@ -161,6 +165,7 @@ fn lcm(a: u64, b: u64) -> u64 {
 mod tests {
     use super::*;
 
+    /// Builds a test permutation from its images, which must be valid.
     fn p(images: &[u32]) -> Permutation {
         Permutation::from_images(images.to_vec()).unwrap()
     }

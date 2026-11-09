@@ -97,6 +97,8 @@ struct Cycle {
 }
 
 impl Cycle {
+    /// The cycle rotated so its smallest position comes first, twists rotated with it, so the
+    /// three spellings of one cycle are one key.
     fn canonical(pos: [u16; 3], twist: [u8; 3]) -> Self {
         let r = (0..3).min_by_key(|&i| pos[i]).unwrap();
         Self {
@@ -111,6 +113,7 @@ impl Cycle {
     }
 }
 
+/// How a library entry was made, enough to spell its move sequence again without storing it.
 #[derive(Clone, Debug)]
 enum Origin {
     /// A commutator, as move indices.
@@ -119,6 +122,8 @@ enum Origin {
     Conjugate { parent: u32, g: u16 },
 }
 
+/// One 3-cycle in the library: the cycle it makes, the length of its move sequence, and how it
+/// was made.
 #[derive(Clone, Debug)]
 struct Node {
     cycle: Cycle,
@@ -143,6 +148,8 @@ struct CycleIndex {
 const MAX_DENSE: usize = 1 << 21;
 
 impl CycleIndex {
+    /// An empty index for an orbit of `n` positions with `k` orientations: dense when every
+    /// ordered triple fits in [`MAX_DENSE`] slots, a hash map otherwise.
     fn new(n: usize, k: u8) -> Self {
         let k = usize::from(k.max(1));
         let size = n.pow(3) * k.pow(3);
@@ -158,6 +165,7 @@ impl CycleIndex {
         }
     }
 
+    /// A cycle's place in the dense array: its positions and twists as digits of one number.
     fn slot(&self, c: &Cycle) -> usize {
         let p = c.pos.map(usize::from);
         let t = c.twist.map(usize::from);
@@ -166,6 +174,7 @@ impl CycleIndex {
             + t[2]
     }
 
+    /// The node of a cycle, if one is known.
     fn get(&self, c: &Cycle) -> Option<&u32> {
         if self.dense.is_empty() {
             self.sparse.get(c)
@@ -175,10 +184,12 @@ impl CycleIndex {
         }
     }
 
+    /// Whether a node is known for this cycle.
     fn contains_key(&self, c: &Cycle) -> bool {
         self.get(c).is_some()
     }
 
+    /// Records the node of a cycle, replacing any earlier one.
     fn insert(&mut self, c: Cycle, id: u32) {
         if self.dense.is_empty() {
             self.sparse.insert(c, id);
@@ -748,6 +759,8 @@ impl Library {
         self.orbits.iter().map(|l| l.nodes.len()).collect()
     }
 
+    /// Appends a 3-cycle's move sequence: its seed commutator, wrapped in each conjugating move on
+    /// the way back to it.
     fn sequence(&self, orbit: usize, id: u32, out: &mut Vec<usize>) {
         match &self.orbits[orbit].nodes[id as usize].origin {
             Origin::Seed(moves) => out.extend(moves.iter().map(|&m| m as usize)),
@@ -759,6 +772,7 @@ impl Library {
         }
     }
 
+    /// Appends a twist pair's move sequence, unwrapped as [`Library::sequence`] does for 3-cycles.
     fn pair_sequence(&self, orbit: usize, id: u32, out: &mut Vec<usize>) {
         match &self.orbits[orbit].pairs[id as usize].origin {
             Origin::Seed(moves) => out.extend(moves.iter().map(|&m| m as usize)),
@@ -770,6 +784,7 @@ impl Library {
         }
     }
 
+    /// Appends a 3-cycle's moves and applies them to `state`.
     fn apply_node(
         &self,
         puzzle: &CompiledPuzzle,
@@ -919,6 +934,8 @@ impl Library {
             return Ok(Vec::new());
         }
         // The search state: the rigid orbits as they are, the rest as features.
+        /// A node of the breadth-first search: the rigid orbits' state, the other orbits' features,
+        /// and the move that reached it from its parent.
         #[derive(Clone)]
         struct Node {
             rigid: Vec<OrbitState>,
@@ -1034,6 +1051,9 @@ impl Library {
         Ok(out)
     }
 
+    /// Puts every piece of orbit `o` where one that looks like it belongs (`class` says which look
+    /// alike), by 3-cycles. Each step picks the cycle that places the most pieces, then the
+    /// shortest.
     fn permute(
         &self,
         puzzle: &CompiledPuzzle,
@@ -1174,6 +1194,8 @@ impl Library {
         }
     }
 
+    /// Twists the placed pieces of orbit `o` home, two at a time: a 3-cycle followed by the one
+    /// that undoes its positions leaves only twists, chosen so the first twisted piece comes home.
     fn orient(
         &self,
         puzzle: &CompiledPuzzle,

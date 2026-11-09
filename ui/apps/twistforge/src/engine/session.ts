@@ -6,13 +6,19 @@
 import type { CompiledPuzzle, FinalJobEvent, JobRequest, JobResult } from "@twistforge/engine";
 import type { FromWorker, ToWorker } from "./messages";
 
+/** Settles the promise of a request that is waiting for its answer. */
 type Pending = (event: FinalJobEvent) => void;
 
+/** A long-lived engine worker for quick requests, answered by id in the order they were sent. */
 export class EngineSession {
   private worker: Worker | undefined;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
 
+  /**
+   * The worker, started on first use or after a crash, with its answers routed to their
+   * requests.
+   */
   private start(): Worker {
     if (this.worker) return this.worker;
     const worker = new Worker(new URL("./engine.worker.ts", import.meta.url), { type: "module" });

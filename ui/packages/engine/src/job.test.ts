@@ -1,8 +1,13 @@
+// The job helpers the pages share: folding events into a view, comparing results, and the words
+// a result is shown in.
+
 import { describe, expect, it } from "vitest";
 import { approximate, describeResult, nextView, sameResult, type JobView } from "./job";
 import type { EnumerateResult, JobProgress } from "./protocol";
 
+/** A progress event at depth 1 with this many nodes. */
 const progress = (nodes: number): JobProgress => ({ type: "progress", depth: 1, nodes, elapsedMs: 0 });
+/** A complete enumeration with this order and these distances. */
 const result = (order: number, distances: number[]): EnumerateResult => ({
   kind: "enumerate",
   order,

@@ -719,3 +719,22 @@ cuboid's three size rows to become dropdowns on one line without labels.
   family's icon is a few lines.
 - **The cuboid's size: three dropdowns, x × y × z,** each named for screen readers by its axis.
   The other families keep their size buttons: one row each already.
+
+
+## 2026-11-08 — A header comment on every function and class
+
+The owner asked for the whole project's code documentation to be brought up to date, with a header
+on each function and class that says what it is for.
+
+- **Every function, type and class gets one, not only public items.** `missing_docs` already held
+  the engine's public API to it; the gaps were private helpers, trait impls, test helpers,
+  benchmarks, the C# test classes and most of the front end's local functions. About 280 headers
+  were added across the three toolchains, and file headers where a file had none.
+- **Each toolchain keeps its own form:** `///` in Rust (on the `impl` for a trait impl), XML
+  `<summary>` in C#, `/** */` in TypeScript, and a one-line `//` for a closure inside a function,
+  where a block comment would outweigh the code.
+- **Test functions are left as they are.** Their names are sentences that say what they check
+  (`a_cube_is_solved_through_the_service`); a header would repeat them.
+- **Two public docs linked to private items** (`REPORT_EVERY`, `jam::draw`), which breaks the
+  links in the published docs and fails `cargo doc` with warnings denied. They now name the
+  item in code style instead.

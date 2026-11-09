@@ -48,7 +48,7 @@ const REPORT_EVERY: u64 = 1 << 16;
 /// identity, stopping after `max_states` distinct elements.
 ///
 /// The generators must all act on the same number of points (the caller validates input from a
-/// bridge). `on_progress` is called after each depth and every [`REPORT_EVERY`] new elements;
+/// bridge). `on_progress` is called after each depth and every 65 536 new elements;
 /// returning [`ControlFlow::Break`] stops the search with [`EnumerateError::Cancelled`]. That
 /// callback is the only way to cancel: the engine has no clock and no threads of its own, so it
 /// runs the same in a browser worker and on the server.
@@ -113,6 +113,7 @@ pub fn enumerate_group(
     })
 }
 
+/// Hands a progress report to the caller and turns its `Break` into [`EnumerateError::Cancelled`].
 fn report(
     on_progress: &mut impl FnMut(Progress) -> ControlFlow<()>,
     depth: u32,
@@ -131,6 +132,7 @@ fn report(
 mod tests {
     use super::*;
 
+    /// Builds a test permutation from its images, which must be valid.
     fn p(images: &[u32]) -> Permutation {
         Permutation::from_images(images.to_vec()).unwrap()
     }
@@ -143,6 +145,7 @@ mod tests {
         vec![p(&cycle), p(&swap)]
     }
 
+    /// Enumerates without cancelling, for tests that only look at the result.
     fn run(generators: &[Permutation], max_states: u64) -> Enumeration {
         enumerate_group(generators, max_states, |_| ControlFlow::Continue(())).unwrap()
     }

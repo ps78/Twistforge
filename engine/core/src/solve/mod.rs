@@ -78,6 +78,8 @@ pub enum SolveError {
     Failed(String),
 }
 
+/// A commutator failure in the caller's terms: a state it cannot solve is a solver failure, a
+/// puzzle beyond its reach means the method is unavailable.
 impl From<CommutatorError> for SolveError {
     fn from(e: CommutatorError) -> Self {
         match e {
@@ -105,6 +107,9 @@ struct CubeShape {
 }
 
 impl CubeShape {
+    /// Recognises a cube by its structure alone (three axes of order 4 with `n` layers each, eight
+    /// three-sticker corners), so a cube from any generator gets the cube solvers. `None`
+    /// otherwise.
     fn of(puzzle: &CompiledPuzzle) -> Option<Self> {
         if puzzle.axes.len() != 3 || puzzle.axes.iter().any(|a| a.order != 4) {
             return None;
@@ -140,6 +145,8 @@ struct PyraminxShape {
 }
 
 impl PyraminxShape {
+    /// Recognises a classic Pyraminx by its structure alone, telling tips from axial pieces by the
+    /// layer they sit in. `None` for any other puzzle.
     fn of(puzzle: &CompiledPuzzle) -> Option<Self> {
         if puzzle.axes.len() != 4
             || puzzle
@@ -210,10 +217,12 @@ impl Solvers {
         Self::default()
     }
 
+    /// The puzzle's whole-puzzle rotations, found once.
     fn rotations(&self, puzzle: &CompiledPuzzle) -> &[Rotation] {
         self.rotations.get_or_init(|| rotations(puzzle))
     }
 
+    /// The commutator library, built on first use (reporting progress, and cancellable) and kept.
     fn library(
         &self,
         puzzle: &CompiledPuzzle,
@@ -328,6 +337,8 @@ impl Solvers {
             .map_err(SolveError::Unavailable)
     }
 
+    /// The two-phase tables for the corners and middle edges of an odd cube, built once. The 3×3×3
+    /// solves with them, and staged solving uses them for the last stage of bigger odd cubes.
     fn two_phase(&self, puzzle: &CompiledPuzzle) -> Result<Arc<TwoPhase>, SolveError> {
         self.two_phase
             .get_or_init(|| {
@@ -496,6 +507,8 @@ impl Solvers {
         Ok(self.unframe(puzzle, r, &turns))
     }
 
+    /// The optimal solver: the Pyraminx by its own table, the 2×2×2 by the corner table. Any other
+    /// puzzle is [`SolveError::Unavailable`].
     fn solve_with_table(
         &self,
         puzzle: &CompiledPuzzle,
@@ -522,6 +535,7 @@ impl Solvers {
         Ok(self.unframe(puzzle, r, &turns))
     }
 
+    /// Solves a 3×3×3 by two-phase, after rotating the whole cube so its centres are home.
     fn solve_two_phase(
         &self,
         puzzle: &CompiledPuzzle,
@@ -547,6 +561,8 @@ impl Solvers {
         Ok(self.unframe(puzzle, r, &turns))
     }
 
+    /// Solves a cube from 4×4×4 in stages: the parity stage, then the corners (and middle edges) as
+    /// a 2×2×2 or 3×3×3 would be, by table or two-phase, then every other orbit by commutators.
     fn solve_staged(
         &self,
         puzzle: &CompiledPuzzle,
@@ -595,6 +611,8 @@ impl Solvers {
         Ok(self.unframe(puzzle, r, &turns))
     }
 
+    /// The commutator solver, which works for every puzzle: places the rigid orbits first, then
+    /// solves the others stage by stage, then twists whatever is left in place.
     fn solve_generic(
         &self,
         puzzle: &CompiledPuzzle,
@@ -838,10 +856,13 @@ mod tests {
     use crate::cube::cube;
     use crate::scramble::scramble;
 
+    /// A progress callback that never cancels.
     fn keep_going(_: Progress) -> ControlFlow<()> {
         ControlFlow::Continue(())
     }
 
+    /// Scrambles the `n`-cube once per seed, solves it with `method`, asserts that each solution
+    /// solves it, and returns the solution lengths.
     fn check(n: u32, method: Method, seeds: std::ops::Range<u64>) -> Vec<usize> {
         let p = compile(&cube(n).unwrap()).unwrap();
         let look = Appearance::plain(&p);

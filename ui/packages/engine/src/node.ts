@@ -9,6 +9,7 @@ import type { CompiledPuzzle, FinalJobEvent, JobRequest, JobResult, PuzzleSpec }
 
 let loaded = false;
 
+/** Loads the WASM engine once, synchronously, from the built `pkg/`. */
 function load() {
   if (!loaded) {
     const wasm = fileURLToPath(new URL("../pkg/twistforge_wasm_bg.wasm", import.meta.url));

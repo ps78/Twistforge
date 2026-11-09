@@ -2,10 +2,16 @@ using System.Net;
 
 namespace Twistforge.Api.Host.Tests;
 
+/// <summary>
+/// What every response of the host does, whatever the path: cross-origin isolation, and a 404
+/// rather than the app shell for an unknown <c>/api</c> path.
+/// </summary>
 public sealed class HostBehaviourTests : IDisposable
 {
+    /// <summary>A fresh host per test, so no test sees another's fake solver.</summary>
     private readonly HostFactory factory = new();
 
+    /// <summary>Stops the in-memory host.</summary>
     public void Dispose() => factory.Dispose();
 
     [Theory]

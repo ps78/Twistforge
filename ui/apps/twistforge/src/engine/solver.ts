@@ -9,17 +9,23 @@
 import type { FinalJobEvent, JobHandle, JobProgress, JobRequest, JobResult } from "@twistforge/engine";
 import type { FromWorker, ToWorker } from "./messages";
 
+/** The one job the solver worker is running: its id, how to settle it, and where progress goes. */
 interface Running {
   id: number;
   settle: (event: FinalJobEvent) => void;
   onProgress: (progress: JobProgress) => void;
 }
 
+/** One solver worker that keeps its tables between jobs and runs one job at a time. */
 export class SolverSession {
   private worker: Worker | undefined;
   private nextId = 1;
   private running: Running | undefined;
 
+  /**
+   * The worker, started on first use or after a cancel or crash, with its events routed to the
+   * running job.
+   */
   private start(): Worker {
     if (this.worker) return this.worker;
     const worker = new Worker(new URL("./engine.worker.ts", import.meta.url), { type: "module" });

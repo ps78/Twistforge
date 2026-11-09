@@ -62,6 +62,10 @@ Each toolchain's folder README has its commands: [engine/](engine/README.md),
 - **Host (`server/`)**: C# / .NET 10, nullable enabled, async throughout, XML doc comments on public
   members that explain *why*. The build stays at zero warnings.
 - **Front end (`ui/`)**: React + TypeScript + Vite in a pnpm workspace.
+- **Every function, type and class has a header comment**, private ones and test helpers too,
+  saying what it is for: `///` in Rust, `/// <summary>` in C#, `/** */` in TypeScript (a one-line
+  `//` is enough for a closure inside a function), and a top-of-file comment on every source file.
+  Test functions are the exception: their names are the sentence that says what they check.
 - Keep docs and tests current with every change, unasked: the README of the folder you touched,
   and an entry in `docs/decisions.md` for every decision.
 - `docs/decisions.md` is append-only: newest entry at the bottom, dated, with the reason.

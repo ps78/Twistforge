@@ -33,6 +33,7 @@ fn then(a: &[u16], b: &[u16]) -> Perm {
     a.iter().map(|&x| b[x as usize]).collect()
 }
 
+/// The inverse of a permutation given by its images.
 fn inverse(a: &[u16]) -> Perm {
     let mut out = vec![0u16; a.len()];
     for (i, &x) in a.iter().enumerate() {
@@ -41,6 +42,7 @@ fn inverse(a: &[u16]) -> Perm {
     out
 }
 
+/// Whether every point is its own image.
 fn is_identity(a: &[u16]) -> bool {
     a.iter().enumerate().all(|(i, &x)| x as usize == i)
 }
@@ -317,6 +319,7 @@ pub fn rank_gf2(mut rows: Vec<Vec<u8>>) -> usize {
 mod tests {
     use super::*;
 
+    /// Builds a chain on the base `0, 1, …, degree − 1` with the default seed, never cancelled.
     fn chain(degree: usize, generators: &[Perm]) -> StabiliserChain {
         let base: Vec<u16> = (0..degree as u16).collect();
         StabiliserChain::build(
@@ -330,10 +333,12 @@ mod tests {
         .unwrap()
     }
 
+    /// The cycle `0 → 1 → … → n − 1 → 0`.
     fn cycle(n: u16) -> Perm {
         (0..n).map(|i| (i + 1) % n).collect()
     }
 
+    /// The transposition of points 0 and 1 on `n` points.
     fn swap01(n: u16) -> Perm {
         let mut p: Perm = (0..n).collect();
         p.swap(0, 1);

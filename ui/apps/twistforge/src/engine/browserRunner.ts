@@ -3,6 +3,7 @@
 import { isFinal, type EngineInfo, type FinalJobEvent, type JobRunner } from "@twistforge/engine";
 import type { FromWorker, ToWorker } from "./messages";
 
+/** A fresh engine worker; the bundler finds the worker module from this exact `new URL` form. */
 const startWorker = () => new Worker(new URL("./engine.worker.ts", import.meta.url), { type: "module" });
 
 /**

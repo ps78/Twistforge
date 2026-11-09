@@ -7,13 +7,19 @@ import type { FinalJobEvent, JobProgress, JobRunner } from "@twistforge/engine";
 
 const FINAL_EVENTS = ["done", "failed", "cancelled"] as const;
 
+/**
+ * Runs a job on the solver service. A cancel that arrives before the service has answered with
+ * the job's id is remembered and sent as soon as the id is known.
+ */
 export const runOnServer: JobRunner = (request, onProgress) => {
   let jobId: string | undefined;
   let cancelRequested = false;
+  // Fire and forget: the event stream reports the cancellation.
   const cancelOnServer = () => {
     if (jobId) void fetch(`/api/solve/jobs/${jobId}`, { method: "DELETE" });
   };
 
+  // Starts the job, then follows its event stream to the final event; never rejects.
   const done = (async (): Promise<FinalJobEvent> => {
     const started = await fetch("/api/solve", {
       method: "POST",

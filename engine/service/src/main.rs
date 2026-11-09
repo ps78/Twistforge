@@ -7,6 +7,8 @@
 use tracing_subscriber::EnvFilter;
 use twistforge_service::{AppState, ServiceConfig, router};
 
+/// Starts logging (filtered by `RUST_LOG`, `info` by default) and serves the API on the address
+/// from the first argument, `TWISTFORGE_SOLVER_ADDR`, or `0.0.0.0:8080`, until SIGTERM or Ctrl+C.
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     tracing_subscriber::fmt()

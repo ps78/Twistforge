@@ -112,6 +112,7 @@ struct Layout {
 }
 
 impl Layout {
+    /// Gives each orbit one bit per piece, rounded up to whole 64-bit words, one after another.
     fn new(puzzle: &CompiledPuzzle, orbits: Vec<usize>) -> Self {
         let mut start = Vec::new();
         let mut len = Vec::new();
@@ -499,12 +500,17 @@ fn choose(ctx: &Context, store: &Store) -> Option<Plan> {
     }
 
     // Branch and bound over the orders of the hard orbits.
+    /// The branch and bound's state: the orbits to order, the cost of solving one next, and the
+    /// cheapest complete order found.
     struct Search<'s> {
         hard: &'s [usize],
         cost: &'s dyn Fn(usize, u128) -> Option<u64>,
         best: Option<(u64, Vec<usize>)>,
         nodes: u64,
     }
+    /// Extends the order `path` (`done` has a bit per orbit already solved) by each orbit that
+    /// can come next, cheapest first, pruning at the best total so far or once the node limit is
+    /// spent.
     fn go(search: &mut Search, done: u128, path: &mut Vec<usize>, cost: u64) {
         search.nodes += 1;
         if search.best.as_ref().is_some_and(|(c, _)| cost >= *c) || search.nodes > MAX_ORDER_NODES {
@@ -687,10 +693,13 @@ fn restricted_order(s: &State, o: usize, k: u8) -> u64 {
     order
 }
 
+/// Greatest common divisor, by Euclid's algorithm.
 fn gcd(a: u64, b: u64) -> u64 {
     if b == 0 { a } else { gcd(b, a % b) }
 }
 
+/// Least common multiple, dividing first so it overflows as late as possible, as when an
+/// element's order is built from the orders of its cycles.
 fn lcm(a: u64, b: u64) -> u64 {
     a / gcd(a, b) * b
 }

@@ -1,12 +1,18 @@
+// The mesh builder on cells the real engine compiled: bodies and tiles must be closed, wound
+// outward and the size the style asks for.
+
 import { describe, expect, it } from "vitest";
 import type { CompiledPuzzle } from "@twistforge/engine";
 import { compileSync } from "@twistforge/engine/node";
 import { cellWidth, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
 import { cross, dot, length, mean, sub, type Vec3 } from "./vec";
 
+/** The compiled `size`-cube. */
 const cube = (size: number): CompiledPuzzle => compileSync({ family: "cube", size });
 
+/** Vertex `i`'s position. */
 const point = (m: MeshData, i: number): Vec3 => [m.positions[3 * i]!, m.positions[3 * i + 1]!, m.positions[3 * i + 2]!];
+/** Vertex `i`'s normal. */
 const normal = (m: MeshData, i: number): Vec3 => [m.normals[3 * i]!, m.normals[3 * i + 1]!, m.normals[3 * i + 2]!];
 
 /** The enclosed volume (divergence theorem): only right for a closed, outward-wound surface. */
@@ -24,6 +30,7 @@ function volume(m: MeshData): number {
  * see-through seams. Corners are compared at a micron, as the welding in `roundedCell` does.
  */
 function openEdges(m: MeshData): number {
+  // A vertex's position rounded to a micron, so welded corners compare equal.
   const key = (i: number) => point(m, i).map((x) => Math.round(x * 1e6)).join(",");
   const count = new Map<string, number>();
   for (let t = 0; t < m.indices.length; t += 3) {

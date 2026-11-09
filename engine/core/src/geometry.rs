@@ -89,6 +89,7 @@ impl Vec3 {
     }
 }
 
+/// Componentwise sum.
 impl Add for Vec3 {
     type Output = Self;
     fn add(self, other: Self) -> Self {
@@ -96,6 +97,7 @@ impl Add for Vec3 {
     }
 }
 
+/// Componentwise difference.
 impl Sub for Vec3 {
     type Output = Self;
     fn sub(self, other: Self) -> Self {
@@ -103,6 +105,7 @@ impl Sub for Vec3 {
     }
 }
 
+/// Scaling by a number.
 impl Mul<f64> for Vec3 {
     type Output = Self;
     fn mul(self, factor: f64) -> Self {
@@ -110,6 +113,7 @@ impl Mul<f64> for Vec3 {
     }
 }
 
+/// The opposite vector.
 impl Neg for Vec3 {
     type Output = Self;
     fn neg(self) -> Self {

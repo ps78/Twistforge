@@ -1,3 +1,6 @@
+// Vite's build of the PWA: React, the offline service worker and its manifest, the dev server
+// with the host's headers and /api proxy, and a build into the host's wwwroot.
+
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";

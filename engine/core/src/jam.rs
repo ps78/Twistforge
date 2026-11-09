@@ -72,6 +72,7 @@ const IDENTITY: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 /// A grid cell no piece covers.
 const EMPTY: u32 = u32::MAX;
 
+/// `m · v`: the matrix applied to a vector.
 fn apply(m: &Matrix, v: Vec3) -> Vec3 {
     Vec3::new(
         m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z,
@@ -91,6 +92,8 @@ fn product(a: &Matrix, b: &Matrix) -> Matrix {
     m
 }
 
+/// Whether two matrices agree entry by entry to within rounding, which is how a pose reached by
+/// different turns is recognised as one already listed.
 fn close(a: &Matrix, b: &Matrix) -> bool {
     a.iter()
         .flatten()
@@ -98,6 +101,7 @@ fn close(a: &Matrix, b: &Matrix) -> bool {
         .all(|(x, y)| (x - y).abs() < 1e-6)
 }
 
+/// The matrix of a rotation, whose columns are the images of the three unit vectors.
 fn matrix_of(rotation: &Rotation) -> Matrix {
     let columns = [
         rotation.apply(Vec3::new(1.0, 0.0, 0.0)),
@@ -195,6 +199,7 @@ pub struct Blocked {
     pub why: Why,
 }
 
+/// Says in words why the turn was refused, for the message the player sees.
 impl fmt::Display for Blocked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self.why {
@@ -614,6 +619,7 @@ impl Jamming {
         let cells = self.fill(grid, poses);
         let at = |x: usize, y: usize, z: usize| (x * sy + y) * sz + z;
         let mut parent: Vec<u32> = (0..poses.len() as u32).collect();
+        /// Union–find lookup with path halving: the representative of piece `i`'s connected group.
         fn root(parent: &mut [u32], mut i: u32) -> u32 {
             while parent[i as usize] != i {
                 parent[i as usize] = parent[parent[i as usize] as usize];
@@ -934,7 +940,7 @@ fn draw(
 /// The rules of [`crate::scramble`] hold where they can (blocks from either end up to half the
 /// layers, or from the tip; no axis twice in a row), and each move is drawn evenly from the blocks
 /// and amounts they allow that are not blocked at that point and leave every other axis free to
-/// turn ([`draw`]). So a scramble never jams the puzzle on the way, and ends on a
+/// turn (`draw`). So a scramble never jams the puzzle on the way, and ends on a
 /// state any axis can turn from. It stops early only if nothing at all is possible.
 pub fn scramble(puzzle: &CompiledPuzzle, seed: u64, length: u32) -> Vec<Move> {
     let mut rng = Rng::new(seed);

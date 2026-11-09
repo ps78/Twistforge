@@ -132,6 +132,7 @@ pub enum CubeShapedModel {
     ThreeByThreeByFive,
 }
 
+/// The wire name of a cube-shaped cuboid to the generator's own type, which stays free of serde.
 impl From<CubeShapedModel> for cuboid::CubeShaped {
     fn from(m: CubeShapedModel) -> Self {
         match m {
@@ -221,6 +222,7 @@ pub struct MoveWire {
 }
 
 impl MoveWire {
+    /// A move as the front end needs it: its notation and the turn it makes.
     fn new(puzzle: &CompiledPuzzle, m: &Move) -> Self {
         let turn = m.turn(puzzle);
         Self {
@@ -290,6 +292,7 @@ pub enum SolveMethod {
     Commutator,
 }
 
+/// The method a request asks for, to the solver's own type.
 impl From<SolveMethod> for solve::Method {
     fn from(m: SolveMethod) -> Self {
         match m {
@@ -302,6 +305,7 @@ impl From<SolveMethod> for solve::Method {
     }
 }
 
+/// The method a solver used, back to its wire name.
 impl From<solve::Method> for SolveMethod {
     fn from(m: solve::Method) -> Self {
         match m {
@@ -441,6 +445,7 @@ pub struct MetricsWire {
     pub etm: u32,
 }
 
+/// Move counts as they go on the wire.
 impl From<notation::Metrics> for MetricsWire {
     fn from(m: notation::Metrics) -> Self {
         Self {
@@ -478,12 +483,14 @@ pub struct EnumerateResult {
 /// A point or direction on the wire: `[x, y, z]`, rounded to 6 decimals.
 pub type Vec3Wire = [f64; 3];
 
+/// Rounds to six decimals, so the JSON stays short and equal geometry prints equally.
 fn round6(x: f64) -> f64 {
     let rounded = (x * 1e6).round() / 1e6;
     // No "-0.0" on the wire.
     if rounded == 0.0 { 0.0 } else { rounded }
 }
 
+/// A vector as a rounded `[x, y, z]`.
 fn wire(v: crate::geometry::Vec3) -> Vec3Wire {
     [round6(v.x), round6(v.y), round6(v.z)]
 }
@@ -883,6 +890,8 @@ thread_local! {
 /// it has solved; a browser keeps them for as long as its solver worker lives.
 static SOLVERS: Mutex<Option<HashMap<PuzzleSpec, Arc<Solvers>>>> = Mutex::new(None);
 
+/// The shared solver tables for a puzzle, made empty on first use (each solver fills its tables
+/// when it is first asked).
 fn solvers_for(spec: &PuzzleSpec) -> Arc<Solvers> {
     let mut all = SOLVERS
         .lock()
@@ -933,6 +942,8 @@ fn compile_spec(spec: &PuzzleSpec) -> Result<Rc<CompiledPuzzle>, JobError> {
     Ok(puzzle)
 }
 
+/// Runs a `countStates` job: the group's order and, where it can be found exactly, how many
+/// states look different (see [`count`]). Jamming puzzles are refused: their turns are no group.
 fn run_count(
     request: &CountStatesRequest,
     on_progress: impl FnMut(Progress) -> ControlFlow<()>,
@@ -1020,6 +1031,8 @@ fn pose_state_from(
     Ok(state)
 }
 
+/// Runs an `algorithm` job: applies `from` and then the moves, and reports the moves as written,
+/// simplified and inverted, their metrics, the resulting state and whether it looks solved.
 fn run_algorithm(request: &AlgorithmRequest) -> Result<JobResult, JobError> {
     let puzzle = compile_spec(&request.puzzle)?;
     let before = read_moves(&puzzle, "", &request.from)?;
@@ -1062,6 +1075,8 @@ fn run_algorithm(request: &AlgorithmRequest) -> Result<JobResult, JobError> {
     Ok(summary(solved, orbits, None))
 }
 
+/// Runs a `scramble` job. With no length given, a solver that can reach a uniformly random state
+/// does so; otherwise, or for a jamming puzzle, it is a random move sequence of that length.
 fn run_scramble(request: &ScrambleRequest) -> Result<JobResult, JobError> {
     let puzzle = compile_spec(&request.puzzle)?;
     let length = request.length.unwrap_or(puzzle.scramble_length);
@@ -1109,6 +1124,8 @@ fn name_all(puzzle: &CompiledPuzzle, turns: &[Turn]) -> Result<Vec<Move>, JobErr
     Ok(notation::simplify(puzzle, &named))
 }
 
+/// Runs a `solve` job: applies the moves, solves the state with the requested method, and names
+/// the solution in the puzzle's notation.
 fn run_solve(
     request: &SolveRequest,
     mut on_progress: impl FnMut(Progress) -> ControlFlow<()>,
@@ -1165,6 +1182,8 @@ pub fn run_job_json(
     }
 }
 
+/// Runs an `enumerate` job: a breadth-first walk of the group the given permutations generate,
+/// within the request limits, for the status page's check of the bridges.
 fn run_enumerate(
     request: &EnumerateRequest,
     on_progress: impl FnMut(Progress) -> ControlFlow<()>,
@@ -1218,6 +1237,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// A progress callback that never cancels.
     fn keep_going(_: Progress) -> ControlFlow<()> {
         ControlFlow::Continue(())
     }
@@ -1305,6 +1325,7 @@ mod tests {
         }
     }
 
+    /// Runs a request and returns its result, failing the test if it did not end `done`.
     fn done(request: serde_json::Value) -> serde_json::Value {
         let event = run_job_json(&request.to_string(), keep_going);
         let value = serde_json::to_value(&event).unwrap();

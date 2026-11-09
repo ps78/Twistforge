@@ -204,16 +204,21 @@ impl TwoPhase {
         Ok(tp)
     }
 
+    /// Where move `m` sends each corner position, and the twist it adds there.
     fn corner_targets(&self, m: usize) -> (&[u32], &[u8]) {
         let t = &self.effects[m].orbits[self.parts.corners];
         (&t.targets, &t.twists)
     }
 
+    /// Where move `m` sends each edge position, and the flip it adds there.
     fn edge_targets(&self, m: usize) -> (&[u32], &[u8]) {
         let t = &self.effects[m].orbits[self.parts.edges];
         (&t.targets, &t.twists)
     }
 
+    /// Fills every coordinate's move table by applying the compiled turns to decoded coordinates:
+    /// twist, flip and slice positions for phase 1; corner, edge and slice permutations for phase
+    /// 2.
     fn build_move_tables(&mut self) {
         // Orientations: the twist of the piece at each position, the last digit implied.
         let orientation_table =
@@ -325,6 +330,8 @@ impl TwoPhase {
         Ok(())
     }
 
+    /// Fills the four exact distance tables from the move tables, breadth first from the goal of
+    /// each phase: twist and flip against slice positions, and both permutations against the slice.
     fn build_pruning_tables(&mut self) {
         let moves: Vec<usize> = (0..MOVES).collect();
         self.twist_prune = distances(
@@ -366,6 +373,8 @@ impl TwoPhase {
         );
     }
 
+    /// Reads the phase-1 coordinates off a state: corner twist, edge flip, and which four positions
+    /// hold the middle-layer edges.
     fn phase1_coordinates(&self, corners: &OrbitState, edges: &OrbitState) -> Phase1 {
         let mut mask = 0u32;
         for (position, &piece) in edges.pieces.iter().enumerate() {
@@ -400,6 +409,8 @@ impl TwoPhase {
         )
     }
 
+    /// Whether `m` may follow `last` in a search: never the same face twice, and of two opposite
+    /// faces only one order, since both orders reach the same state.
     fn allowed(&self, last: u8, m: usize) -> bool {
         if last == NONE {
             return true;
@@ -463,6 +474,7 @@ impl TwoPhase {
             .collect())
     }
 
+    /// A lower bound on the moves left to reach `G1`: the larger of the two phase-1 tables.
     fn phase1_bound(&self, c: Phase1) -> u32 {
         let s = c.slice as usize;
         u32::from(
@@ -471,6 +483,7 @@ impl TwoPhase {
         )
     }
 
+    /// A lower bound on the moves left to solve within `G1`: the larger of the two phase-2 tables.
     fn phase2_bound(&self, corner: u16, edge: u16, slice: u8) -> u32 {
         let s = slice as usize;
         u32::from(
@@ -517,6 +530,8 @@ fn encode_orientation(ori: &[u8], k: u8) -> u32 {
         .fold(0, |acc, &d| acc * u32::from(k) + u32::from(d))
 }
 
+/// The orientations a coordinate stands for: base-`k` digits for all but the last piece, whose
+/// orientation makes the sum zero.
 fn decode_orientation(mut coord: u32, k: u8, out: &mut [u8]) {
     let k32 = u32::from(k);
     let n = out.len();
@@ -564,6 +579,8 @@ fn distances(
     }
 }
 
+/// One two-phase search in progress: the state it started from, the paths of both phases, the
+/// best solution so far, and the limits that end it.
 struct Search<'a> {
     tp: &'a TwoPhase,
     corners: OrbitState,
@@ -582,6 +599,8 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
+    /// Counts a node, and every 65 536 nodes reports progress and checks whether to stop: on
+    /// cancellation, or once a solution is known and the budget is spent or it is short enough.
     fn count(&mut self) {
         self.nodes += 1;
         if self.nodes % 65_536 == 0 {
@@ -600,6 +619,8 @@ impl Search<'_> {
         }
     }
 
+    /// Depth-first phase-1 search of exactly `depth` more moves; each path that reaches `G1` hands
+    /// over to phase 2.
     fn phase1(&mut self, c: Phase1, depth: u32, last: u8) {
         let tp = self.tp;
         if depth == 0 {
@@ -635,6 +656,8 @@ impl Search<'_> {
         }
     }
 
+    /// Applies the phase-1 path, then deepens phase 2 within what would still beat the best total,
+    /// merging the two phases' moves where they meet on one face. Keeps any shorter solution.
     fn phase2_from_here(&mut self) {
         let tp = self.tp;
         let len1 = self.path1.len() as u32;
@@ -682,6 +705,8 @@ impl Search<'_> {
         }
     }
 
+    /// Depth-first phase-2 search of exactly `depth` more moves with `G1`'s ten moves; true, with
+    /// the path in `path2`, when it solves.
     fn phase2(&mut self, corner: u16, edge: u16, slice: u8, depth: u32, last: u8) -> bool {
         if depth == 0 {
             return corner == 0 && edge == 0 && slice == 0;
@@ -723,6 +748,7 @@ mod tests {
     use crate::solve::moves::apply_turns;
     use crate::state::SolvedLooks;
 
+    /// The corners, middle edges and U–D axis of a compiled 3×3×3, found by orbit size.
     pub(crate) fn parts(p: &CompiledPuzzle) -> CubeParts {
         let find = |size: usize, k: u32| {
             p.orbits
@@ -737,6 +763,7 @@ mod tests {
         }
     }
 
+    /// A progress callback that never cancels.
     fn keep_going(_: Progress) -> ControlFlow<()> {
         ControlFlow::Continue(())
     }

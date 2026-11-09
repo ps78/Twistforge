@@ -17,11 +17,16 @@ import { browserEngineInfo, runInBrowser } from "./engine/browserRunner";
 import { runOnServer } from "./engine/serverRunner";
 import { DEFAULT_SAMPLE, SAMPLES } from "./samples";
 
+/** The parts of the host's `/api/health` report this page shows. */
 interface Health {
   solver: { reachable: boolean; engine: EngineInfo | null };
   database: string;
 }
 
+/**
+ * The status page: which engine runs in the browser and behind the host, whether the database
+ * answers, and the bridge check that runs one sample job through both bridges and compares them.
+ */
 export function StatusPage() {
   const [browserInfo, setBrowserInfo] = useState<EngineInfo | string>("loading…");
   const [health, setHealth] = useState<Health | string>("loading…");
@@ -98,6 +103,7 @@ export function StatusPage() {
   );
 }
 
+/** One bridge of the check: its title, how it runs jobs, the job, and the state it shows. */
 interface BridgeProps {
   title: string;
   runner: JobRunner;
@@ -106,9 +112,14 @@ interface BridgeProps {
   onView: (update: (view: JobView) => JobView) => void;
 }
 
+/**
+ * Runs the sample job through one bridge and shows its progress and outcome. The view is held
+ * by the page, so the two bridges' answers can be compared.
+ */
 function Bridge({ title, runner, request, view, onView }: BridgeProps) {
   const job = useRef<JobHandle | null>(null);
 
+  // Starts the job; only a job that is still the current one is forgotten when it ends.
   const start = () => {
     onView(() => ({ status: "running" }));
     const handle = runner(request, (progress) => onView((v) => nextView(v, progress)));

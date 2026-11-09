@@ -79,9 +79,11 @@ export function cellWidth(cell: readonly CellFace[]): number {
   return 2 * Math.min(...cell.map(unitPlane).map((f) => f.offset - dot(f.normal, centre)));
 }
 
+/** Collects vertices and triangles into one mesh as a body or tile is built. */
 class Builder {
   readonly data: MeshData = { positions: [], normals: [], indices: [] };
 
+  /** Adds a vertex with its normal and returns its index. */
   vertex(p: Vec3, n: Vec3): number {
     this.data.positions.push(p[0], p[1], p[2]);
     this.data.normals.push(n[0], n[1], n[2]);
@@ -90,6 +92,7 @@ class Builder {
 
   /** A triangle wound so that it faces the way its vertex normals point. */
   triangle(a: number, b: number, c: number): void {
+    // Vertex `i`'s position and normal, read back from the flat arrays.
     const p = (i: number): Vec3 => [this.data.positions[3 * i]!, this.data.positions[3 * i + 1]!, this.data.positions[3 * i + 2]!];
     const n = (i: number): Vec3 => [this.data.normals[3 * i]!, this.data.normals[3 * i + 1]!, this.data.normals[3 * i + 2]!];
     const facing = cross(sub(p(b), p(a)), sub(p(c), p(a)));
@@ -145,6 +148,7 @@ export function roundedCell(cell: readonly CellFace[], style: PieceStyle): MeshD
   // few, a fraction of a micron apart: they are welded into one corner, and the face rings lose
   // the repeats and slivers that leaves.
   const corners: Vec3[] = [];
+  // The index of the welded corner at `p`, added if it is new.
   const cornerOf = (p: Vec3) => {
     const found = corners.findIndex((q) => length(sub(p, q)) < WELD);
     if (found >= 0) return found;
@@ -253,6 +257,7 @@ export function stickerTile(face: CellFace, style: PieceStyle): MeshData {
     }
   });
   const cornerOfPoint = core.flatMap((p) => Array.from({ length: k + 1 }, () => p));
+  // The rounded outline at radius `r`, lifted `height` along the face normal, in body space.
   const ring = (r: number, height: number) =>
     directions.map((d, i) => {
       const flatPoint = add(cornerOfPoint[i]!, scale(d, r));
@@ -266,6 +271,7 @@ export function stickerTile(face: CellFace, style: PieceStyle): MeshData {
   const upper = ring(style.corner, top - style.bevel);
   const crest = ring(Math.max(style.corner - style.bevel, 0), top);
 
+  // A strip of triangles joining two rings point by point, each ring with its own normals.
   const band = (from: Vec3[], to: Vec3[], normalFrom: (i: number) => Vec3, normalTo: (i: number) => Vec3) => {
     const a = from.map((p, i) => out.vertex(p, normalFrom(i)));
     const b = to.map((p, i) => out.vertex(p, normalTo(i)));

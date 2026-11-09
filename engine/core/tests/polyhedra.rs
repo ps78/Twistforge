@@ -28,6 +28,7 @@ use twistforge_core::solve::moves::apply_turns;
 use twistforge_core::solve::{Method, Solvers};
 use twistforge_core::state::{SolvedLooks, State};
 
+/// A puzzle family: a definition for each size it offers.
 type Generator = fn(u32) -> Result<PuzzleDefinition, String>;
 
 /// Every family with the sizes it offers.
@@ -54,6 +55,7 @@ fn families() -> Vec<(Generator, Vec<u32>)> {
     ]
 }
 
+/// Every size of every family here, compiled.
 fn every_size() -> Vec<CompiledPuzzle> {
     families()
         .into_iter()
@@ -288,6 +290,8 @@ fn scrambles_mix_every_size() {
     }
 }
 
+/// Scrambles `p` once per seed, solves it, asserts that the commutator solver answered and that
+/// each solution solves it, prints the lengths and times, and returns the lengths.
 fn solve_all(p: &CompiledPuzzle, count: u64) -> Vec<usize> {
     let look = Appearance::plain(p);
     let looks = SolvedLooks::new(p, &look);

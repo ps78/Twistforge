@@ -21,6 +21,7 @@ use twistforge_core::solve::moves::apply_turns;
 use twistforge_core::solve::{Method, Solvers};
 use twistforge_core::state::{SolvedLooks, State};
 
+/// The classic Pyraminx and Megaminx, compiled.
 fn puzzles() -> Vec<CompiledPuzzle> {
     vec![
         compile(&pyraminx(3).unwrap()).unwrap(),
@@ -304,6 +305,8 @@ fn scrambles_turn_only_what_hands_turn() {
     }
 }
 
+/// Scrambles `p` once per seed, solves it with `method`, asserts that each solution solves it,
+/// prints the lengths and times, and returns the lengths.
 fn solve_all(p: &CompiledPuzzle, method: Method, count: u64) -> Vec<usize> {
     let look = Appearance::plain(p);
     let looks = SolvedLooks::new(p, &look);

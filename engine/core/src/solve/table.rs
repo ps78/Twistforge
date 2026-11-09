@@ -213,6 +213,7 @@ impl DistanceTable {
         Ok(table)
     }
 
+    /// The four-bit distance stored at `index`.
     fn get(&self, index: u64) -> u8 {
         let byte = self.distances[(index / 2) as usize];
         if index % 2 == 0 {
@@ -222,6 +223,7 @@ impl DistanceTable {
         }
     }
 
+    /// Stores a four-bit distance at `index`, leaving its neighbour in the byte alone.
     fn set(&mut self, index: u64, value: u8) {
         let byte = &mut self.distances[(index / 2) as usize];
         if index % 2 == 0 {
@@ -434,6 +436,8 @@ impl DistanceTable {
 }
 
 impl Part {
+    /// Writes the orientations of the tracked positions that `coord` stands for: base-`k` digits,
+    /// and, when the twist sum is fixed, the last one made to complete it.
     fn decode_orientation(&self, mut coord: u32, out: &mut [u8]) {
         let k = u32::from(self.k);
         if k <= 1 {
@@ -452,6 +456,7 @@ impl Part {
         }
     }
 
+    /// The orientation coordinate of the tracked positions, the inverse of `decode_orientation`.
     fn encode_orientation(&self, ori: &[u8]) -> u32 {
         let k = u32::from(self.k);
         if k <= 1 {

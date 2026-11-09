@@ -21,6 +21,7 @@ interface Entry {
   text: string | null;
 }
 
+/** A puzzle family, by its wire name. */
 type Family = PuzzleSpec["family"];
 /**
  * The puzzles on offer: per family, the sizes the engine makes (layers per axis; 3 is the classic
@@ -50,6 +51,7 @@ const CUBE_SHAPED: readonly { model: CubeShapedModel; label: string; title: stri
 ];
 /** The cuboid's three sizes, as the dropdowns name them to a screen reader. */
 const CUBOID_AXES = ["left to right", "bottom to top", "back to front"] as const;
+/** Whether the page offers this family at this size: three sides for a cuboid, else one. */
 const offered = (family: string, size: number | readonly number[]) => {
   const sizes = FAMILIES.find((f) => f.family === family)?.sizes;
   if (!sizes) return false;
@@ -85,6 +87,7 @@ const SPEED_KEY = "twistforge.play.speed";
 /** What a jammed turn says. */
 const BLOCKED = "That turn is blocked: a piece lies across its cut, or the turn would leave pieces hanging free or turn an inside face outward.";
 
+/** A number from local storage, or `fallback` if it is missing or invalid or storage is refused. */
 function stored(key: string, fallback: number, valid: (n: number) => boolean): number {
   try {
     const n = Number(localStorage.getItem(key));
@@ -94,6 +97,7 @@ function stored(key: string, fallback: number, valid: (n: number) => boolean): n
   }
 }
 
+/** Remembers a setting in local storage, if the browser allows it. */
 function store(key: string, value: number | string) {
   try {
     localStorage.setItem(key, String(value));
@@ -105,6 +109,7 @@ function store(key: string, value: number | string) {
 /** `cube:3`, `cuboid:2x3x4` or `cubeShaped:3x3x9-ii`: what is stored, and how two specs are compared. */
 const specKey = (s: PuzzleSpec) =>
   `${s.family}:${s.family === "cubeShaped" ? s.model : Array.isArray(s.size) ? s.size.join("x") : s.size}`;
+/** Whether two specs name the same puzzle. */
 const sameSpec = (a: PuzzleSpec, b: PuzzleSpec) => specKey(a) === specKey(b);
 
 /** The puzzle played last, or the 3×3×3. */
@@ -140,8 +145,10 @@ function randomSeed(): number {
   return (high! & 0x1fffff) * 2 ** 32 + low!;
 }
 
+/** A move the engine named, as the history records it. */
 const entry = (m: NamedMove): Entry => ({ turn: { axis: m.axis, layers: m.layers, amount: m.amount }, text: m.text });
 
+/** Whether two recorded moves make the same turn, whatever they are called. */
 const sameEntry = (a: Entry, b: Entry) =>
   a.turn.axis === b.turn.axis &&
   a.turn.layers[0] === b.turn.layers[0] &&
@@ -163,6 +170,8 @@ const ANIMATE_UP_TO = 60;
 const JUMP_MS = 1200;
 
 /**
+ * The Play page: the puzzle picker, the 3D view, the move controls and the solver.
+ *
  * `active` is false while another page is showing: this page stays mounted to keep its state, so
  * it must leave the keyboard alone then.
  */
@@ -172,6 +181,7 @@ export function PlayPage({ active }: { active: boolean }) {
   const [spec, setSpec] = useState<PuzzleSpec>(storedSpec);
   /** Per family, the puzzle to come back to when its button is pressed again. */
   const lastSpec = useRef<Partial<Record<Family, PuzzleSpec>>>({ [spec.family]: spec });
+  /** Switches to a puzzle, remembering it per family and across visits. */
   const choose = (next: PuzzleSpec) => {
     lastSpec.current[next.family] = next;
     setSpec((now) => (sameSpec(now, next) ? now : next));
@@ -380,6 +390,7 @@ export function PlayPage({ active }: { active: boolean }) {
     const { puzzle, solution, step, history } = latest.current;
     if (!puzzle || !solution || step === null) return;
     const to = Math.max(0, Math.min(target, solution.entries.length));
+    // One move animates, a few play quickly in a row, many jump at once.
     const show = (turns: Turn[]) => {
       if (turns.length === 1) view.current?.play(turns[0]!);
       else if (turns.length <= ANIMATE_UP_TO) view.current?.playAll(turns, JUMP_MS);
@@ -420,6 +431,7 @@ export function PlayPage({ active }: { active: boolean }) {
   // Keys: a move letter turns clockwise, with Shift anticlockwise; Ctrl+Z undoes, Ctrl+Y or
   // Ctrl+Shift+Z redoes. Typing in a field is left alone.
   useEffect(() => {
+    // Undo and redo first, then a move letter of the puzzle's notation.
     const onKey = (event: KeyboardEvent) => {
       if (!latest.current.active) return;
       const target = event.target as HTMLElement | null;

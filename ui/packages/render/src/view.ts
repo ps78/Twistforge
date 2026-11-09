@@ -46,6 +46,7 @@ const QUARTER_TURN_MS = 190;
 /** A drag becomes a turn once it has moved this far, in CSS pixels. */
 const DRAG_THRESHOLD = 7;
 
+/** A layer turning on screen: which pieces, between which angles, over what time. */
 interface Animation {
   axis: number;
   pieces: number[];
@@ -61,6 +62,10 @@ interface Animation {
   dragged: boolean;
 }
 
+/**
+ * A pointer held on a piece: where it went down, and once it has moved far enough, the layer it
+ * turns.
+ */
 interface Drag {
   pointer: number;
   start: Screen;
@@ -98,9 +103,15 @@ function contactShadow(): THREE.Texture {
   return texture;
 }
 
+/** Cubic ease in and out, for turns that play by themselves. */
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+/** Cubic ease out, for a dragged layer that snaps from where the finger left it. */
 const easeOut = (t: number) => 1 - (1 - t) ** 3;
 
+/**
+ * One puzzle drawn with Three.js into a container: it plays turns from a queue, turns layers by
+ * drag or click, and tells the page through {@link PuzzleViewOptions}.
+ */
 export class PuzzleView {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -151,6 +162,7 @@ export class PuzzleView {
   private lastStats: ViewStats = { pieces: 0, drawCalls: 0, triangles: 0, renderMs: 0 };
   private renderMs = 0;
 
+  /** Sets up the renderer, light, ground and controls in `container` and starts the frame loop. */
   constructor(
     private readonly container: HTMLElement,
     private readonly options: PuzzleViewOptions = {},
@@ -375,6 +387,7 @@ export class PuzzleView {
 
   // --- Turns ----------------------------------------------------------------------------------
 
+  /** The angle a turn ends at, in radians clockwise from the tip. */
   private turnAngle(turn: Turn): number {
     return (turn.amount * 2 * Math.PI) / this.puzzle!.axes[turn.axis]!.order;
   }
@@ -391,6 +404,7 @@ export class PuzzleView {
     return (((steps > order / 2 ? steps - order : steps) * 2 * Math.PI) / order);
   }
 
+  /** The rotation by `angle` clockwise about an axis, seen from its tip. */
   private rotation(axis: number, angle: number): THREE.Quaternion {
     return new THREE.Quaternion().setFromAxisAngle(this.axes[axis]!, -angle);
   }
@@ -408,12 +422,14 @@ export class PuzzleView {
     this.settle(turn, this.turnAngle(turn), this.layerPieces(turn));
   }
 
+  /** Finishes the running turn and makes every queued one at once, so the view catches up. */
   private flush(): void {
     if (this.current) this.finish(this.current);
     for (const { turn } of this.queue) this.settleAtOnce(turn);
     this.queue = [];
   }
 
+  /** Ends an animation: settles its pieces, and tells the page of a turn a drag made. */
   private finish(animation: Animation): void {
     this.current = undefined;
     this.settle(animation.commit, animation.to, animation.pieces, animation.axis);
@@ -421,6 +437,9 @@ export class PuzzleView {
     this.dirty = true;
   }
 
+  /**
+   * Starts the next queued turn that is not blocked, timed by its size, the speed and the queue.
+   */
   private startNext(now: number): void {
     let next = this.queue.shift();
     // The page checks turns before queueing them; one that is blocked anyway is dropped.
@@ -444,6 +463,7 @@ export class PuzzleView {
     };
   }
 
+  /** Draws some pieces turned part of the way, from where they rest. */
   private showAngle(axis: number, pieces: number[], angle: number): void {
     const r = this.rotation(axis, angle);
     const q = new THREE.Quaternion();
@@ -460,6 +480,7 @@ export class PuzzleView {
     });
   }
 
+  /** One frame: starts or advances the animation, and renders only if something changed. */
   private readonly tick = (now: number) => {
     this.frame = requestAnimationFrame(this.tick);
     if (!this.current && !this.drag) this.startNext(now);
@@ -492,17 +513,23 @@ export class PuzzleView {
 
   // --- Drag to turn ---------------------------------------------------------------------------
 
+  /** A pointer's position in CSS pixels from the canvas's top left. */
   private screenOf(event: PointerEvent): Screen {
     const rect = this.renderer.domElement.getBoundingClientRect();
     return [event.clientX - rect.left, event.clientY - rect.top];
   }
 
+  /** Where a point in the scene appears on the canvas, in CSS pixels. */
   private project = (p: Vec3): Screen => {
     const v = new THREE.Vector3(...p).project(this.camera);
     const rect = this.renderer.domElement.getBoundingClientRect();
     return [((v.x + 1) / 2) * rect.width, ((1 - v.y) / 2) * rect.height];
   };
 
+  /**
+   * Starts a drag when the pointer goes down on a piece, taking the pointer from the orbit
+   * controls.
+   */
   private readonly onPointerDown = (event: PointerEvent) => {
     if (!this.puzzle || this.drag || this.busy || (event.pointerType === "mouse" && event.button !== 0)) return;
     const [x, y] = this.screenOf(event);
@@ -526,6 +553,7 @@ export class PuzzleView {
     this.renderer.domElement.setPointerCapture(event.pointerId);
   };
 
+  /** Picks the layer once the drag has gone far enough, then turns it with the pointer. */
   private readonly onPointerMove = (event: PointerEvent) => {
     const drag = this.drag;
     if (!drag || event.pointerId !== drag.pointer || !this.puzzle) return;
@@ -555,6 +583,10 @@ export class PuzzleView {
     this.showAngle(drag.chosen.candidate.axis, drag.chosen.pieces, drag.chosen.angle);
   };
 
+  /**
+   * Ends a drag: a click turns the face it was on, a drag snaps to the nearest whole turn, and a
+   * turn that would leave pieces hanging springs back.
+   */
   private readonly onPointerUp = (event: PointerEvent) => {
     const drag = this.drag;
     if (!drag || event.pointerId !== drag.pointer) return;
@@ -624,6 +656,7 @@ export class PuzzleView {
     this.dirty = true;
   }
 
+  /** Lets go of the pointer and gives it back to the orbit controls. */
   private endDrag(): void {
     if (this.drag && this.renderer.domElement.hasPointerCapture(this.drag.pointer)) {
       this.renderer.domElement.releasePointerCapture(this.drag.pointer);
@@ -636,6 +669,9 @@ export class PuzzleView {
 
   private frameRadius = 2;
 
+  /**
+   * Points the camera at a puzzle of this radius from the usual corner, at a distance that fits it.
+   */
   private frameCamera(radius: number): void {
     this.frameRadius = radius;
     const direction = new THREE.Vector3(0.95, 0.8, 1.5).normalize();
@@ -647,12 +683,14 @@ export class PuzzleView {
     this.controls.update();
   }
 
+  /** How far away the camera must be for a sphere of this radius to fit with a margin. */
   private fitDistance(radius: number): number {
     const vertical = THREE.MathUtils.degToRad(this.camera.fov) / 2;
     const horizontal = Math.atan(Math.tan(vertical) * this.camera.aspect);
     return (radius / Math.sin(Math.min(vertical, horizontal))) * 1.2;
   }
 
+  /** Matches the canvas and camera to the container's size. */
   private fit(): void {
     const { clientWidth: w, clientHeight: h } = this.container;
     if (w === 0 || h === 0) return;
@@ -668,6 +706,7 @@ export class PuzzleView {
     this.dirty = true;
   }
 
+  /** Removes and frees every piece's meshes, before another puzzle is shown. */
   private clearMeshes(): void {
     for (const batch of this.batches) {
       batch.dispose();

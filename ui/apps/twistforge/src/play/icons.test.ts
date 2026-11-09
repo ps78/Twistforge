@@ -1,3 +1,6 @@
+// The picker's icons: every family draws something sensible inside its box, and the two ways of
+// turning one solid look different.
+
 import { describe, expect, it } from "vitest";
 import type { PuzzleSpec } from "@twistforge/engine";
 import { iconShapes } from "./icons";
@@ -33,6 +36,7 @@ describe("puzzle icons", () => {
   });
 
   it("a face-turning and a vertex-turning solid of one shape draw differently", () => {
+    // All of a family's cut lines, as one string to compare.
     const cuts = (f: PuzzleSpec["family"]) => iconShapes(f).map((s) => s.cuts).join("");
     expect(cuts("faceOctahedron")).not.toBe(cuts("vertexOctahedron"));
     expect(cuts("faceIcosahedron")).not.toBe(cuts("vertexIcosahedron"));

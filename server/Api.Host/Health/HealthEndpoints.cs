@@ -29,6 +29,10 @@ public static class HealthEndpoints
         return app;
     }
 
+    /// <summary>
+    /// Asks the solver service for its health within <see cref="ProbeTimeout"/>. Any failure, slow
+    /// answer or unreadable body counts as unreachable rather than failing the report.
+    /// </summary>
     private static async Task<SolverHealth> ProbeSolver(IHttpClientFactory clients, CancellationToken aborted)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(aborted);
@@ -50,6 +54,10 @@ public static class HealthEndpoints
         }
     }
 
+    /// <summary>
+    /// Runs <c>select 1</c> within <see cref="ProbeTimeout"/>: <c>ok</c>, <c>unreachable</c>, or
+    /// <c>not configured</c> when the host has no connection string.
+    /// </summary>
     private static async Task<string> ProbeDatabase(NpgsqlDataSource? database, CancellationToken aborted)
     {
         if (database is null)

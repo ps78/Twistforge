@@ -18,7 +18,9 @@ import {
 } from "./state";
 import { emptyHistory, mapHistory, record, redo, undo } from "./history";
 
+/** Each cube compiled once for the whole file. */
 const cubes = new Map<number, CompiledPuzzle>();
+/** The compiled `size`-cube. */
 const cube = (size: number) => {
   let p = cubes.get(size);
   if (!p) cubes.set(size, (p = compileSync({ family: "cube", size })));
@@ -37,6 +39,7 @@ function random(seed: number) {
   };
 }
 
+/** `count` random turns of `puzzle`: any axis, any block of layers, any amount but zero. */
 function randomTurns(puzzle: CompiledPuzzle, count: number, seed: number): Turn[] {
   const next = random(seed);
   return Array.from({ length: count }, () => {

@@ -31,6 +31,7 @@ use twistforge_core::scramble::scramble;
 use twistforge_core::solve::{Method, Solvers};
 use twistforge_core::state::State;
 
+/// Applying a fixed nine-move sequence to a 3×3×3 and a 10×10×10 state.
 fn apply_moves(c: &mut Criterion) {
     for n in [3, 10] {
         let puzzle = compile(&cube(n).unwrap()).unwrap();
@@ -45,6 +46,7 @@ fn apply_moves(c: &mut Criterion) {
     }
 }
 
+/// Compiling the 3×3×3 and the 10×10×10 from their definitions.
 fn compile_cubes(c: &mut Criterion) {
     for n in [3, 10] {
         let definition = cube(n).unwrap();
@@ -54,6 +56,7 @@ fn compile_cubes(c: &mut Criterion) {
     }
 }
 
+/// Counting the states of the 3×3×3 and the 10×10×10.
 fn count_cubes(c: &mut Criterion) {
     let mut group = c.benchmark_group("count states");
     group.sample_size(10);
@@ -72,6 +75,8 @@ fn count_cubes(c: &mut Criterion) {
     group.finish();
 }
 
+/// Each cube solver on a fixed scramble, once with its tables built from nothing and once with
+/// them already kept.
 fn solve_cubes(c: &mut Criterion) {
     let mut group = c.benchmark_group("solve");
     group.sample_size(10);
@@ -162,6 +167,8 @@ fn other_families(c: &mut Criterion) {
     group.finish();
 }
 
+/// The shape-shifting cuboids: compiling, applying unblocked moves by poses, the solved check,
+/// and scrambles that test every drawn turn for blocking.
 fn cuboids(c: &mut Criterion) {
     let mut group = c.benchmark_group("cuboids");
     group.sample_size(10);

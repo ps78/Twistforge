@@ -27,6 +27,7 @@ function cubeSolve(size: number, moves: string): JobRequest {
   return { kind: "solve", puzzle: { family: "cube", size }, moves };
 }
 
+/** A job offered in the bridge check: a stable id, the label in the picker, and the request. */
 export interface Sample {
   id: string;
   label: string;
@@ -36,6 +37,7 @@ export interface Sample {
 /** The sample a fresh page starts with: done in well under a second through either bridge. */
 export const DEFAULT_SAMPLE: Sample = { id: "s9", label: "S₉ · enumerate 362 880 states", request: symmetricGroup(9) };
 
+/** Every job the bridge check offers, from quick enumerations to big counts and solves. */
 export const SAMPLES: readonly Sample[] = [
   { id: "s8", label: "S₈ · enumerate 40 320 states", request: symmetricGroup(8) },
   DEFAULT_SAMPLE,

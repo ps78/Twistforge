@@ -20,6 +20,8 @@ use std::time::Instant;
 
 use twistforge_core::protocol::{JobEvent, JobProgress, run_job_json};
 
+/// Dispatches on the command line (`info` or `run <file | ->`) and prints usage for anything
+/// else (exit code 2), so a mistyped command fails with a hint instead of doing nothing.
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args
@@ -43,6 +45,8 @@ fn main() -> ExitCode {
     }
 }
 
+/// Runs the job request read from `source` (a path, or `-` for stdin), streaming progress to
+/// stderr and printing the final event to stdout; the exit code says whether the job succeeded.
 fn run(source: &str) -> ExitCode {
     let request = if source == "-" {
         let mut text = String::new();

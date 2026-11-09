@@ -1,3 +1,6 @@
+// Drag and click picking against the real engine: which layer a drag on a face turns, which way,
+// how far, and the face a click on a centre turns, on the cube and the other families.
+
 import { describe, expect, it } from "vitest";
 import type { PuzzleSpec, Turn } from "@twistforge/engine";
 import { compileSync, resultSync } from "@twistforge/engine/node";
@@ -5,6 +8,7 @@ import { applyTurn, positions, solvedState } from "@twistforge/runtime";
 import { chooseCandidate, clickTurn, dragAngle, dragCandidates, snapSteps, type Screen } from "./pick";
 import { cross, dot, type Vec3 } from "./vec";
 
+/** The compiled 3×3×3 most tests drag on. */
 const p3 = compileSync({ family: "cube", size: 3 });
 
 // Looking at F (+z) from in front, x to the right, y up; 100 pixels per unit, screen y down.
@@ -20,6 +24,7 @@ function pick(x: number, y: number, drag: Screen, state = solvedState(p3)) {
   );
   const position = p3.stickers[sticker]!.piece;
   const piece = at.indexOf(position);
+  // The layer the touched piece is in now, along each axis.
   const layerOf = (axis: number) => p3.pieces[at[piece]!]!.layers[axis]!;
   const candidates = dragCandidates(p3, touched, [0, 0, 1], layerOf, front);
   const chosen = chooseCandidate(candidates, drag)!;
@@ -45,6 +50,7 @@ describe("drag to turn on other families", () => {
         const ul = Math.hypot(...u);
         const across: Vec3 = [u[0] / ul, u[1] / ul, u[2] / ul];
         const up = cross(n, across);
+        // Onto the screen as seen straight at the face.
         const project = (q: Vec3): Screen => [
           100 * (q[0] * across[0] + q[1] * across[1] + q[2] * across[2]),
           -100 * (q[0] * up[0] + q[1] * up[1] + q[2] * up[2]),

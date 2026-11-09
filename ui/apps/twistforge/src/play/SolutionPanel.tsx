@@ -5,6 +5,7 @@
 import { useEffect, useRef } from "react";
 import { METHOD_NAMES, type JobProgress, type SolveResult } from "@twistforge/engine";
 
+/** What the solution player shows, and how it tells the page to move through the solution. */
 export interface SolutionPanelProps {
   result: SolveResult;
   /** Moves of the solution made so far, or null once the puzzle has left the solution. */
@@ -15,6 +16,10 @@ export interface SolutionPanelProps {
   onClose: () => void;
 }
 
+/**
+ * The solution player: method and move counts, step and scrub controls, and the moves with the
+ * next one highlighted (each one a jump to that point).
+ */
 export function SolutionPanel({ result, step, playing, onGoTo, onTogglePlay, onClose }: SolutionPanelProps) {
   const total = result.turns.length;
   const next = useRef<HTMLSpanElement>(null);

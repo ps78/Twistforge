@@ -104,6 +104,7 @@ impl BigUint {
         (out, remainder as u32)
     }
 
+    /// Drops leading zero limbs, so every value has one representation and zero has no limbs.
     fn trim(&mut self) {
         while self.limbs.last() == Some(&0) {
             self.limbs.pop();
@@ -111,6 +112,7 @@ impl BigUint {
     }
 }
 
+/// Splits a machine integer into base-10⁹ limbs, least significant first.
 impl From<u64> for BigUint {
     fn from(mut value: u64) -> Self {
         let mut limbs = Vec::new();
@@ -122,6 +124,8 @@ impl From<u64> for BigUint {
     }
 }
 
+/// Writes the number in decimal. The base is a power of ten, so each limb below the top one is
+/// printed as nine zero-padded digits and no division is needed.
 impl fmt::Display for BigUint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Some((last, rest)) = self.limbs.split_last() else {

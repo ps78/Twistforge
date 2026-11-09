@@ -11,6 +11,7 @@ import type { FromWorker, ToWorker } from "./messages";
 declare const self: DedicatedWorkerGlobalScope;
 
 const ready = init();
+/** Sends a typed message to the page. */
 const post = (message: FromWorker) => self.postMessage(message);
 
 self.onmessage = async ({ data }: MessageEvent<ToWorker>) => {

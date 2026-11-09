@@ -21,10 +21,12 @@ use twistforge_core::protocol::{JobEvent, run_job_json};
 use twistforge_core::rng::Rng;
 use twistforge_core::state::State;
 
+/// The compiled shape-shifting `x`×`y`×`z` cuboid.
 fn shifting(x: u32, y: u32, z: u32) -> CompiledPuzzle {
     compile(&cuboid(x, y, z).unwrap()).unwrap()
 }
 
+/// Parses moves that must be valid notation for `p`.
 fn moves(p: &CompiledPuzzle, text: &str) -> Vec<notation::Move> {
     notation::parse(p, text).unwrap()
 }
@@ -36,6 +38,7 @@ fn after(p: &CompiledPuzzle, text: &str) -> Result<PoseState, usize> {
     Ok(state)
 }
 
+/// `m · v`: a pose's rotation matrix applied to a point, as the test's own check on the engine.
 fn turned(m: &[[f64; 3]; 3], v: Vec3) -> Vec3 {
     Vec3::new(
         m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z,
@@ -44,6 +47,7 @@ fn turned(m: &[[f64; 3]; 3], v: Vec3) -> Vec3 {
     )
 }
 
+/// A point rounded to a hashable key, so stickers can be matched by position.
 fn key(v: Vec3) -> [i64; 3] {
     [v.x, v.y, v.z].map(|c| (c * 1e4).round() as i64)
 }
@@ -510,6 +514,7 @@ fn the_protocol_names_blocked_moves_and_offers_no_count_or_solver() {
     }
 }
 
+/// The compiled cube-shaped cuboid of this model.
 fn shaped(model: CubeShaped) -> CompiledPuzzle {
     compile(&cube_shaped(model)).unwrap()
 }

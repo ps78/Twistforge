@@ -8,6 +8,7 @@
 
 import type { PuzzleSpec } from "@twistforge/engine";
 
+/** A point or direction, `[x, y, z]`. */
 type Vec = readonly [number, number, number];
 /** A plane `n · p = d`, with `n` of unit length. */
 interface Plane {
@@ -32,11 +33,17 @@ interface Drawing {
   pitch: number;
 }
 
+/** `a · b`. */
 const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** `a - b`. */
 const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+/** `a × b`. */
 const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+/** `a` scaled by `s`. */
 const scale = (a: Vec, s: number): Vec => [a[0] * s, a[1] * s, a[2] * s];
+/** `a` scaled to length one. */
 const unit = (a: Vec) => scale(a, 1 / Math.hypot(...a));
+/** The point a fraction `t` of the way from `a` to `b`. */
 const mix = (a: Vec, b: Vec, t: number): Vec => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 /** Every sign choice of a point's non-zero coordinates. */
@@ -123,6 +130,7 @@ const even = (n: number) => Array.from({ length: n - 1 }, (_, k) => (k + 1) / n)
 function box(lo: Vec, hi: Vec, turn: number, tinted: boolean): Body {
   const c = Math.cos(turn);
   const s = Math.sin(turn);
+  // The box's turn about y.
   const r = (p: Vec): Vec => [c * p[0] + s * p[2], p[1], -s * p[0] + c * p[2]];
   const vertices = signs([1, 1, 1]).map((p) =>
     r([p[0] < 0 ? lo[0] : hi[0], p[1] < 0 ? lo[1] : hi[1], p[2] < 0 ? lo[2] : hi[2]]),
@@ -141,12 +149,15 @@ function box(lo: Vec, hi: Vec, turn: number, tinted: boolean): Body {
   return { vertices, normals: OCTA.map(r), cuts, tints: tinted ? [{ n: [0, 1, 0], d: lo[1] - 1 }] : [] };
 }
 
+/** A puzzle family, by its wire name. */
 type Family = PuzzleSpec["family"];
+/** The three axes of a cube, up first. */
 const AXES: Vec[] = [
   [0, 1, 0],
   [1, 0, 0],
   [0, 0, 1],
 ];
+/** Each family's icon: the solid, its cuts, the layer that may be tinted, and the view. */
 const DRAWINGS: Record<Family, Drawing> = {
   // A 3×3×3.
   cube: { bodies: [cutBody("cube", AXES, even(3))], yaw: 0.62, pitch: 0.5 },
@@ -189,6 +200,7 @@ function face(vertices: readonly Vec[], n: Vec): Vec[] {
   const centre = scale(on.reduce((a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], [0, 0, 0] as Vec), 1 / on.length);
   const u = unit(sub(on[0]!, centre));
   const w = cross(n, u);
+  // A corner's angle round the face's centre, to sort the corners by.
   const angle = (v: Vec) => Math.atan2(dot(sub(v, centre), w), dot(sub(v, centre), u));
   return [...on].sort((a, b) => angle(a) - angle(b));
 }
@@ -223,6 +235,7 @@ const LIGHT = unit([-0.45, 0.8, 0.55]);
 const VIEW_BOX = 32;
 const MARGIN = 1.5;
 
+/** One solid of an icon as SVG path data, ready to draw. */
 export interface Shape {
   /** Filled faces with their shade, the tinted layer, the cut lines and the outlines. */
   faces: { d: string; shade: number }[];
@@ -233,6 +246,7 @@ export interface Shape {
 
 /** An icon's paths, in the 32×32 box. */
 function draw({ bodies, yaw, pitch }: Drawing): Shape[] {
+  // Into view space: turned `yaw` about y, then tilted `pitch` about x; z points at the viewer.
   const view = (p: Vec): Vec => {
     const x = Math.cos(yaw) * p[0] + Math.sin(yaw) * p[2];
     const z = -Math.sin(yaw) * p[0] + Math.cos(yaw) * p[2];
@@ -251,10 +265,12 @@ function draw({ bodies, yaw, pitch }: Drawing): Shape[] {
   const k = (VIEW_BOX - 2 * MARGIN) / Math.max(x1 - x0, y1 - y0);
   const ox = VIEW_BOX / 2 - ((x0 + x1) / 2) * k;
   const oy = VIEW_BOX / 2 - ((y0 + y1) / 2) * k;
+  // A point's coordinates in the box, as path data.
   const at = (p: Vec) => {
     const q = view(p);
     return `${(ox + q[0] * k).toFixed(2)} ${(oy - q[1] * k).toFixed(2)}`;
   };
+  // A closed polygon as path data.
   const path = (polygon: readonly Vec[]) => `M${polygon.map(at).join("L")}Z`;
 
   // The tinted layer faces the viewer, from a little above.
@@ -278,6 +294,7 @@ function draw({ bodies, yaw, pitch }: Drawing): Shape[] {
   });
 }
 
+/** The icons drawn so far, by family. */
 const drawn = new Map<Family, Shape[]>();
 
 /** A family's icon as paths, each solid back to front; drawn once, then kept. */

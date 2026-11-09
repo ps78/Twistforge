@@ -45,6 +45,8 @@ pub struct ServiceConfig {
     pub retention: Duration,
 }
 
+/// One running job per available core, and finished jobs kept for ten minutes so a client that
+/// connects late still reads the result.
 impl Default for ServiceConfig {
     fn default() -> Self {
         Self {
@@ -63,6 +65,8 @@ struct Job {
     events: watch::Receiver<JobEvent>,
 }
 
+/// What every handler shares: the configuration, the job table and the semaphore whose permits
+/// are the running-job slots.
 struct Shared {
     config: ServiceConfig,
     jobs: Mutex<HashMap<Uuid, Job>>,
@@ -103,6 +107,8 @@ struct Health {
     engine: EngineInfo,
 }
 
+/// `GET /health`: answers that the service is up and which engine it runs, so the host can show
+/// it on its status page.
 async fn health() -> Json<Health> {
     Json(Health {
         status: "ok",
@@ -117,6 +123,9 @@ struct Started {
     job_id: Uuid,
 }
 
+/// `POST /solve`: registers the job, answers `202` with its id at once, and runs it in the
+/// background once a slot is free. The final event stays readable for the configured retention,
+/// then the job is forgotten.
 async fn solve(State(state): State<AppState>, Json(request): Json<JobRequest>) -> Response {
     let id = Uuid::new_v4();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -196,6 +205,8 @@ async fn run_blocking(
     })
 }
 
+/// `GET /jobs/{id}/events`: the job's events as Server-Sent Events, from the current one to the
+/// final one; `404` for a job that is unknown or already forgotten.
 async fn events(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -238,6 +249,8 @@ fn job_events(receiver: watch::Receiver<JobEvent>) -> impl Stream<Item = JobEven
     )
 }
 
+/// `DELETE /jobs/{id}`: asks the job to stop. The engine sees the flag at its next progress
+/// report and the stream ends with `cancelled`; `404` for an unknown job.
 async fn cancel(State(state): State<AppState>, Path(id): Path<Uuid>) -> StatusCode {
     match state.0.jobs.lock().expect("job table").get(&id) {
         Some(job) => {

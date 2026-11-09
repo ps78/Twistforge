@@ -36,6 +36,8 @@ struct Domain {
 }
 
 impl Domain {
+    /// Lays out one point per visible (sticker, spin) pair: a sticker whose spin is invisible gets
+    /// one point, one whose spin shows gets one per orientation of its orbit.
     fn new(puzzle: &CompiledPuzzle, appearance: &Appearance) -> Self {
         let mut start = Vec::with_capacity(puzzle.stickers.len());
         let mut width = Vec::with_capacity(puzzle.stickers.len());

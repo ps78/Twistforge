@@ -1,6 +1,9 @@
+// Reading the solution player's position off the history.
+
 import { describe, expect, it } from "vitest";
 import { solutionStep } from "./solution";
 
+/** Moves here are their names, so two are the same when the names are. */
 const same = (a: string, b: string) => a === b;
 
 describe("solutionStep", () => {

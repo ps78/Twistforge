@@ -66,12 +66,14 @@ pub struct NotationError {
     pub message: String,
 }
 
+/// `at <position>: <message>`, so the player can find the token that failed.
 impl fmt::Display for NotationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "at {}: {}", self.position, self.message)
     }
 }
 
+/// Lets a notation error travel as a `dyn Error`.
 impl std::error::Error for NotationError {}
 
 /// Counts of a move sequence in the usual metrics.
@@ -88,6 +90,7 @@ pub struct Metrics {
     pub etm: u32,
 }
 
+/// Looks a letter up in the puzzle's notation table for faces, slices or rotations.
 fn named(puzzle: &CompiledPuzzle, kind: MoveKind, letter: char) -> Option<&NamedTurn> {
     let table = &puzzle.notation;
     let list = match kind {
@@ -99,6 +102,7 @@ fn named(puzzle: &CompiledPuzzle, kind: MoveKind, letter: char) -> Option<&Named
 }
 
 impl Move {
+    /// The table entry this move was parsed from: its axis, layers and letter.
     fn names(&self, puzzle: &CompiledPuzzle) -> NamedTurn {
         named(puzzle, self.kind, self.letter)
             .expect("moves are only made from table entries")
@@ -484,10 +488,12 @@ mod tests {
     use crate::cube::cube;
     use crate::state::SolvedLooks;
 
+    /// The compiled `n`×`n`×`n` cube.
     fn puzzle(n: u32) -> CompiledPuzzle {
         compile(&cube(n).unwrap()).unwrap()
     }
 
+    /// Parses and prints again: the canonical spelling of `text`.
     fn roundtrip(p: &CompiledPuzzle, text: &str) -> String {
         format(p, &parse(p, text).unwrap())
     }
