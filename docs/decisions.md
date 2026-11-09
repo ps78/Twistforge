@@ -895,3 +895,19 @@ measurements.
   among them), and the 3×3×9s, whose phase 1 ends in dead ends; and 9×10×10, whose group is too
   big for the word tables. Of the 165 cuboid sizes, 129 solved both seeded scrambles of the
   sweep. The hints on the Play page say which.
+
+## 2026-11-09 — The lighting turns with the camera
+
+Orbiting moved the camera round a puzzle lit from fixed points in the world, so the shading and
+the shadows travelled across the pieces as one looked round: it read as walking round a still
+puzzle, where it should feel like turning the puzzle in one's hands under a lamp.
+
+- **The light, its target and the ground ride on a rig that follows the camera's rotation**, and
+  the room's reflections turn with it (`scene.environmentRotation`). The rig's rotation is the
+  camera's rotation away from where the view was framed, so a freshly framed puzzle looks exactly
+  as before, and the soft shadow stays under the puzzle on screen, from any side. Why this and
+  not rotating the puzzle under a fixed camera: the two look the same, but picking, the drag
+  picker's projections, click-to-turn and the turn animation all work in world space with the
+  pieces at rest at the origin. Turning the lights changes none of them; turning the puzzle would
+  mean either replacing the orbit controls (damping, zoom, pinch) or driving them on a hidden
+  camera, and carrying every hit point and projection through the puzzle's rotation.

@@ -124,6 +124,14 @@ export class PuzzleView {
   private readonly root = new THREE.Group();
   private readonly ground: THREE.Mesh;
   private readonly light = new THREE.DirectionalLight(0xffffff, 1.7);
+  /**
+   * The light, its target and the ground, turned with the camera so the lighting stays where it
+   * is relative to the viewer: orbiting reads as the puzzle turning in front of a fixed lamp. Its
+   * rotation is the camera's rotation away from where {@link frameCamera} put it.
+   */
+  private readonly rig = new THREE.Group();
+  /** The inverse of the camera's rotation when it was framed: the rig's identity pose. */
+  private readonly homeView = new THREE.Quaternion();
   private readonly body = new THREE.MeshPhysicalMaterial({
     color: 0x131417,
     roughness: 0.42,
@@ -190,17 +198,18 @@ export class PuzzleView {
     this.light.castShadow = true;
     this.light.shadow.mapSize.set(2048, 2048);
     this.light.shadow.radius = 4;
-    this.scene.add(this.light, this.light.target);
     // The light's shadows fall on the pieces themselves (into the gaps, across a turning layer).
     // Under the puzzle a soft contact shadow does better than a cast one, which seen at a
-    // grazing angle reads as a dark plinth.
+    // grazing angle reads as a dark plinth. Light, target and ground ride on the rig, which
+    // follows the camera (see followCamera); the puzzle stays put at the origin.
     this.ground = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
       new THREE.MeshBasicMaterial({ map: contactShadow(), transparent: true, depthWrite: false, toneMapped: false }),
     );
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.renderOrder = -1;
-    this.scene.add(this.ground, this.root);
+    this.rig.add(this.light, this.light.target, this.ground);
+    this.scene.add(this.rig, this.root);
 
     // Registered before the controls, so a drag that starts on a piece can switch them off
     // before they see the event.
@@ -513,6 +522,7 @@ export class PuzzleView {
     if (this.controls.update()) this.dirty = true;
     if (this.dirty) {
       this.dirty = false;
+      this.followCamera();
       const started = performance.now();
       this.renderer.render(this.scene, this.camera);
       const info = this.renderer.info.render;
@@ -704,10 +714,21 @@ export class PuzzleView {
     const direction = new THREE.Vector3(0.95, 0.8, 1.5).normalize();
     this.camera.position.copy(direction.multiplyScalar(this.fitDistance(radius)));
     this.camera.lookAt(0, 0, 0);
+    this.homeView.copy(this.camera.quaternion).invert();
     this.controls.target.set(0, 0, 0);
     this.controls.minDistance = radius * 1.6;
     this.controls.maxDistance = radius * 8;
     this.controls.update();
+  }
+
+  /**
+   * Turns the light rig and the room's reflections by the camera's rotation since it was framed,
+   * so they keep their place on screen while the camera orbits. Rotating the lights rather than
+   * the puzzle leaves the pieces, their turn axes and every pick and projection in world space.
+   */
+  private followCamera(): void {
+    this.rig.quaternion.multiplyQuaternions(this.camera.quaternion, this.homeView);
+    this.scene.environmentRotation.setFromQuaternion(this.rig.quaternion);
   }
 
   /** How far away the camera must be for a sphere of this radius to fit with a margin. */
