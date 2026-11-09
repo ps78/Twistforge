@@ -479,9 +479,6 @@ export function PlayPage({ active }: { active: boolean }) {
 
   const moves = history.done.map((e) => e.text ?? "…").join(" ");
   const scrambled = scramble.length > 0;
-  // Of the puzzles whose turns can jam, only the bandaged cubes are small enough for the solver's
-  // complete table; the cuboids would search for minutes before giving up.
-  const noSolver = puzzle?.jamming !== undefined && spec.family !== "bandaged";
   const status = !puzzle
     ? "Loading…"
     : solved
@@ -593,8 +590,7 @@ export function PlayPage({ active }: { active: boolean }) {
           </button>
           <button
             onClick={() => void onSolve()}
-            disabled={!puzzle || solved || solving !== null || noSolver}
-            title={noSolver ? "There is no solver yet for the shape-shifting and cube-shaped cuboids" : undefined}
+            disabled={!puzzle || solved || solving !== null}
           >
             Solve
           </button>
@@ -686,7 +682,9 @@ export function PlayPage({ active }: { active: boolean }) {
             Every layer turns by a quarter, so the cuboid changes shape. A layer whose sides differ in parity (2×3) comes out half a cube
             off the grid and blocks the turns that would cut through it until it is turned back. No turn may leave pieces hanging free, and
             inside faces show only on the sides of pieces that stick out: a 2×2×4 or 4×4×6 changes shape, a longer tower turns its long sides
-            only by halves.
+            only by halves. Solve restores the shape first, then the colours; the first solve of a size builds its tables, which can take a few
+            seconds. Not solved yet: cuboids with two sides two apart and of one parity, from 3×4×5 and 4×4×6 up, where the solver says so
+            after up to a minute or two (Cancel stops it).
           </p>
         )}
         {spec.family === "bandaged" && (
@@ -699,7 +697,8 @@ export function PlayPage({ active }: { active: boolean }) {
         {spec.family === "cubeShaped" && (
           <p className="hint">
             The outline stays a cube and the regular layers always turn: the sides, and the thin layers a third of the cube at a time. A side turned by a quarter
-            stands its thin slices upright, which blocks the thin turns across them until it is turned back.
+            stands its thin slices upright, which blocks the thin turns across them until it is turned back. Solve stands the thin slices back
+            first, then solves the colours: the 3×3×5 so far, not yet the 3×3×9s, where the solver says so.
           </p>
         )}
         {stats && (

@@ -74,6 +74,7 @@ export const METHOD_NAMES: Record<SolveResult["method"], string> = {
   twoPhase: "two-phase",
   staged: "corners first, then commutators",
   commutator: "commutators",
+  shape: "shape first, then colours",
 };
 
 const SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹";

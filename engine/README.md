@@ -66,6 +66,14 @@ The shape-graph spike for jamming and bandaged puzzles (not part of the engine's
 cargo run --release -p twistforge-core --example shape_graph -- bandaged --list
 ```
 
+The cuboid solver's measurements (build time, shapes round home, the orders of H and G\*, and
+seeded scrambles solved; see
+[docs/m4-plan.md](../docs/m4-plan.md#sixth-slice-the-cuboid-solver-2026-11-09)):
+
+```bash
+cargo run --release -p twistforge-core --example solve_cuboids -- 2 2 4 3 3 5 n5
+```
+
 ## What is in `core/`
 
 Read [docs/m1-plan.md](../docs/m1-plan.md) for how the pieces fit together,
@@ -88,7 +96,9 @@ bandaged cubes.
 | `solve/mod.rs` | Which solver runs, big cubes in stages, the check that every answer looks solved, the fallback to commutators, random states, and the rigid orbits placed one after another (`place_rigid`). |
 | `solve/commutator.rs` | The generic solver: pure 3-cycles as commutators (a second search, with both halves conjugated, for orbits the first leaves empty), closed under conjugation; the parity stage, which also places orbits carried by the frame, and says at once when a rigid orbit is too big to search (`OutOfReach`); orbit by orbit; pieces a move twists alone, last. |
 | `solve/commutator/relative.rs` | For orbits with no pure 3-cycle and too big to place by search (the icosahedra's): 3-cycles pure only relative to the orbits solved before them, from commutators of turns and of powers that vanish on those orbits, and the order to solve them in; twist pairs for orbits carried by the frame whose twist shows. |
-| `solve/poses.rs` | Optimal solving of small jamming puzzles (the bandaged cubes) from a complete distance table over their states, by look and up to a turn of the whole puzzle, which turns are possible worked out once per shape; refused past 3 million states. |
+| `solve/poses.rs` | Optimal solving of small jamming puzzles (the bandaged cubes, the 2×2×3) from a complete distance table over their states, by look and up to a turn of the whole puzzle, which turns are possible worked out once per shape; refused past 3 million states. `Model`, what both jamming solvers share: moves, frame symmetries, placements, shapes, which moves are allowed. |
+| `solve/shapes.rs` | The cuboid solver (`Method::Shape`): the shape restored first (a table of the shapes round home, and a descent led by how far each piece is from a home placement, with commutators of two moves and random restarts out of dead ends), then the colours: the shape-keeping turns compiled as an ordinary puzzle (H) and solved by the group solvers, after a short product of loops (turn sequences that leave the shape and come back) moves the colouring into H. Loops from a breadth-first search round home and from random walks. |
+| `solve/words.rs` | Minkwitz's word tables over a stabiliser chain: a solver for any group given by generators with move sequences, the fallback where the commutator solver cannot finish (a 2×3×4's half-turn group). |
 | `solve/table.rs` | Optimal solving from a complete distance table (the 2×2×2, an even cube's corners, the Pyraminx's edges and axial pieces). |
 | `solve/twophase.rs` | Kociemba's two-phase, from the engine's own orbits (the 3×3×3, an odd cube's corners and middle edges). |
 | `solve/moves.rs`, `solve/coord.rs` | Precomputed turns, whole-puzzle rotations and renaming through them; permutation and combination ranks. |
@@ -102,14 +112,16 @@ and icosahedra, and that nudging any cut changes no piece), `core/tests/cuboids.
 shape-shifting cuboids, which have no group order: a cuboid with equal sides must show what the
 cube shows after the same turns, and the blocking and shapes worked out by hand),
 `core/tests/bandaged.rs` (the owner's bandaged cube: the turns its fused groups allow, and a
-distance table of exactly the 1 108 800 states the shape-graph spike counted), and
+distance table of exactly the 1 108 800 states the shape-graph spike counted),
+`core/tests/cuboid_solver.rs` (the cuboid solver: the groups of loops at home have the orders
+the spike measured, H is the cube's group where it must be, and every solution replays), and
 `core/tests/solvers.rs` (every
 solver on every cube size, checked by look, with bounds on length). The biggest cubes, and the
 bigger Pyraminxes, Megaminxes, octahedra and icosahedra, are `#[ignore]`d in debug builds; CI runs them in
 release:
 
 ```bash
-cargo test --release -p twistforge-core --test solvers --test families --test polyhedra --test bandaged -- --include-ignored --nocapture
+cargo test --release -p twistforge-core --test solvers --test families --test polyhedra --test bandaged --test cuboid_solver -- --include-ignored --nocapture
 ```
 
 ## The protocol

@@ -843,3 +843,55 @@ bridges, runtime, renderer and Play page, with an optimal solver.
   joined stickers. A drag that starts on the thin bridge counts as on that piece.
 - **The picker has ten icons on one row**; the bandaged cube's is a 3×3×3 whose top layer is
   fused into blocks round one free corner.
+
+## 2026-11-09: The cuboid solver
+
+The owner asked for the solver to be extended to the cuboids, once the bandaged cube had been
+merged into `main`. Built on the shape-graph spike's plan, the shape first and then the colours.
+[m4-plan.md](m4-plan.md#sixth-slice-the-cuboid-solver-2026-11-09) has the details and the
+measurements.
+
+- **Two phases, one new method** (`solve/shapes.rs`, `Method::Shape`, `shape` on the wire):
+  phase 1 restores the home shape, phase 2 solves the colours with move sequences that keep it.
+  Every solution is replayed with the full rules and checked by look, as the table's is. `Auto`
+  takes the pose table where it fits (every bandaged puzzle; a cuboid whose shapes are all known
+  and whose states fit, which today is the 2×2×3, solved optimally) and the shape solver
+  otherwise.
+- **Phase 2 reuses the group solvers on H**, the shape-keeping moves compiled as an ordinary
+  puzzle: the same faces, axes and cuts, each axis's order lowered to the step that keeps the shape
+  (half turns; quarter turns of square layers). Why: H is a puzzle the engine already compiles,
+  so a cuboid with equal sides gets the cube's solvers (two-phase, staged) and every other gets
+  commutators, with no code for cuboids. Its layer moves are checked against the jamming turns
+  sticker for sticker before use. Alternative not taken: a synthetic compiled puzzle whose moves
+  are the loops, for the commutator solver; it would have needed orbits merged by hand and the
+  commutator solver's search shapes rethought.
+- **G\* is bigger than H** where the cuboid shifts shape (72 × on a 2×3×4, 2 × on a 3×3×4,
+  16 × on a 3×3×5): loops reach colourings that the shape-keeping moves cannot. A colouring
+  outside H is moved into it first by a short product of loops, found breadth-first with
+  Schreier–Sims membership.
+- **A second generic solver: Minkwitz's word tables over a stabiliser chain** (`solve/words.rs`).
+  Why: the commutator solver cannot finish some of these groups (a 2×3×4 or 3×4×5 turns only by
+  halves, and its orbits of four have no pure 3-cycle and too many arrangements for the parity
+  stage), nor states with orientation rules beyond a twist sum; the tables work for any group
+  given by generators. Their solutions are longer, so they are the fallback, not the first choice.
+- **Loops come from two searches.** The spike's: every edge outside a breadth-first tree over
+  shapes round home closes one (Schreier's lemma); where every shape is known, all are looked at
+  and G\* is exact (the tests compare the spike's orders). Where not, random walks out past the
+  table and phase 1 back home: the edges round home only close short loops, and on a 3×3×5 they
+  found 2 × |H| of the 16 ×. A state outside the loops found is reported as beyond reach, not
+  solved some other way.
+- **Phase 1 is a heuristic descent, not optimal.** The estimate is, over the pieces, the moves
+  each would need alone to reach a home placement. Each step takes a single move that lowers it,
+  else a commutator or conjugate of two moves, else a short best-first search; a dead end starts
+  a new descent with random improving moves, up to 16 descents and a budget of shapes. Why not a
+  complete search: a 3×3×5's shapes grow ten- to thirty-fold a level, and checking which moves are
+  allowed costs about 10 µs a move, so a table past three or four levels takes minutes.
+- **Moves in a fixed frame are single layers and blocks from an end** (`Blocks::FixedFrame`):
+  the turns a hand makes, widened ones included. Middle blocks of several layers multiply the
+  moves on a big cuboid for little gain. The table keeps every block, up to a turn of the whole
+  puzzle, as before.
+- **Solve is offered for every puzzle.** The engine says why where it cannot: the cuboids with
+  two sides two apart and of one parity, from 3×4×5 and 4×4×6 up (34 sizes, the owner's 4×4×6
+  among them), and the 3×3×9s, whose phase 1 ends in dead ends; and 9×10×10, whose group is too
+  big for the word tables. Of the 165 cuboid sizes, 129 solved both seeded scrambles of the
+  sweep. The hints on the Play page say which.

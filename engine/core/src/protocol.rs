@@ -314,6 +314,9 @@ pub enum SolveMethod {
     Staged,
     /// The generic solver: commutators, for any puzzle. Long but always found.
     Commutator,
+    /// A jamming puzzle too big for a table (the cuboids): its shape restored by search, then
+    /// its colours solved in the group of turn sequences that keep the shape.
+    Shape,
 }
 
 /// The method a request asks for, to the solver's own type.
@@ -325,6 +328,7 @@ impl From<SolveMethod> for solve::Method {
             SolveMethod::TwoPhase => Self::TwoPhase,
             SolveMethod::Staged => Self::Staged,
             SolveMethod::Commutator => Self::Commutator,
+            SolveMethod::Shape => Self::Shape,
         }
     }
 }
@@ -338,6 +342,7 @@ impl From<solve::Method> for SolveMethod {
             solve::Method::TwoPhase => Self::TwoPhase,
             solve::Method::Staged => Self::Staged,
             solve::Method::Commutator => Self::Commutator,
+            solve::Method::Shape => Self::Shape,
         }
     }
 }

@@ -107,7 +107,7 @@ export interface ScrambleRequest {
 }
 
 /** A solver, by name. `auto` picks the best the puzzle has. */
-export type SolveMethod = "auto" | "optimal" | "twoPhase" | "staged" | "commutator";
+export type SolveMethod = "auto" | "optimal" | "twoPhase" | "staged" | "commutator" | "shape";
 
 /** Solve the state that `moves` (text) and then `turns` reach from solved. */
 export interface SolveRequest {

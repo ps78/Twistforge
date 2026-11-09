@@ -46,12 +46,44 @@ const REPORT_EVERY: usize = 1 << 16;
 /// No colour: a place where no sticker is.
 const BLANK: u32 = u32::MAX;
 
+/// Which blocks of layers are moves.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Blocks {
+    /// Every block short of a whole axis; where turning the whole axis is a frame symmetry, only
+    /// the smaller of a block and the rest of the axis (the table works up to a turn of the
+    /// whole puzzle, where the two are one state).
+    UpToRotation,
+    /// Every single layer and every block from an end of its axis, short of the whole axis: the
+    /// turns a hand makes, a widened one included. Searches in a fixed frame use these; middle
+    /// blocks of several layers would multiply the moves on a big puzzle for little gain.
+    FixedFrame,
+}
+
+/// What both jamming solvers need: the moves, the frame symmetries, where each piece lies in
+/// each pose, and what each move turns. Built once per puzzle.
+pub(crate) struct Model {
+    /// Every move, outer layers first.
+    pub(crate) turns: Vec<Turn>,
+    /// The poses that are frame symmetries, the identity first.
+    pub(crate) frame: Vec<u8>,
+    /// Per piece and pose (flattened), its placement: the same id exactly when two pieces, in
+    /// their poses, take the same cell with stickers and bare faces in the same places.
+    pub(crate) placement: Vec<u32>,
+    /// The fused groups, and every other piece alone: what moves as one.
+    pub(crate) units: Vec<Vec<usize>>,
+    /// The poses per piece: the stride of the flattened tables.
+    pub(crate) pose_count: usize,
+    /// Per move, then piece and pose (flattened), whether the piece lies wholly inside the
+    /// move's block: what the move turns, once it is possible.
+    inside: Vec<bool>,
+    /// Per move, the pose it turns the pieces inside its block by.
+    rotation: Vec<u8>,
+}
+
 /// A complete distance table over a jamming puzzle's states.
 pub struct PoseTable {
-    /// Every move: each block short of a whole axis, by each amount, outer layers first.
-    turns: Vec<Turn>,
-    /// The poses that are frame symmetries, the identity first.
-    frame: Vec<u8>,
+    /// The moves and what they turn.
+    model: Model,
     /// The piece whose pose fixes the whole-puzzle turn a state is seen in.
     reference: usize,
     /// Per sticker and pose (flattened), the place it is then at.
@@ -62,18 +94,6 @@ pub struct PoseTable {
     places: usize,
     /// The pieces without stickers: only where they lie shows, not which is which.
     hidden: Vec<usize>,
-    /// Per piece and pose (flattened), its placement: the same id exactly when two pieces, in
-    /// their poses, take the same cell with stickers and bare faces in the same places.
-    placement: Vec<u32>,
-    /// The fused groups, and every other piece alone: what moves as one.
-    units: Vec<Vec<usize>>,
-    /// The poses per piece: the stride of the flattened tables.
-    pose_count: usize,
-    /// Per move, then piece and pose (flattened), whether the piece lies wholly inside the
-    /// move's block: what the move turns, once it is possible.
-    inside: Vec<bool>,
-    /// Per move, the pose it turns the pieces inside its block by.
-    rotation: Vec<u8>,
     /// Each state's distance from solved, by its key.
     distances: HashMap<u64, u8>,
     /// Whether the table's distances are the shortest to *looking* solved: true when every turn
@@ -83,12 +103,12 @@ pub struct PoseTable {
 }
 
 /// `m · v`.
-fn apply(m: &Matrix, v: [f64; 3]) -> [f64; 3] {
+pub(crate) fn apply(m: &Matrix, v: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2])
 }
 
 /// A point as a hash key: far finer than any two places, far coarser than rounding.
-fn quantise(v: [f64; 3]) -> [i64; 3] {
+pub(crate) fn quantise(v: [f64; 3]) -> [i64; 3] {
     v.map(|c| (c * 1e6).round() as i64)
 }
 
@@ -97,7 +117,7 @@ fn quantise(v: [f64; 3]) -> [i64; 3] {
 /// SipHash, which matters at twenty million keys a table, and good enough for keys that are
 /// only ever compared with each other. A collision could only make a solution fail its check
 /// by look, never pass a wrong one.
-fn hash(words: &[u32]) -> u64 {
+pub(crate) fn hash(words: &[u32]) -> u64 {
     let mut h: u64 = 0x243f_6a88_85a3_08d3;
     for &w in words {
         h = (h ^ u64::from(w))
@@ -141,15 +161,16 @@ fn frame_symmetries(puzzle: &CompiledPuzzle, jam: &Jamming) -> Vec<u8> {
         .collect()
 }
 
-/// Every move: each block of layers short of a whole axis, by each amount. Single outer layers
-/// come first, then single inner layers, then wider blocks, so that a solution picks the
-/// plainest move among those that are as good.
+/// Every move, by [`Blocks`], by each amount. Single outer layers come first, then single inner
+/// layers, then wider blocks, so that a solution picks the plainest move among those that are as
+/// good.
 ///
-/// Where a turn of the whole axis is a frame symmetry (every axis of a cube), a block and the
-/// rest of the axis beyond it reach the same state up to a turn of the whole puzzle, which is
-/// all the table tells apart. Then only the smaller of the two is a move (`R` rather than
-/// `Lw'`; of two halves, the one from the tip), which nearly halves the search.
-fn all_turns(puzzle: &CompiledPuzzle, jam: &Jamming, frame: &[u8]) -> Vec<Turn> {
+/// With [`Blocks::UpToRotation`], where a turn of the whole axis is a frame symmetry (every axis
+/// of a cube), a block and the rest of the axis beyond it reach the same state up to a turn of
+/// the whole puzzle, which is all the table tells apart. Then only the smaller of the two is a
+/// move (`R` rather than `Lw'`; of two halves, the one from the tip), which nearly halves the
+/// search.
+fn all_turns(puzzle: &CompiledPuzzle, jam: &Jamming, frame: &[u8], blocks: Blocks) -> Vec<Turn> {
     let mut turns: Vec<(u8, Turn)> = Vec::new();
     for (axis, a) in puzzle.axes.iter().enumerate() {
         let last = a.layer_count() - 1;
@@ -159,16 +180,20 @@ fn all_turns(puzzle: &CompiledPuzzle, jam: &Jamming, frame: &[u8]) -> Vec<Turn> 
                 if low == 0 && high == last {
                     continue;
                 }
-                let complement = |l: usize, h: usize| (l == 0 || h == last) && (l > 0 || h < last);
-                if whole_is_symmetry && complement(low, high) {
-                    // The rest of the axis is `0..low` or `high + 1..=last`.
-                    let size = high - low + 1;
-                    let rest = last + 1 - size;
-                    if size > rest || (size == rest && low > 0) {
-                        continue;
+                let from_an_end = low == 0 || high == last;
+                match blocks {
+                    Blocks::UpToRotation if whole_is_symmetry && from_an_end => {
+                        // The rest of the axis is `0..low` or `high + 1..=last`.
+                        let size = high - low + 1;
+                        let rest = last + 1 - size;
+                        if size > rest || (size == rest && low > 0) {
+                            continue;
+                        }
                     }
+                    Blocks::FixedFrame if low != high && !from_an_end => continue,
+                    _ => {}
                 }
-                let rank = match (low == high, low == 0 || high == last) {
+                let rank = match (low == high, from_an_end) {
                     (true, true) => 0,
                     (true, false) => 1,
                     _ => 2,
@@ -190,24 +215,9 @@ fn all_turns(puzzle: &CompiledPuzzle, jam: &Jamming, frame: &[u8]) -> Vec<Turn> 
     turns.into_iter().map(|(_, t)| t).collect()
 }
 
-impl PoseTable {
-    /// Searches every state from solved and keeps each one's distance. Unavailable when there
-    /// are more than [`MAX_POSE_STATES`].
-    pub fn build(
-        puzzle: &CompiledPuzzle,
-        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
-    ) -> Result<Self, SolveError> {
-        let jam = puzzle
-            .jamming
-            .as_ref()
-            .ok_or_else(|| SolveError::Unavailable("not a jamming puzzle".into()))?;
-        let mut table = Self::prepare(puzzle, jam);
-        table.distances = table.search(puzzle, jam, on_progress)?;
-        Ok(table)
-    }
-
-    /// Works out the moves, the frame symmetries and the tables that keys are made from.
-    fn prepare(puzzle: &CompiledPuzzle, jam: &Jamming) -> Self {
+impl Model {
+    /// Works out the moves, the frame symmetries, the placements and what each move turns.
+    pub(crate) fn new(puzzle: &CompiledPuzzle, jam: &Jamming, blocks: Blocks) -> Self {
         let pose_count = jam.poses.len();
 
         type Face = ([i64; 3], [i64; 3], bool);
@@ -234,6 +244,138 @@ impl PoseTable {
             }
         }
 
+        let mut fused = vec![false; puzzle.pieces.len()];
+        let mut units = jam.bandages.clone();
+        for &p in jam.bandages.iter().flatten() {
+            fused[p] = true;
+        }
+        units.extend(
+            (0..puzzle.pieces.len())
+                .filter(|&p| !fused[p])
+                .map(|p| vec![p]),
+        );
+
+        let frame = frame_symmetries(puzzle, jam);
+        let turns = all_turns(puzzle, jam, &frame, blocks);
+        let mut inside = Vec::with_capacity(turns.len() * puzzle.pieces.len() * pose_count);
+        let mut rotation = Vec::with_capacity(turns.len());
+        for t in &turns {
+            let axis = &puzzle.axes[t.axis];
+            let (low, high) = (*t.layers.start(), *t.layers.end());
+            let top = (low > 0).then(|| axis.cuts[low - 1]);
+            let bottom = (high < axis.cuts.len()).then(|| axis.cuts[high]);
+            for piece in 0..puzzle.pieces.len() {
+                for pose in 0..pose_count as u8 {
+                    let (l, h) = jam.extent(piece, pose, t.axis);
+                    inside.push(
+                        top.is_none_or(|c| h <= c + POINT_TOLERANCE)
+                            && bottom.is_none_or(|c| l >= c - POINT_TOLERANCE),
+                    );
+                }
+            }
+            rotation.push(jam.turn_pose(t.axis, t.amount % axis.order));
+        }
+        Self {
+            turns,
+            frame,
+            placement,
+            units,
+            pose_count,
+            inside,
+            rotation,
+        }
+    }
+
+    /// A piece's placement in a pose.
+    pub(crate) fn placement_of(&self, piece: usize, pose: u8) -> u32 {
+        self.placement[piece * self.pose_count + pose as usize]
+    }
+
+    /// A state's shape: where each fused group and free piece lies, without saying which is
+    /// which. Which turns are possible depends on this alone. `codes` is scratch space.
+    pub(crate) fn shape(&self, poses: &[u8], codes: &mut Vec<u64>) -> u64 {
+        codes.clear();
+        let mut members: Vec<u32> = Vec::new();
+        for u in &self.units {
+            members.clear();
+            members.extend(u.iter().map(|&p| self.placement_of(p, poses[p])));
+            members.sort_unstable();
+            codes.push(hash(&members));
+        }
+        codes.sort_unstable();
+        let words: Vec<u32> = codes
+            .iter()
+            .flat_map(|&c| [c as u32, (c >> 32) as u32])
+            .collect();
+        hash(&words)
+    }
+
+    /// Which moves are possible from `poses`, by the engine's full rules. The same for every
+    /// state of one shape, so callers keep the answer per shape.
+    pub(crate) fn legal(&self, puzzle: &CompiledPuzzle, poses: &[u8]) -> Vec<bool> {
+        self.turns
+            .iter()
+            .map(|t| {
+                let mut s = PoseState {
+                    poses: poses.to_vec(),
+                };
+                s.turn(puzzle, t).is_ok()
+            })
+            .collect()
+    }
+
+    /// Makes move `t` on `poses` into `out`. It must be possible (see [`Self::legal`]): no rule
+    /// is checked here, which is what makes it cheap. Every piece inside the move's block gains
+    /// its rotation.
+    pub(crate) fn apply_into(&self, jam: &Jamming, t: usize, poses: &[u8], out: &mut Vec<u8>) {
+        let per_turn = poses.len() * self.pose_count;
+        let row = &jam.compose[self.rotation[t] as usize];
+        let inside = &self.inside[t * per_turn..(t + 1) * per_turn];
+        out.clear();
+        out.extend(poses.iter().enumerate().map(|(p, &q)| {
+            if inside[p * self.pose_count + q as usize] {
+                row[q as usize]
+            } else {
+                q
+            }
+        }));
+    }
+
+    /// The move that undoes move `t`: the same block turned back.
+    pub(crate) fn inverse_of(&self, puzzle: &CompiledPuzzle, t: usize) -> usize {
+        let turn = &self.turns[t];
+        let order = puzzle.axes[turn.axis].order;
+        let back = Turn {
+            axis: turn.axis,
+            layers: turn.layers.clone(),
+            amount: order - turn.amount % order,
+        };
+        self.turns
+            .iter()
+            .position(|u| *u == back)
+            .expect("every block is a move by every amount")
+    }
+}
+
+impl PoseTable {
+    /// Searches every state from solved and keeps each one's distance. Unavailable when there
+    /// are more than [`MAX_POSE_STATES`].
+    pub fn build(
+        puzzle: &CompiledPuzzle,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Self, SolveError> {
+        let jam = puzzle
+            .jamming
+            .as_ref()
+            .ok_or_else(|| SolveError::Unavailable("not a jamming puzzle".into()))?;
+        let mut table = Self::prepare(puzzle, jam);
+        table.distances = table.search(puzzle, jam, on_progress)?;
+        Ok(table)
+    }
+
+    /// Works out the moves, the frame symmetries and the tables that keys are made from.
+    fn prepare(puzzle: &CompiledPuzzle, jam: &Jamming) -> Self {
+        let pose_count = jam.poses.len();
         let mut places: HashMap<[i64; 3], u32> = HashMap::new();
         let mut place_of = Vec::with_capacity(puzzle.stickers.len() * pose_count);
         for s in &puzzle.stickers {
@@ -255,47 +397,13 @@ impl PoseTable {
                 }) as u32
             })
             .collect();
-
-        let mut fused = vec![false; puzzle.pieces.len()];
-        let mut units = jam.bandages.clone();
-        for &p in jam.bandages.iter().flatten() {
-            fused[p] = true;
-        }
-        units.extend(
-            (0..puzzle.pieces.len())
-                .filter(|&p| !fused[p])
-                .map(|p| vec![p]),
-        );
-
         let reference = (0..puzzle.pieces.len())
             .max_by_key(|&p| (puzzle.pieces[p].stickers.len(), std::cmp::Reverse(p)))
             .unwrap_or(0);
-        let frame = frame_symmetries(puzzle, jam);
-        let turns = all_turns(puzzle, jam, &frame);
-        let mut inside = Vec::with_capacity(turns.len() * puzzle.pieces.len() * pose_count);
-        let mut rotation = Vec::with_capacity(turns.len());
-        for t in &turns {
-            let axis = &puzzle.axes[t.axis];
-            let (low, high) = (*t.layers.start(), *t.layers.end());
-            let top = (low > 0).then(|| axis.cuts[low - 1]);
-            let bottom = (high < axis.cuts.len()).then(|| axis.cuts[high]);
-            for piece in 0..puzzle.pieces.len() {
-                for pose in 0..pose_count as u8 {
-                    let (l, h) = jam.extent(piece, pose, t.axis);
-                    inside.push(
-                        top.is_none_or(|c| h <= c + POINT_TOLERANCE)
-                            && bottom.is_none_or(|c| l >= c - POINT_TOLERANCE),
-                    );
-                }
-            }
-            rotation.push(jam.turn_pose(t.axis, t.amount % axis.order));
-        }
+        let model = Model::new(puzzle, jam, Blocks::UpToRotation);
         Self {
-            inside,
-            rotation,
-            turns,
-            optimal: frame.len() == pose_count,
-            frame,
+            optimal: model.frame.len() == pose_count,
+            model,
             reference,
             place_of,
             colour_of,
@@ -303,9 +411,6 @@ impl PoseTable {
             hidden: (0..puzzle.pieces.len())
                 .filter(|&p| puzzle.pieces[p].stickers.is_empty())
                 .collect(),
-            placement,
-            units,
-            pose_count,
             distances: HashMap::new(),
         }
     }
@@ -325,6 +430,7 @@ impl PoseTable {
     fn canonical_into(&self, jam: &Jamming, poses: &[u8], out: &mut Vec<u8>) {
         let p = poses[self.reference] as usize;
         let g = *self
+            .model
             .frame
             .iter()
             .min_by_key(|&&g| jam.compose[g as usize][p])
@@ -344,17 +450,18 @@ impl PoseTable {
     /// A state's key, by look: the colour at every place, then where the pieces without
     /// stickers lie. `words` is scratch space.
     fn key_with(&self, puzzle: &CompiledPuzzle, poses: &[u8], words: &mut Vec<u32>) -> u64 {
+        let pose_count = self.model.pose_count;
         words.clear();
         words.resize(self.places, BLANK);
         for (s, sticker) in puzzle.stickers.iter().enumerate() {
-            let at = self.place_of[s * self.pose_count + poses[sticker.piece] as usize];
+            let at = self.place_of[s * pose_count + poses[sticker.piece] as usize];
             words[at as usize] = self.colour_of[s];
         }
         let start = words.len();
         words.extend(
             self.hidden
                 .iter()
-                .map(|&p| self.placement[p * self.pose_count + poses[p] as usize]),
+                .map(|&p| self.model.placement_of(p, poses[p])),
         );
         words[start..].sort_unstable();
         hash(words)
@@ -363,28 +470,6 @@ impl PoseTable {
     /// [`Self::key_with`], with scratch space of its own.
     fn key(&self, puzzle: &CompiledPuzzle, poses: &[u8]) -> u64 {
         self.key_with(puzzle, poses, &mut Vec::new())
-    }
-
-    /// A state's shape: where each fused group and free piece lies, without saying which is
-    /// which. Which turns are possible depends on this alone. `codes` is scratch space.
-    fn shape(&self, poses: &[u8], codes: &mut Vec<u64>) -> u64 {
-        codes.clear();
-        let mut members: Vec<u32> = Vec::new();
-        for u in &self.units {
-            members.clear();
-            members.extend(
-                u.iter()
-                    .map(|&p| self.placement[p * self.pose_count + poses[p] as usize]),
-            );
-            members.sort_unstable();
-            codes.push(hash(&members));
-        }
-        codes.sort_unstable();
-        let words: Vec<u32> = codes
-            .iter()
-            .flat_map(|&c| [c as u32, (c >> 32) as u32])
-            .collect();
-        hash(&words)
     }
 
     /// The breadth-first search from solved, level by level: every state's distance, by key.
@@ -403,34 +488,14 @@ impl PoseTable {
         let mut next_report = REPORT_EVERY;
         let (mut codes, mut words) = (Vec::new(), Vec::new());
         let (mut child, mut turned) = (Vec::with_capacity(n), Vec::with_capacity(n));
-        let per_turn = n * self.pose_count;
         while !frontier.is_empty() {
             let mut next = Vec::new();
             for poses in frontier.chunks(n) {
                 let possible = legal
-                    .entry(self.shape(poses, &mut codes))
-                    .or_insert_with(|| {
-                        self.turns
-                            .iter()
-                            .map(|t| {
-                                let mut s = PoseState {
-                                    poses: poses.to_vec(),
-                                };
-                                s.turn(puzzle, t).is_ok()
-                            })
-                            .collect()
-                    });
+                    .entry(self.model.shape(poses, &mut codes))
+                    .or_insert_with(|| self.model.legal(puzzle, poses));
                 for (t, _) in possible.iter().enumerate().filter(|&(_, &ok)| ok) {
-                    let row = &jam.compose[self.rotation[t] as usize];
-                    let inside = &self.inside[t * per_turn..(t + 1) * per_turn];
-                    turned.clear();
-                    turned.extend(poses.iter().enumerate().map(|(p, &q)| {
-                        if inside[p * self.pose_count + q as usize] {
-                            row[q as usize]
-                        } else {
-                            q
-                        }
-                    }));
+                    self.model.apply_into(jam, t, poses, &mut turned);
                     self.canonical_into(jam, &turned, &mut child);
                     let key = self.key_with(puzzle, &child, &mut words);
                     if distances.contains_key(&key) {
@@ -478,6 +543,7 @@ impl PoseTable {
         let mut turns = Vec::with_capacity(left as usize);
         while left > 0 {
             let (turn, next) = self
+                .model
                 .turns
                 .iter()
                 .find_map(|t| {

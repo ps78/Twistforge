@@ -8,8 +8,12 @@
 //! - [`table`]: optimal solutions from a complete distance table, for small puzzles (the 2×2×2,
 //!   and the Pyraminx's edges and axial pieces, searched together with its tips).
 //! - [`twophase`]: Kociemba's two-phase algorithm for the 3×3×3: about twenty moves.
-//! - [`poses`]: optimal solutions for small jamming puzzles (the bandaged cubes), from a complete
-//!   distance table over their states, which are no group.
+//! - [`poses`]: optimal solutions for small jamming puzzles (the bandaged cubes, the 2×2×3), from
+//!   a complete distance table over their states, which are no group.
+//! - [`shapes`]: jamming puzzles too big for that (the cuboids): the shape restored by search,
+//!   then the colours solved in the group of turn sequences that keep the shape, by the solvers
+//!   above on the shape-keeping turns where they can, and otherwise by [`words`], word tables
+//!   over a stabiliser chain, which work for any group.
 //!
 //! Big cubes are solved in stages: the commutator library's parity stage first, then the cube's
 //! corners (and, on odd cubes, its middle edges) by the 2×2×2 table or two-phase, using outer
@@ -25,8 +29,10 @@ pub mod commutator;
 pub mod coord;
 pub mod moves;
 pub mod poses;
+pub mod shapes;
 pub mod table;
 pub mod twophase;
+pub mod words;
 
 use std::ops::ControlFlow;
 use std::sync::{Arc, OnceLock};
@@ -43,7 +49,8 @@ use moves::{Rotation, TurnMove, apply_turns, block, find_frame, inverse, rotatio
 use table::{DistanceTable, TableOrbit};
 
 use crate::jam::PoseState;
-use poses::PoseTable;
+use poses::{MAX_POSE_STATES, PoseTable};
+use shapes::{ShapeSolver, merge_turns};
 use twophase::{CubeParts, TwoPhase};
 
 /// The solvers a request may ask for.
@@ -60,6 +67,8 @@ pub enum Method {
     Staged,
     /// The generic solver.
     Commutator,
+    /// A jamming puzzle too big for a table: the shape first, then the colours ([`shapes`]).
+    Shape,
 }
 
 /// A solution, and how it was found.
@@ -217,6 +226,7 @@ pub struct Solvers {
     two_phase: OnceLock<Result<Arc<TwoPhase>, String>>,
     pyraminx: OnceLock<Result<Arc<PyraminxParts>, String>>,
     poses: OnceLock<Result<Arc<PoseTable>, String>>,
+    shapes: OnceLock<Result<Arc<ShapeSolver>, String>>,
 }
 
 impl Solvers {
@@ -246,9 +256,59 @@ impl Solvers {
             .map_err(SolveError::Unavailable)
     }
 
-    /// Solves a jamming puzzle's state from its distance table ([`poses`]): optimal, in moves
-    /// of one block each. Only [`Method::Auto`] and [`Method::Optimal`] apply. The solution is
-    /// made again with the full rules and checked by look before it is returned.
+    /// The shape solver of a jamming puzzle, built on first use (reporting progress, and
+    /// cancellable) and kept.
+    fn shape_solver(
+        &self,
+        puzzle: &CompiledPuzzle,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Arc<ShapeSolver>, SolveError> {
+        if let Some(solver) = self.shapes.get() {
+            return solver.clone().map_err(SolveError::Unavailable);
+        }
+        let built = match ShapeSolver::build(puzzle, on_progress) {
+            Ok(solver) => Ok(Arc::new(solver)),
+            Err(SolveError::Unavailable(m)) => Err(m),
+            Err(e) => return Err(e),
+        };
+        self.shapes
+            .get_or_init(|| built)
+            .clone()
+            .map_err(SolveError::Unavailable)
+    }
+
+    /// Whether a jamming puzzle is small enough for a complete table ([`poses`]): every bandaged
+    /// puzzle, which the shape solver's group cannot hold, and any other whose shapes are all
+    /// known and whose states, up to a turn of the whole puzzle, fit.
+    fn fits_a_table(
+        &self,
+        puzzle: &CompiledPuzzle,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<bool, SolveError> {
+        let jam = puzzle.jamming.as_ref().expect("a jamming puzzle");
+        if !jam.bandages.is_empty() {
+            return Ok(true);
+        }
+        let shapes = self.shape_solver(puzzle, on_progress)?;
+        if !shapes.complete {
+            return Ok(false);
+        }
+        // Labelled states over the 24 turns of the whole puzzle: a bound on the table's size,
+        // which tells states apart only by look and up to such a turn.
+        let states: f64 = shapes
+            .order()
+            .mul_small(shapes.near_shapes() as u32)
+            .to_string()
+            .parse()
+            .unwrap_or(f64::INFINITY);
+        Ok(states <= (MAX_POSE_STATES * jam.poses.len()) as f64)
+    }
+
+    /// Solves a jamming puzzle's state. [`Method::Optimal`] (and [`Method::Auto`] where the
+    /// puzzle is small enough) uses a distance table over every state ([`poses`]): optimal, in
+    /// moves of one block each. [`Method::Shape`] (and [`Method::Auto`] otherwise) restores the
+    /// shape and then solves the colours ([`shapes`]). Either way the solution is made again
+    /// with the full rules and checked by look before it is returned.
     pub fn solve_poses(
         &self,
         puzzle: &CompiledPuzzle,
@@ -256,20 +316,34 @@ impl Solvers {
         method: Method,
         on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
     ) -> Result<Solution, SolveError> {
-        if !matches!(method, Method::Auto | Method::Optimal) {
-            return Err(SolveError::Unavailable(
-                "a jamming puzzle is solved only from a distance table (optimal)".into(),
-            ));
-        }
+        let chosen = match method {
+            Method::Optimal | Method::Shape => method,
+            Method::Auto if self.fits_a_table(puzzle, on_progress)? => Method::Optimal,
+            Method::Auto => Method::Shape,
+            _ => {
+                return Err(SolveError::Unavailable(
+                    "a jamming puzzle is solved from a distance table (optimal) or shape first"
+                        .into(),
+                ));
+            }
+        };
         if state.is_solved(puzzle) {
             return Ok(Solution {
-                method: Method::Optimal,
+                method: chosen,
                 optimal: true,
                 turns: Vec::new(),
             });
         }
-        let table = self.pose_table(puzzle, on_progress)?;
-        let turns = table.solve(puzzle, state).map_err(SolveError::Failed)?;
+        let (turns, optimal) = if chosen == Method::Optimal {
+            let table = self.pose_table(puzzle, on_progress)?;
+            let turns = table.solve(puzzle, state).map_err(SolveError::Failed)?;
+            (turns, table.optimal)
+        } else {
+            let shapes = self.shape_solver(puzzle, on_progress)?;
+            let (mut turns, home) = shapes.restore(puzzle, state, on_progress)?;
+            turns.extend(shapes.solve_colours(puzzle, &home, on_progress)?);
+            (merge_turns(puzzle, turns), false)
+        };
         let mut check = state.clone();
         for turn in &turns {
             check.turn(puzzle, turn).map_err(|b| {
@@ -277,13 +351,13 @@ impl Solvers {
             })?;
         }
         if !check.is_solved(puzzle) {
-            return Err(SolveError::Failed(
-                "the table's solution does not look solved".into(),
-            ));
+            return Err(SolveError::Failed(format!(
+                "the {chosen:?} solver's answer does not look solved"
+            )));
         }
         Ok(Solution {
-            method: Method::Optimal,
-            optimal: table.optimal,
+            method: chosen,
+            optimal,
             turns,
         })
     }
@@ -483,6 +557,9 @@ impl Solvers {
             Method::Commutator | Method::Auto => self
                 .solve_generic(puzzle, appearance, state, on_progress)
                 .and_then(|t| verify(t, Method::Commutator, false)),
+            Method::Shape => Err(SolveError::Unavailable(
+                "shape first is for puzzles whose turns can jam".into(),
+            )),
         };
         match attempt {
             Ok(solution) => Ok(solution),
