@@ -11,6 +11,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { CellFace, CompiledPuzzle, Turn } from "@twistforge/engine";
 import { applyTurn, cloneState, isBlocked, isLayerStuck, layerOf, makeTurn, piecesInLayers, solvedState, type PuzzleState } from "@twistforge/runtime";
+import { addGrain, type GrainScale } from "./grain";
 import { cellWidth, fusedBridge, merge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
 import {
   chooseCandidate,
@@ -132,20 +133,24 @@ export class PuzzleView {
   private readonly rig = new THREE.Group();
   /** The inverse of the camera's rotation when it was framed: the rig's identity pose. */
   private readonly homeView = new THREE.Quaternion();
+  /** Satin plastic: rough enough that highlights spread, with only a trace of lacquer. */
   private readonly body = new THREE.MeshPhysicalMaterial({
     color: 0x131417,
-    roughness: 0.42,
+    roughness: 0.62,
     metalness: 0,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.35,
+    clearcoat: 0.12,
+    clearcoatRoughness: 0.5,
   });
+  /** Stickers a little smoother than the body, as printed vinyl is, but no longer glassy. */
   private readonly sticker = new THREE.MeshPhysicalMaterial({
     vertexColors: true,
-    roughness: 0.3,
+    roughness: 0.48,
     metalness: 0,
-    clearcoat: 1,
-    clearcoatRoughness: 0.06,
+    clearcoat: 0.25,
+    clearcoatRoughness: 0.3,
   });
+  /** The grain's size for the puzzle shown (see {@link addGrain}). */
+  private readonly grainScale: GrainScale = { value: 1 };
   private readonly resize: ResizeObserver;
   private readonly raycaster = new THREE.Raycaster();
   private frame = 0;
@@ -194,6 +199,8 @@ export class PuzzleView {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environmentIntensity = 0.85;
     pmrem.dispose();
+    addGrain(this.body, this.grainScale, { bump: 0.09, roughness: 0.15 });
+    addGrain(this.sticker, this.grainScale, { bump: 0.04, roughness: 0.1 });
 
     this.light.castShadow = true;
     this.light.shadow.mapSize.set(2048, 2048);
@@ -240,6 +247,8 @@ export class PuzzleView {
     this.axes = puzzle.axes.map((a) => new THREE.Vector3(...a.direction));
     const size = Math.min(...puzzle.pieces.map((p) => cellWidth(p.cell)));
     const style = styleFor(size, puzzle.pieces.length);
+    // About sixty grains across the smallest piece, whatever the puzzle's size.
+    this.grainScale.value = 60 / size;
     const colours = puzzle.faces.map((f) => new THREE.Color(f.colour));
     let radius = 0;
     const bodies: THREE.BufferGeometry[] = [];

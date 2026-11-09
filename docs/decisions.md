@@ -911,3 +911,18 @@ puzzle, where it should feel like turning the puzzle in one's hands under a lamp
   pieces at rest at the origin. Turning the lights changes none of them; turning the puzzle would
   mean either replacing the orbit controls (damping, zoom, pinch) or driving them on a hidden
   camera, and carrying every hit point and projection through the puzzle's rotation.
+
+## 2026-11-09 — Satin plastic with a fine grain
+
+The owner found the puzzles too shiny: glassy stickers (full clearcoat, roughness 0.3) on a
+polished body read as a render, not as plastic in the hand.
+
+- **Rougher materials with little lacquer**: the body at roughness 0.62 with a trace of
+  clearcoat, the stickers at 0.48 with a quarter. Highlights spread instead of mirroring the room.
+- **A procedural grain** (`render/src/grain.ts`): smooth noise of each piece's home position
+  tilts the shading normal slightly and varies the roughness, about sixty grains across the
+  smallest piece; the clearcoat keeps the smooth normal, as a lacquer over a textured surface
+  would. Why procedural rather than a texture map: the meshes have no texture coordinates (they
+  come straight from the engine's cells), there is no file to fetch, and noise of the home
+  position stays on the piece as it turns. The grain fades out where it would be finer than about
+  two pixels, so a 10×10×10 seen whole does not shimmer; it shows from close up.

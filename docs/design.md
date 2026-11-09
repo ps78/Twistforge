@@ -305,8 +305,8 @@ Solves are jobs, not requests: started, progress-streamed (current search depth)
 
 ### 4. 3D visualization and play
 
-- **Renderer**: Three.js with physically-based materials: plastic body with a light clearcoat,
-  glossy stickers, image-based lighting from an HDR environment, soft shadows, ambient occlusion.
+- **Renderer**: Three.js with physically-based materials: satin plastic body with a fine grain
+  and a trace of clearcoat, satin stickers, image-based lighting from an HDR environment, soft shadows, ambient occlusion.
   Each piece is a real solid from the CSG step. It has rounded edges, visible gaps, and stickers as
   slightly inset rounded tiles. A stickerless (tiled) look is an option.
 - **Scale**: a 10×10×10 has 488 visible pieces, and a Teraminx several hundred more. Each piece is merged into
