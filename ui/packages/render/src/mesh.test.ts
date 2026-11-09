@@ -125,7 +125,9 @@ describe("every family's pieces", () => {
         }
       }
     }
-  });
+    // Ten puzzles compiled and every piece meshed: about 5 s on an idle machine, 6 to 8 s under
+    // load, past vitest's default of 5 s.
+  }, 30_000);
 });
 
 describe("sticker tiles", () => {
