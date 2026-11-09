@@ -178,6 +178,9 @@ double the count; Schreier–Sims says they do, as every face turn is a 5-cycle.
   corners. Now cut `j` crosses the edges leaving a face's corners at `j · 3 cos 72° / n` of their
   length: the classic's `cos 72°` for `n = 3`, and always below a half, so every cut stays above
   `1/φ`. The faces then show the pentagonal grid of the real puzzles: `1 + 5k(k + 1)` stickers.
+  (Since 2026-11-09 the fraction is `2j / (4k + 1)`: along an edge a corner and each wing take
+  the same length and the middle edge piece half of it, as on the real puzzles. Same pieces; see
+  decisions.md.)
 - **Even Megaminx sizes are rejected.** A Master Kilominx (4) has no face centre: its centre
   pieces meet in the middle of the face. Cuts perpendicular to the face axes cross a face in lines
   parallel to its edges, and the only way to remove the centre is to pass those lines through it,

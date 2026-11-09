@@ -6,7 +6,7 @@
 //! - **Face-turning** ([`face_icosahedron`]): ten axes of order 3 through opposite faces. Measured
 //!   from the centre in units of the inradius, the vertices lie in four rings of three along a
 //!   face axis, at heights 1, φ⁻³, −φ⁻³ and −1: the same heights as a dodecahedron's face axis, so
-//!   the cuts follow the Megaminx's rule (`face_cut_heights`).
+//!   the cuts follow the rule the Megaminx used to have (`face_cut_heights`).
 //! - **Vertex-turning** ([`vertex_icosahedron`]): six axes of order 5 through opposite vertices.
 //!   They are the Megaminx's axes (an icosahedron's vertices are a dodecahedron's face normals),
 //!   and with the cuts of `vertex_cut_heights` each odd size has exactly the pieces of the
@@ -202,7 +202,8 @@ fn face_definitions(face_up: bool) -> Vec<FaceDefinition> {
 /// Heights of the cuts of one face axis, descending, for `n` layers: `⌊(n − 1)/2⌋` below each
 /// face and, for even `n`, one through the centre.
 ///
-/// The Megaminx's rule, for the same reason. Cut `j` crosses the edges that run from the face to
+/// The Megaminx's first rule, for the same reason (the Megaminx has since moved its cuts to the
+/// real puzzle's proportions, which the icosahedra have no model for). Cut `j` crosses the edges that run from the face to
 /// the second ring of vertices at the fraction `j · 3 cos 72° / n` of their length, which is
 /// always below a half. At a half, the three cuts of a face's edge neighbours meet at the middles
 /// of its edges and its middle edge pieces vanish (the compiled puzzle loses its 30 edges there;

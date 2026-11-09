@@ -34,9 +34,6 @@ const INRADIUS: f64 = 1.35;
 /// Where the second ring of vertices lies, as a fraction of the inradius: √5 − 2.
 const SECOND_RING: f64 = 0.236_067_977_499_789_7;
 
-/// `cos 72°`, where the Megaminx's cut crosses the edges that leave a face's corners.
-const COS_72: f64 = 0.309_016_994_374_947_45;
-
 /// The face ring each face belongs to.
 #[derive(Clone, Copy)]
 pub(crate) enum Ring {
@@ -84,10 +81,12 @@ pub(crate) fn normal(ring: Ring, azimuth: f64) -> Vec3 {
 /// each of its two faces.
 ///
 /// A cut is best described where it crosses the edges that leave the face's corners (from the
-/// first vertex ring to the second): cut `j` crosses them at the fraction `j · 3 cos 72° / n` of
-/// their length from the face. For the Megaminx that is `cos 72° = 0.309`, at height
-/// `3 − √5 = 0.764`; bigger sizes divide the same stretch into more cuts, so the stickers along an
-/// edge keep about the same proportions.
+/// first vertex ring to the second): cut `j` crosses them at the fraction `f_j = 2j / (4k + 1)` of
+/// their length from the face. Those edges are the solid's edges, and each is crossed from both
+/// ends, by the cuts of the faces at its two corners. So along an edge the corner piece has `f_1`,
+/// each wing `f_j − f_(j−1)`, and the middle edge piece what is left, `1 − 2 f_k`. With these
+/// fractions a corner and every wing take the same length and the middle edge piece half of it,
+/// as on the real puzzles: 0.4, 0.2, 0.4 of an edge on the Megaminx (cut at height 0.694).
 ///
 /// Every cut stays above `1/φ = 0.618` (the fraction stays below a half): there a cut crosses each
 /// neighbouring face in a line parallel to the shared edge and less than halfway along the edges
@@ -99,7 +98,7 @@ fn cut_heights(n: u32) -> Vec<f64> {
     let edge_drop = 1.0 - SECOND_RING;
     let below_face: Vec<f64> = (1..=k)
         .map(|j| {
-            let fraction = f64::from(j) * 3.0 * COS_72 / f64::from(n);
+            let fraction = f64::from(2 * j) / f64::from(4 * k + 1);
             (1.0 - fraction * edge_drop) * INRADIUS
         })
         .collect();

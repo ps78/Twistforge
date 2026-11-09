@@ -926,3 +926,22 @@ polished body read as a render, not as plastic in the hand.
   come straight from the engine's cells), there is no file to fetch, and noise of the home
   position stays on the piece as it turns. The grain fades out where it would be finer than about
   two pixels, so a 10×10×10 seen whole does not shimmer; it shows from close up.
+
+## 2026-11-09 — Megaminx edge pieces as wide as on the real puzzles
+
+The owner found the Megaminx's edge pieces too wide. Its cut crossed each edge at `cos 72°`
+(0.309) from either corner, which left the middle edge piece 0.382 of the edge, wider than the
+corner's 0.309. The bigger sizes divided the same stretch evenly, so their wings and middle
+edges were wide too.
+
+- **Cut `j` now crosses the edges leaving a face's corners at `2j / (4k + 1)` of their length**
+  (`k = (n − 1)/2`). Each edge is crossed from both ends, so along it the corner piece takes
+  `f_1`, each wing `f_j − f_(j−1)` and the middle edge piece `1 − 2 f_k`. These fractions make a
+  corner and every wing the same length and the middle edge piece half of it, as the owner asked
+  and as the real puzzles are cut: 0.4 / 0.2 / 0.4 on the Megaminx (cut at 0.694 of the
+  inradius), 2/9 for the Gigaminx's corners and wings, 2/17 for the Petaminx's.
+- **The pieces are the same.** The deepest crossing, the Petaminx's 8/17, is still below a half,
+  so every cut stays above `1/φ` and the face keeps its grid. The group-order tests, the family
+  tests and the bigger sizes' commutator solves pass unchanged.
+- **The face-turning icosahedra keep the old rule.** They took it from the Megaminx for its
+  geometry, not its looks, and there is no real puzzle to match; changing them was not asked for.
