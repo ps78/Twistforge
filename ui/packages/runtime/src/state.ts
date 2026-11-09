@@ -8,7 +8,8 @@
 // A jamming puzzle (the cuboids) has no orbits: its state is every piece's pose, a turn
 // moves whatever pieces lie in its layers at the time, and it is blocked while a piece lies across
 // one of its cuts. That is the engine's rule (engine/core/src/jam.rs), mirrored here so that a
-// drag or a key can be refused at once; the engine checks every move again.
+// drag or a key can be refused at once; the engine checks every move again. A drag that would
+// strand pieces beyond its block carries them along instead (`makeTurn`), as the engine does.
 
 import type { CompiledPuzzle, LayerMove, Turn } from "@twistforge/engine";
 
@@ -433,6 +434,26 @@ function turnedPoses(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): nu
  */
 export function isBlocked(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): boolean {
   return puzzle.jamming !== undefined && turnedPoses(puzzle, state, turn) === null;
+}
+
+/**
+ * The turn a hand makes for `turn` now, or `null` when none can be made (`PoseState::make` in
+ * engine/core/src/jam.rs). Usually `turn` itself. On a jamming puzzle, a turn refused because it
+ * would leave pieces hanging free or turn an inside face outward strands pieces beyond its block
+ * that are held only through it, and in the hand they ride along: the block is widened to the end
+ * of its axis on one side or the other, short of the whole axis, and if exactly one of the two
+ * can be made, that is the turn. A piece across a cut still blocks outright.
+ */
+export function makeTurn(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): Turn | null {
+  if (!puzzle.jamming || turnedPoses(puzzle, state, turn)) return turn;
+  if (!jammingPieces(puzzle, state, turn.axis, turn.layers, stepsOf(puzzle, turn))) return null;
+  const last = layerCount(puzzle, turn.axis) - 1;
+  const [low, high] = turn.layers;
+  if (low === 0 || high === last) return null;
+  const made = ([[0, high], [low, last]] as [number, number][])
+    .map((layers): Turn => ({ axis: turn.axis, layers, amount: turn.amount }))
+    .filter((wider) => turnedPoses(puzzle, state, wider) !== null);
+  return made.length === 1 ? made[0]! : null;
 }
 
 /**

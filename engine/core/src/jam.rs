@@ -39,6 +39,12 @@
 //!   piece shows only stickers. A 2×2×10's long sides cannot turn by a quarter then, as with
 //!   real towers: the layer beside would show its bare inner face.
 //!
+//! A turn refused for either of those last two reasons is often one a hand makes anyway: the
+//! pieces beyond the block that would hang free or show a bare foot are held only through the
+//! block, so they ride along with it. [`PoseState::make`] makes such a turn with the block widened
+//! to the end of its axis on the side that lets it pass, when exactly one side does, and says so;
+//! [`PoseState::turn`] makes only the block asked for.
+//!
 //! Turns are rotations about the centre, so a piece's place follows from its pose alone, and two
 //! pieces never overlap: the turning block is rigid, and everything else lies outside its slab.
 //! Pieces inside the solid count like the rest, since they too can lie across a cut. A turn of the
@@ -811,6 +817,47 @@ impl PoseState {
         Ok((Self { poses }, unsure))
     }
 
+    /// Makes a turn as a hand would, and says which turn that was. Usually it is `turn` itself.
+    /// But when `turn` is refused because it would leave pieces hanging free or turn an inside
+    /// face outward, the pieces beyond the block that cause it are held only through the block,
+    /// and in the hand they ride along with it: the owner's 2×2×4 after `R` turns the plane behind
+    /// `F` and the two cubes left in `F` with it. So the block is widened to the end of the axis
+    /// on one side or the other, short of the whole axis (which would only turn the puzzle over).
+    /// If exactly one of the two passes every rule, that is the turn made; if neither or both
+    /// does, `turn` stays refused for its own reason, since a hand could not say which.
+    ///
+    /// Scrambles use [`PoseState::turn`] instead: a widened block is a turn of its own there.
+    pub fn make(&mut self, puzzle: &CompiledPuzzle, turn: &Turn) -> Result<Turn, Blocked> {
+        let blocked = match self.turn(puzzle, turn) {
+            Ok(()) => return Ok(turn.clone()),
+            Err(blocked) if blocked.why == Why::Across => return Err(blocked),
+            Err(blocked) => blocked,
+        };
+        let last = puzzle.axes[turn.axis].layer_count() - 1;
+        let (low, high) = (*turn.layers.start(), *turn.layers.end());
+        let mut wider = Vec::with_capacity(2);
+        if low > 0 && high < last {
+            wider.push(0..=high);
+            wider.push(low..=last);
+        }
+        let mut made = wider.into_iter().filter_map(|layers| {
+            let widened = Turn {
+                axis: turn.axis,
+                layers,
+                amount: turn.amount,
+            };
+            let mut next = self.clone();
+            next.turn(puzzle, &widened).ok().map(|()| (next, widened))
+        });
+        match (made.next(), made.next()) {
+            (Some((next, widened)), None) => {
+                *self = next;
+                Ok(widened)
+            }
+            _ => Err(blocked),
+        }
+    }
+
     /// Whether the puzzle is still one thing: every piece joined to the rest face to face.
     pub fn holds_together(&self, puzzle: &CompiledPuzzle) -> bool {
         data(puzzle).holds_together(&self.poses)
@@ -822,19 +869,28 @@ impl PoseState {
     }
 }
 
-/// Applies moves in order. Stops at the first blocked one and says which it was; the moves before
-/// it stay made.
+/// Applies moves in order, as a hand would ([`PoseState::make`]), and returns the moves made: a
+/// move whose block had to carry pieces beyond it comes back widened (`2F` as `Fw`), so that
+/// undoing it and naming it say what happened. Stops at the first blocked one and says which it
+/// was; the moves before it stay made.
 pub fn apply_moves(
     puzzle: &CompiledPuzzle,
     state: &mut PoseState,
     moves: &[Move],
-) -> Result<(), (usize, Blocked)> {
+) -> Result<Vec<Move>, (usize, Blocked)> {
+    let mut made = Vec::with_capacity(moves.len());
     for (index, m) in moves.iter().enumerate() {
-        state
-            .turn(puzzle, &m.turn(puzzle))
+        let turn = state
+            .make(puzzle, &m.turn(puzzle))
             .map_err(|blocked| (index, blocked))?;
+        // A widened block reaches an end of its axis, which notation always names.
+        made.push(if turn == m.turn(puzzle) {
+            *m
+        } else {
+            name_turn(puzzle, &turn).expect("a block from an end of its axis has a name")
+        });
     }
-    Ok(())
+    Ok(made)
 }
 
 /// The blocks of layers a scramble turns on an axis of `n` layers ([`ScrambleBlocks`]).

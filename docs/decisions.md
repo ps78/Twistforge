@@ -738,3 +738,32 @@ on each function and class that says what it is for.
 - **Two public docs linked to private items** (`REPORT_EVERY`, `jam::draw`), which breaks the
   links in the published docs and fails `cargo doc` with warnings denied. They now name the
   item in code style instead.
+
+## 2026-11-09 — A layer carries the pieces held only through it
+
+The owner's 2×2×4, shape-shifted so that one cube is left in `F`: turning the plane behind `F` was
+refused ("it would turn an inside face outward"), but on the real puzzle that turn is made and the
+cube in `F` turns with it. The rule was right about the end state (the cube's bare foot would show
+if it stayed) and wrong about the motion: the cube has nothing else to hold it, so it rides along.
+
+- **A turn refused for an inside face or for leaving pieces hanging free is made with its block
+  widened** to the end of its axis, on the side that lets it pass (`PoseState::make` in `jam.rs`,
+  `makeTurn` in the runtime). A piece across a cut still blocks outright, an outer layer is never
+  widened (the whole axis would only turn the puzzle over), and if both sides or neither pass, the
+  turn stays refused for its own reason, since a hand could not say which way it goes.
+- **Why this and not a per-piece "stuck to" relation:** it needs nothing per puzzle and follows
+  from the rules already there. Searched exhaustively near solved (2×2×4 to five turns, 3×3×5 to
+  four, 4×4×6 to three), every inner layer refused for an inside face is made this way and always
+  on exactly one side; over 100 000 random turns on five cuboids, both sides never passed. A wide
+  turn carries every piece of the outer layers, which matches the owner's puzzle where those
+  layers hold only stranded pieces; if a real puzzle ever holds a piece there by something else,
+  this is the place to refine.
+- **The move is recorded as made**: `R U 2F` comes back as `R U Fw` in the algorithm job's
+  `moves`, `turns` and `inverse`, and a drag commits the wider turn. So the move list says what
+  happened and undo turns back exactly what turned (from the state a turn reached, its own block
+  turned back is never blocked). The wire format is unchanged; only what it reports is.
+- **Scrambles keep the strict turn** (`PoseState::turn`): a wide block is a scramble candidate of
+  its own, and a scramble records exactly what it drew, so seeds still give the same scrambles.
+- **A drag carries the pieces from the start**, read for a quarter turn, so the cube in `F` turns
+  with the pointer; the release checks the amount it snapped to, and if that carries other pieces,
+  they join for the rest of the turn.

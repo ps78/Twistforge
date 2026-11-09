@@ -569,6 +569,20 @@ since a turn into the same cells can still bring a bare face round. What follows
   scrambles and random turns of seven cuboids; with the rule switched off, it fails on the first
   4×4×6 scramble.
 
+**But pieces held only through a block ride along with it** (2026-11-09, the owner, from their
+2×2×4: the plane behind `F` turns, and the one cube left in `F` turns with it). Turning that plane
+alone would leave the cube's bare foot showing, so it was refused; in the hand the cube has nothing
+else to hold it. `PoseState::make` makes a turn refused for an inside face or for leaving pieces
+hanging free with its block widened to the end of the axis, on whichever side lets it pass, short
+of the whole axis (which would only turn the puzzle over), and only when exactly one side does.
+The move is recorded as made (`R U 2F` comes back as `R U Fw`), so undo and the move list say
+what happened. Over every state within five single-layer turns of solved on a 2×2×4 (four on a
+3×3×5, three on a 4×4×6), every inner layer refused for an inside face was made this way, always
+on exactly one side; over 100 000 random turns on five cuboids, both sides never passed. Scrambles
+keep the strict `PoseState::turn`, since a wide block is a scramble turn of its own. The Play
+page's runtime mirrors it (`makeTurn`): a drag carries the pieces from the start and commits the
+wider turn.
+
 The geometry decides the rest, with no special cases:
 
 - **Sides of one parity never block.** When all three sides are even, every piece's centre has

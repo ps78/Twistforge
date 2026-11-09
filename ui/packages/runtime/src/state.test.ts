@@ -11,6 +11,7 @@ import {
   isTurn,
   layerCount,
   layerOf,
+  makeTurn,
   piecesInLayers,
   positions,
   sameState,
@@ -147,13 +148,16 @@ describe("the runtime state", () => {
       const p = compileSync(spec);
       expect(p.jamming?.poses).toHaveLength(24);
       for (const seed of [1, 2, 3]) {
-        // Random turns, each one kept only if the runtime says it is not blocked; the engine must
-        // accept every kept turn, refuse a blocked one, and reach the same poses.
+        // Random turns, each made as a hand would (`makeTurn`) and kept as made, unless the
+        // runtime says none can be; the engine must refuse those, make the same wider turn where
+        // a block carries pieces along, and reach the same poses.
         const state = solvedState(p);
         const kept: Turn[] = [];
         let refused = 0;
+        let carried = 0;
         for (const t of randomTurns(p, 120, seed * 31 + n)) {
-          if (isBlocked(p, state, t)) {
+          const made = makeTurn(p, state, t);
+          if (!made) {
             refused++;
             if (refused <= 10) {
               const event = runSync({ kind: "algorithm", puzzle: spec, turns: [...kept, t] });
@@ -161,8 +165,13 @@ describe("the runtime state", () => {
             }
             continue;
           }
-          applyTurn(p, state, t);
-          kept.push(t);
+          if (made !== t && ++carried <= 10) {
+            expect(isBlocked(p, state, t)).toBe(true);
+            const engine = resultSync({ kind: "algorithm", puzzle: spec, turns: [...kept, t] }) as AlgorithmResult;
+            expect(engine.turns.at(-1)!.layers).toEqual(made.layers);
+          }
+          applyTurn(p, state, made);
+          kept.push(made);
         }
         const engine = resultSync({ kind: "algorithm", puzzle: spec, turns: kept }) as AlgorithmResult;
         expect(engine.state).toEqual([]);
@@ -209,6 +218,29 @@ describe("the runtime state", () => {
     expect(isBlocked(tower, solved, { axis: 0, layers: [0, 0], amount: 1 })).toBe(true);
     expect(isBlocked(tower, solved, { axis: 0, layers: [0, 0], amount: 2 })).toBe(false);
     expect(isBlocked(tower, solved, { axis: 2, layers: [0, 0], amount: 1 })).toBe(false);
+  });
+
+  it("carries the cube left in F along with the plane behind it, as the engine does", () => {
+    // The owner's 2×2×4 after R U: one cube is left in F. The plane behind F alone would bare its
+    // foot; in the hand it rides along, so the turn made is F and that plane together, Fw.
+    const spec: PuzzleSpec = { family: "cuboid", size: [2, 2, 4] };
+    const p = compileSync(spec);
+    const state = solvedState(p);
+    applyTurn(p, state, { axis: 0, layers: [0, 0], amount: 1 });
+    applyTurn(p, state, { axis: 1, layers: [0, 0], amount: 1 });
+    expect(piecesInLayers(p, state, 2, [0, 0], 2)).toHaveLength(1);
+    const slice: Turn = { axis: 2, layers: [1, 1], amount: 1 };
+    expect(isBlocked(p, state, slice)).toBe(true);
+    const made = makeTurn(p, state, slice);
+    expect(made).toEqual({ axis: 2, layers: [0, 1], amount: 1 });
+    const engine = resultSync({ kind: "algorithm", puzzle: spec, moves: "R U 2F" }) as AlgorithmResult;
+    expect(engine.moves).toBe("R U Fw");
+    applyTurn(p, state, made!);
+    expect(state.poses).toEqual(engine.poses);
+    // An outer layer is never widened: F after U stays refused.
+    const u = solvedState(p);
+    applyTurn(p, u, { axis: 1, layers: [0, 0], amount: 1 });
+    expect(makeTurn(p, u, { axis: 2, layers: [0, 0], amount: 1 })).toBeNull();
   });
 
   it("says which layer a cuboid's piece lies in, and none once it is off the grid", () => {

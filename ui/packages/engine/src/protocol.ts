@@ -261,7 +261,10 @@ export interface Metrics {
 /** What a move sequence is and does. */
 export interface AlgorithmResult {
   kind: "algorithm";
-  /** Canonical spelling. */
+  /**
+   * Canonical spelling. On a jamming puzzle, the moves as made: one whose block carried the pieces
+   * beyond it along comes back widened (`2F` as `Fw`), here and in every field below.
+   */
   moves: string;
   simplified: string;
   inverse: string;
@@ -273,7 +276,7 @@ export interface AlgorithmResult {
   state: { pieces: number[]; orientations: number[] }[];
   /** For a jamming puzzle: every piece's pose, by piece id. */
   poses?: number[];
-  /** Every move as written (text, then turns), with its name. */
+  /** Every move as written (text, then turns), with its name; as made, on a jamming puzzle. */
   turns: NamedMove[];
 }
 

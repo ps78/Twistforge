@@ -10,7 +10,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { CompiledPuzzle, Turn } from "@twistforge/engine";
-import { applyTurn, cloneState, isBlocked, isLayerStuck, layerOf, piecesInLayers, solvedState, type PuzzleState } from "@twistforge/runtime";
+import { applyTurn, cloneState, isBlocked, isLayerStuck, layerOf, makeTurn, piecesInLayers, solvedState, type PuzzleState } from "@twistforge/runtime";
 import { cellWidth, merge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
 import {
   chooseCandidate,
@@ -72,8 +72,12 @@ interface Drag {
   piece: number;
   point: Vec3;
   normal: Vec3;
-  /** The layer the drag turns; `blocked` when a piece lies across its cut, so nothing moves. */
-  chosen?: { candidate: DragCandidate; pieces: number[]; angle: number; blocked?: boolean };
+  /**
+   * The layer the drag turns, and the block that turns with it (`layers`: wider than the layer
+   * when it carries pieces held only through it); `blocked` when a piece lies across its cut, so
+   * nothing moves.
+   */
+  chosen?: { candidate: DragCandidate; layers: [number, number]; pieces: number[]; angle: number; blocked?: boolean };
 }
 
 /** A Three.js geometry from mesh data, with a colour per vertex if given. */
@@ -570,13 +574,16 @@ export class PuzzleView {
       // How far the drag will turn is not known yet: only a piece across the layer's cuts stops it
       // now. Whether the turn it ends on leaves pieces hanging is checked on release.
       if (candidate.layer < 0 || isLayerStuck(this.puzzle, this.state, candidate.axis, layers)) {
-        drag.chosen = { candidate, pieces: [], angle: 0, blocked: true };
+        drag.chosen = { candidate, layers, pieces: [], angle: 0, blocked: true };
         this.options.onBlocked?.({ axis: candidate.axis, layers, amount: 1 });
         return;
       }
       const order = this.puzzle.axes[candidate.axis]!.order;
-      const pieces = piecesInLayers(this.puzzle, this.state, candidate.axis, layers, order % 2 === 0 ? order / 2 : 1);
-      drag.chosen = { candidate, pieces, angle: 0 };
+      // A layer that would strand pieces held only through it carries them along, so they turn
+      // with the pointer from the start. Read for a quarter turn; the release checks the amount.
+      const block = makeTurn(this.puzzle, this.state, { axis: candidate.axis, layers, amount: 1 })?.layers ?? layers;
+      const pieces = piecesInLayers(this.puzzle, this.state, candidate.axis, block, order % 2 === 0 ? order / 2 : 1);
+      drag.chosen = { candidate, layers: block, pieces, angle: 0 };
     }
     if (drag.chosen.blocked) return;
     drag.chosen.angle = dragAngle(drag.chosen.candidate, moved);
@@ -585,7 +592,8 @@ export class PuzzleView {
 
   /**
    * Ends a drag: a click turns the face it was on, a drag snaps to the nearest whole turn, and a
-   * turn that would leave pieces hanging springs back.
+   * turn that cannot be made springs back. A layer that carries pieces held only through it
+   * turns as the wider block it makes, and that is the turn recorded.
    */
   private readonly onPointerUp = (event: PointerEvent) => {
     const drag = this.drag;
@@ -599,16 +607,21 @@ export class PuzzleView {
       return;
     }
     if (drag.chosen.blocked) return;
-    const { candidate, pieces, angle } = drag.chosen;
+    const { candidate, layers, angle } = drag.chosen;
+    let { pieces } = drag.chosen;
     const order = this.puzzle.axes[candidate.axis]!.order;
     let steps = snapSteps(angle, order);
     const amount = ((steps % order) + order) % order;
     const turn: Turn = { axis: candidate.axis, layers: [candidate.layer, candidate.layer], amount };
-    const refused = amount !== 0 && isBlocked(this.puzzle, this.state, turn);
+    const made = amount === 0 ? null : makeTurn(this.puzzle, this.state, turn);
+    const refused = amount !== 0 && !made;
     if (refused) {
-      // It would leave pieces hanging free: the layer springs back.
+      // It would leave pieces hanging free or bare an inside face: the layer springs back.
       steps = 0;
       this.options.onBlocked?.(turn);
+    } else if (made && (made.layers[0] !== layers[0] || made.layers[1] !== layers[1])) {
+      // The amount carries other pieces than the drag showed: they join it for the rest.
+      pieces = piecesInLayers(this.puzzle, this.state, made.axis, made.layers, made.amount);
     }
     const to = (steps * 2 * Math.PI) / order;
     this.current = {
@@ -619,7 +632,7 @@ export class PuzzleView {
       start: performance.now(),
       duration: Math.min(260, 60 + (Math.abs(to - angle) / (Math.PI / 2)) * QUARTER_TURN_MS) / this.speed,
       easing: easeOut,
-      commit: amount === 0 || refused ? undefined : turn,
+      commit: made ?? undefined,
       dragged: true,
     };
   };
@@ -635,10 +648,12 @@ export class PuzzleView {
       const layer = layerOf(puzzle, this.state, drag.piece, turn.axis);
       if (layer === undefined) return;
       turn.layers = [layer, layer];
-      if (isBlocked(puzzle, this.state, turn)) {
+      const made = makeTurn(puzzle, this.state, turn);
+      if (!made) {
         this.options.onBlocked?.(turn);
         return;
       }
+      turn.layers = made.layers;
     }
     const to = this.shortest(turn);
     const quarters = Math.abs(to) / (Math.PI / 2);

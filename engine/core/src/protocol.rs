@@ -379,7 +379,9 @@ pub struct CountStatesResult {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlgorithmResult {
-    /// The moves in canonical spelling.
+    /// The moves in canonical spelling. On a jamming puzzle these are the moves as made: a move
+    /// whose block carried the pieces beyond it along comes back widened (`2F` as `Fw`), here and
+    /// in every field below ([`jam::PoseState::make`]).
     pub moves: String,
     /// The moves with neighbours merged and cancelled.
     pub simplified: String,
@@ -398,7 +400,7 @@ pub struct AlgorithmResult {
     /// [`JammingWire::poses`]), by piece id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poses: Option<Vec<u8>>,
-    /// Every move as written (text, then turns), with its name.
+    /// Every move as written (text, then turns), with its name; as made, on a jamming puzzle.
     pub turns: Vec<MoveWire>,
 }
 
@@ -1004,16 +1006,18 @@ fn read_moves(
 
 /// Applies moves to a jamming puzzle from solved, failing on the first that is blocked.
 fn pose_state(puzzle: &CompiledPuzzle, moves: &[Move]) -> Result<PoseState, JobError> {
-    pose_state_from(puzzle, &[], moves)
+    pose_state_from(puzzle, &[], moves).map(|(state, _)| state)
 }
 
-/// Applies `before` and then `moves` to a jamming puzzle from solved, failing on the first
-/// that is blocked. Moves are numbered within `moves`.
+/// Applies `before` and then `moves` to a jamming puzzle from solved, as a hand would
+/// ([`jam::apply_moves`]), failing on the first that is blocked. Moves are numbered within
+/// `moves`. Returns the state and `moves` as made: one whose block carried pieces beyond it
+/// comes back widened.
 fn pose_state_from(
     puzzle: &CompiledPuzzle,
     before: &[Move],
     moves: &[Move],
-) -> Result<PoseState, JobError> {
+) -> Result<(PoseState, Vec<Move>), JobError> {
     let mut state = PoseState::solved(puzzle);
     jam::apply_moves(puzzle, &mut state, before).map_err(|(index, blocked)| {
         JobError::Invalid(format!(
@@ -1021,14 +1025,14 @@ fn pose_state_from(
             index + 1
         ))
     })?;
-    jam::apply_moves(puzzle, &mut state, moves).map_err(|(index, blocked)| {
+    let made = jam::apply_moves(puzzle, &mut state, moves).map_err(|(index, blocked)| {
         JobError::Invalid(format!(
             "move {} ({}) is blocked: {blocked}",
             index + 1,
             moves[index].format(puzzle)
         ))
     })?;
-    Ok(state)
+    Ok((state, made))
 }
 
 /// Runs an `algorithm` job: applies `from` and then the moves, and reports the moves as written,
@@ -1037,13 +1041,15 @@ fn run_algorithm(request: &AlgorithmRequest) -> Result<JobResult, JobError> {
     let puzzle = compile_spec(&request.puzzle)?;
     let before = read_moves(&puzzle, "", &request.from)?;
     let moves = read_moves(&puzzle, &request.moves, &request.turns)?;
-    let simplified = notation::simplify(&puzzle, &moves);
-    let summary = |solved: bool, state: Vec<OrbitStateWire>, poses: Option<Vec<u8>>| {
+    // The moves reported are those made: on a jamming puzzle a move can carry the pieces beyond
+    // its block along, and comes back widened.
+    let summary = |moves: &[Move], solved: bool, state: Vec<OrbitStateWire>, poses| {
+        let simplified = notation::simplify(&puzzle, moves);
         JobResult::Algorithm(AlgorithmResult {
-            moves: notation::format(&puzzle, &moves),
+            moves: notation::format(&puzzle, moves),
             simplified: notation::format(&puzzle, &simplified),
-            inverse: notation::format(&puzzle, &notation::invert(&puzzle, &moves)),
-            metrics: notation::metrics(&puzzle, &moves).into(),
+            inverse: notation::format(&puzzle, &notation::invert(&puzzle, moves)),
+            metrics: notation::metrics(&puzzle, moves).into(),
             simplified_metrics: notation::metrics(&puzzle, &simplified).into(),
             solved,
             state,
@@ -1052,8 +1058,9 @@ fn run_algorithm(request: &AlgorithmRequest) -> Result<JobResult, JobError> {
         })
     };
     if puzzle.jamming.is_some() {
-        let state = pose_state_from(&puzzle, &before, &moves)?;
+        let (state, made) = pose_state_from(&puzzle, &before, &moves)?;
         return Ok(summary(
+            &made,
             state.is_solved(&puzzle),
             Vec::new(),
             Some(state.poses),
@@ -1072,7 +1079,7 @@ fn run_algorithm(request: &AlgorithmRequest) -> Result<JobResult, JobError> {
             orientations: o.orientations,
         })
         .collect();
-    Ok(summary(solved, orbits, None))
+    Ok(summary(&moves, solved, orbits, None))
 }
 
 /// Runs a `scramble` job. With no length given, a solver that can reach a uniformly random state
