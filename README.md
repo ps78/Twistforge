@@ -22,8 +22,8 @@ shape-shifting cuboids (2 to 10 cubes per side; a layer turns by a quarter unles
 turn an inside face outward, so a 2×2×4 or 4×4×6 changes shape and a longer tower does not, and
 a layer carries along the pieces held only through it) and the
 cube-shaped cuboids with squashed layers (3×3×9, 3×3×9 II, 3×3×5), solved shape first and then
-colours (most sizes; not yet the cuboids with two sides two apart and of one parity from 3×4×5 up, such as the
-4×4×6, nor the 3×3×9s), and a bandaged 3×3×3 (one free corner, every other piece fused), solved
+colours (every size but the 9×10×10 on the scrambles tried; where some turns are never blocked, as on the
+4×4×6 and the 3×3×9s, by solving the puzzle those turns make), and a bandaged 3×3×3 (one free corner, every other piece fused), solved
 optimally, all
 playable on the same page: the three toolchains, both engine bridges, Docker Compose and CI; an
 engine that compiles any N×N×N from 2 to 10 from its geometry, applies and names its moves, and

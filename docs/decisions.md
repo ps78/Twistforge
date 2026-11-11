@@ -945,3 +945,92 @@ edges were wide too.
   tests and the bigger sizes' commutator solves pass unchanged.
 - **The face-turning icosahedra keep the old rule.** They took it from the Megaminx for its
   geometry, not its looks, and there is no real puzzle to match; changing them was not asked for.
+
+## 2026-11-10 — Phase 1 by the free turns: the shape is a group puzzle
+
+The owner: the solver cannot solve the 4×4×6 nor WitEden's 3×3×9 II, both of which they own and
+both of which people solve by hand; is there one algorithm for the whole class? There is, and it
+is built. [m4-plan.md](m4-plan.md#seventh-slice-the-free-turns-2026-11-10) has the measurements.
+
+- **The turns nothing ever blocks form a group, and restoring the shape is a group puzzle.**
+  Measured first (`engine/core/examples/free_turns.rs`): on every cuboid tried, a set of
+  block turns is never refused over random walks, and every other possible turn leaves the
+  shape alone or leads to the shape one or two of those turns lead to, with two exceptions
+  (below). So every shape a scramble reaches is the home shape moved by the free turns, which
+  always work and therefore compose like an ordinary puzzle's. On a 4×4×6 they are the turns of a 4×4×4 (each cap turning with the layer under
+  it); on a 5×5×7, of a 5×5×5; on the 3×3×9s, of the 3×3×3 their thirds make; on a 3×5×7,
+  quarter turns of the 5×7 sides and half turns of the rest. Why this and not a better search
+  (a bigger table, a pattern database, more restarts, the candidates the last entry listed): a
+  search over shapes has dead ends because it does not know the shapes are a group's orbit; a
+  group puzzle has none, and the engine already solves those. It is also what a person does
+  ("a 6×6×6 with parts removed": solve the inside so that the bare faces are back under the
+  caps).
+- **The free turns are found by sampling, not derived** (`solve/free.rs`): per axis, the cuts
+  whose block from the tip no state on the way of a few scrambles refuses, and by which step.
+  Why sampling: it needs nothing per family, and a turn wrongly taken as free cannot give a
+  wrong answer, only a refused turn, after which the search takes over. The states are the
+  scrambler's own: a first version walked by any possible turn and took states with a 3×4 layer
+  off the grid as normal, which left a 3×4×5 no free turn at all.
+- **They are compiled as an ordinary puzzle** on the solid they sweep the puzzle through (a
+  4×4×6 fills its 6×6×6 cube), the way the shape-keeping turns already are, and the scrambled
+  shape is read as one of its states. So the group solvers apply as they are: two-phase where
+  the free puzzle is a 3×3×3, the staged solver where it is a bigger cube, commutators
+  otherwise, and word tables where the commutator solver cannot finish a group turned by
+  halves. Each piece of the free puzzle holds a cluster of real pieces; what a cluster looks
+  like at every place is found by following the free puzzle's own moves, so no convention of
+  the compiler is relied on.
+- **A state is read off a look with the stabiliser chain**
+  (`StabiliserChain::element_where`): the chain is searched level by level for an element that
+  puts, at every place, a piece that looks like what is there. Why not assign alike pieces any
+  which way: the result is seldom in the group (wrong parity, wrong twist), and on a group
+  turned by halves the rules are finer than a parity. Random restarts alone failed too often
+  there, so the search steps back, and the chain's base lists the pieces fewest others look
+  like first, so that alike pieces, chosen last, take up whatever the rest leaves. This is also
+  the membership test for scanned states the design asks for.
+- **Phase 1 brings home, piece for piece, everything the free turns carry rigidly.** A turn
+  that is not free (a cap alone) moves what *rides* (the caps) against what it rides on.
+  Which pieces are which is asked of the group, per state: every clustered piece is pinned to
+  the pose it is in; where no element does that, one piece per cluster is, its *bearer*, the
+  member nearest the middle of the puzzle. Why: phase 2 by long random loops gave answers of
+  2 700 to 5 000 moves on a 4×4×6; with the inner 4×4×4 home with its colours, phase 2 has
+  only the caps, and a scramble that never turned a cap alone is solved by phase 1 outright.
+  Tried first and kept only as the last resort: letting go of whole classes of pieces from the
+  outside in. "Outside" was distance from the middle, and a cap's centre is nearer the middle
+  than the inner cube's corners, so on a 6×8×10 it let go of 47 classes of 75 where the caps
+  are a dozen, and what was left unpinned came home scrambled.
+- **Rider loops replace the random loops where there are free turns.** Wherever a turn that is
+  not free is possible, it and the free turn to the same shape (its twin, chosen to move the
+  bearers alike) differ by a loop that moves only riders. A twin can only be the block of free
+  layers just round the turn's block or just inside it, which leaves two candidates to try
+  instead of every free turn of the axis: that took a 6×8×8's tables from 38 s to 11 s. The
+  loops are looked for at every shape within two free turns of home and on random walks of
+  growing length, with every block of layers, the middle ones too: a walk found a turn of
+  everything between a 3×5×7's caps, thirty free turns from home, that nothing near home does. What a loop does is worked out by
+  making it from the solved puzzle; taking it from the walk's own state, which earlier turns had
+  already moved riders in, gave wrong permutations, which the check by look caught.
+- **Every way of solving the colours is now checked before it is taken**, made with the full
+  rules from the state at hand, and passed over for the next if it does not end looking solved.
+  The check at the end of the solve stays.
+- **The free turns are trusted only if they bring three scrambles home** when the solver is
+  built. A 2×4×6 has two kinds of states, its thin side along one axis or the other, each with
+  its own free turns, and the turns free in both are only the shape-keeping ones; there the
+  search does phase 1, as before.
+- **Still open: shapes the free turns do not reach.** Beside the 2×4×6, a 3×5×7's cap,
+  emptied in part, can turn by a quarter onto cubes it does not belong on (ten of 307 turns
+  that were not free in the spike; one walk of forty by any turns; no scramble of the sweep).
+  Phase 1 then falls back to the search, which gives up there. The way through is to take
+  such a shape as a second home for the free puzzle, solve to it and make the turn back; it
+  is not built, since no scramble has needed it and it wants a design of its own (how many
+  such homes there are, and how they are found).
+- **The shape-keeping puzzle may stand in where parts are cut their own way.** The 3×3×9 II's
+  centre strips are regions, so its shape-keeping turns did not compile and its colours had no
+  solver. The ordinary puzzle leaves such a part whole and has one sticker where the jamming
+  puzzle has three; it is taken as H as long as its moves agree with the real turns on every
+  sticker both have. The strips always travel together, so the one sticker stands for them.
+- **Near home both ways are tried and the shorter kept**, and the last step down the table
+  takes a move that leaves the puzzle solved where there is one: a side turned by a quarter was
+  answered by another quarter the same way and then a hundred moves for the colours.
+- **The table round home stops at the level that does not fit.** It used to finish that level
+  before leaving it out, which on a 5×6×7 was 54 of the 56 seconds its tables took.
+- **A bug in two-phase, found on the way:** a 3×3×3 whose first phase already ends solved (one
+  quarter turn from solved) indexed an empty second phase and panicked. Fixed, with a test.

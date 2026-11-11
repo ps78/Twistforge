@@ -1,7 +1,9 @@
 //! Measures the cuboid solver (`solve/shapes.rs`): for each puzzle named, how long its tables
 //! take to build, how many shapes lie round home, the orders of H (the shape-keeping turns) and
-//! G\* (every loop at home, as far as the loops found generate it), and then seeded scrambles
-//! solved with `Auto`, each with its method, length and time; the first solve's time includes
+//! G\* (every loop at home, as far as the loops found generate it), the free turns' puzzle where
+//! they make one (`solve/free.rs`: layers and turns a round per axis, and its group's order), and
+//! then seeded scrambles: each phase's turns, and the scramble solved with `Auto`, with its
+//! method, length and time; the first solve's time includes
 //! building the solvers' own tables again, as the first solve in the app does. docs/m4-plan.md
 //! has the figures.
 //!
@@ -73,11 +75,35 @@ fn measure(p: &twistforge_core::compile::CompiledPuzzle, seeds: u64) {
             ", no compiled H"
         },
     );
+    match shapes.free_group() {
+        Some(free) => println!(
+            "  free turns: {} layers a side, order {}",
+            free.puzzle
+                .axes
+                .iter()
+                .map(|a| format!("{}/{}", a.layer_count(), a.order))
+                .collect::<Vec<_>>()
+                .join(" × "),
+            free.order()
+        ),
+        None => println!("  free turns: none used"),
+    }
     let solvers = Solvers::new();
     for seed in 0..seeds {
         let mut state = PoseState::solved(p);
         jam::apply_moves(p, &mut state, &jam::scramble(p, seed, p.scramble_length))
             .expect("a scramble is possible");
+        // The two phases apart: how long each one's part of the answer is.
+        if let Ok((way, home)) = shapes.restore(p, &state, &mut |_| ControlFlow::Continue(())) {
+            let colours = shapes
+                .solve_colours(p, &home, &mut |_| ControlFlow::Continue(()))
+                .map(|t| t.len().to_string())
+                .unwrap_or_else(|e| format!("{e:?}"));
+            println!(
+                "  seed {seed}: shape {} turns, colours {colours}",
+                way.len()
+            );
+        }
         let started = Instant::now();
         match solvers.solve_poses(p, &state, Method::Auto, &mut |_| ControlFlow::Continue(())) {
             Ok(s) => println!(

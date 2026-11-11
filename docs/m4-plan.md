@@ -988,7 +988,8 @@ strips are regions, so its H cannot be compiled either).
 
 ### Still not done
 
-- **Phase 1 for the cuboids with two sides two apart and of one parity**: the 34 cuboids with two sides two apart and of one parity, from 3×4×5 and 4×4×6 up (the owner's
+- **Phase 1 for the cuboids with two sides two apart and of one parity** (done in the
+  [seventh slice](#seventh-slice-the-free-turns-2026-11-10), as were the 3×3×9s): the 34 cuboids with two sides two apart and of one parity, from 3×4×5 and 4×4×6 up (the owner's
 4×4×6 among them). The descent
   ends in dead ends its estimate cannot see, sixteen times over. A larger table round home (with
   frame symmetries, a level or two more), conjugated commutators, or a better estimate (a pattern
@@ -1001,4 +1002,197 @@ strips are regions, so its H cannot be compiled either).
 - **Time**: building a free shape-shifter's tables takes seconds (a 3×3×5 7–11 s natively, its
   first solve 19 s in the browser), once per solver worker; the sizes that are not solved take up
   to two minutes to say so natively, longer in the browser (the job can be cancelled).
+- **Not verified**: a real phone, the Compose smoke test, CI.
+
+## Seventh slice: the free turns (2026-11-10)
+
+The owner: the solver cannot solve the 4×4×6 nor WitEden's 3×3×9 II, both of which people solve
+by hand; is there one algorithm for the whole class? There is. The decisions and why are in
+[decisions.md](decisions.md) (2026-11-10, "Phase 1 by the free turns").
+
+### The idea, measured
+
+Phase 1 of the sixth slice treats the shapes as a graph and walks it by an estimate, which ends
+in dead ends on the bigger cuboids. But the shapes are not just any graph. On every jamming
+puzzle here some turns are possible in *every* state (**free turns**). Turns that always work
+compose like an ordinary puzzle's, so they form a group. And every other possible turn either
+leaves the shape alone or leads to a shape a free turn also leads to. So every shape the puzzle
+reaches is the home shape moved by the free turns, and bringing it home is an ordinary group
+puzzle with its pieces coloured by kind: no dead ends, and the engine already solves those.
+
+The spike is `engine/core/examples/free_turns.rs` (outside the engine's API). It walks a puzzle
+at random by any possible turn of any block of layers (20 walks of 60 turns), tries every turn
+at every state, calls a turn free if no state refused it, and sorts every other turn, where it
+was possible, by the shape it leads to.
+
+```bash
+cargo run --release -p twistforge-core --example free_turns -- 4 4 6 3 5 7 n9ii
+```
+
+```bash
+WALKS=10 LENGTH=40 cargo run --release -p twistforge-core --example free_turns -- --open 3 4 5
+```
+
+| Puzzle | Free turns | They are the turns of | Other possible turns: shape unchanged / as one free turn / as two / none of these |
+| --- | --- | --- | --- |
+| 2×2×4 | 18 of 39 | a 2×2×2 (each cap with the layer under it) | 1 485 / 1 244 / 92 / 0 (813 not looked at two deep) |
+| 3×3×5 | 45 of 72 | a 3×3×3 | 491 / 729 / 87 / 0 (203 not looked at two deep) |
+| 4×4×6 | 81 of 114 | a 4×4×4 | 147 / 243 / 94 / 0 |
+| 5×5×7 | 126 of 165 | a 5×5×5 | 162 / 62 / 15 / 0 |
+| 3×5×7 | 43 of 138 | quarter turns of the 5×7 sides, half turns of the rest, caps fused | 122 / 175 / 0 / **10** |
+| 3×3×9 | 45 of 162 | the 3×3×3 its thirds make | 2 548 / 0 / 0 / 0 |
+| 3×3×9 II | 45 of 162 | the same | 2 751 / 32 / 0 / 0 |
+| 3×3×5 cube-shaped | 45 of 72 | the same | 699 / 0 / 0 / 0 |
+| 2×3×4 (`--open`) | 19 of 48 | quarter turns of the 2×4 layers, half turns of the rest | 121 / 14 / 0 / 0 |
+| 3×4×5 (`--open`) | 37 of 84 | quarter turns of the 3×5 layers, half turns of the rest | 57 / 30 / 0 / 0 |
+| 4×5×6 (`--open`) | 60 of 129 | quarter turns of the 4×6 layers, half turns of the rest | 88 / 0 / 0 / 0 |
+| 2×4×6 | 20 of 93 | half turns only | 891 / 300 / 0 / **160** (4 436 not looked at two deep) |
+
+What the table says:
+
+- **A cap turns freely only with the layer under it.** The free turns of an N×N×(N+2) are those
+  of the N×N×N inside it, the caps riding along. Seen that way a 2×2×4's 2 187 shapes are the
+  3⁷ ways its eight inner cubes can be twisted, and a 4×4×6 comes home by solving a 4×4×4 whose
+  top and bottom are one colour and whose four sides are another: what a person does with "a
+  6×6×6 with parts removed".
+- **The 3×3×9s are a 3×3×3 of stacks.** Their sides and thirds always turn; a thin layer turns
+  only while its third's stacks stand upright, and then it changes no shape.
+- **Sides of both parities** have free turns only among the states a scramble keeps to
+  (`--open`: nothing across a cut). With the jammed states in, no turn is free.
+- **Two exceptions.** A 2×4×6 has two kinds of states, its thin side along one axis or along
+  another; quarter turns of the 4×6 sides are possible in one kind and those of the 2×6 sides
+  in the other, and the turns free in both are the shape-keeping half turns, which reach
+  nothing. And a 3×5×7's cap, emptied in part, can turn by a quarter onto cubes it does not
+  belong on (the ten turns in bold): a shape the free turns do not bring home.
+
+### What the slice delivers
+
+| Where | What |
+| --- | --- |
+| `engine/core/src/solve/free.rs` | `FreeGroup`: the free turns found by sampling the scrambler's own states, compiled as an ordinary puzzle F on the solid they sweep the puzzle through; what each of F's pieces carries (its *cluster*) at every place and orientation, found by following F's moves; F's group as a stabiliser chain; `restore`, which reads a shape as a state of F and has the group solvers solve it. |
+| `engine/core/src/group.rs` | `StabiliserChain::element_where`: an element of a group that looks a given way, found by a search down the chain that steps back. |
+| `engine/core/src/solve/shapes.rs` | Phase 1 by the free turns where they are trusted (they must bring three scrambles home), the search otherwise; `solve`, which takes both ways home through phase 2 near home and keeps the shorter; rider loops (`shadowed`, `shadow_loops`) and word tables over them; every colour answer checked by look before it is taken; `HomeGroup` standing in for a puzzle with parts cut their own way; the table round home no longer finishing a level it will leave out. |
+| `engine/core/src/solve/twophase.rs` | A panic fixed: a cube whose first phase already ends solved. |
+| `engine/core/examples/free_turns.rs`, `solve_cuboids.rs` | The spike above; the measurements below (now with each phase's length and the free turns). |
+| `engine/core/tests/cuboid_solver.rs`, `tests/solvers.rs`, `group.rs` | The oracle and the solves below; the two-phase regression; reading an element off a look. |
+| `ui/apps/twistforge/src/play/PlayPage.tsx` | The hints say what the solver now does. |
+
+### The solver
+
+**The free turns** are found per axis: the cuts whose block from the tip no state on the way of
+a few scrambles refuses, and by which step. A cut that some state refuses is dropped, which
+fuses the layers beside it (a cap and the layer under it). They are compiled as an ordinary
+puzzle **F**: those cuts and steps, on the solid the free turns sweep the puzzle through (a
+4×4×6 fills its 6×6×6 cube, so F is a 4×4×4 with thick outer layers). Each piece of F holds a
+**cluster** of real pieces that the free turns move as one.
+
+**Reading the shape.** Every piece of F is followed through F's own moves to every place and
+orientation it can take, with the rotation that brings it there, so what its cluster fills
+there is known. A scrambled shape is then contents per place of F, and the stabiliser chain of
+F's group is searched for an element that puts at every place a piece whose cluster looks like
+what is there. Guessing among alike pieces would seldom give an element of the group (wrong
+parity, wrong twist, and on groups turned by halves finer rules still); the chain knows.
+
+**Pinning.** A turn that is not free moves what *rides* (a cap) against what it rides on. So
+the element is first asked to have every clustered piece in the very pose it is in, which a
+scramble that never turned a cap alone allows; then F is solved piece by piece and the puzzle
+comes home solved. Where the group holds no such element, one piece per cluster is pinned, its
+**bearer**, the member nearest the middle: the inner 4×4×4 comes home with its colours, and
+phase 2 has the caps.
+
+**Solving F** is the group solvers' work, unchanged: two-phase where F is a 3×3×3, the staged
+solver where it is a bigger cube, commutators otherwise, each by look; and where the
+commutator solver cannot finish a group turned by halves, word tables over F's group. The
+turns are made on the real puzzle with the full rules, and the shape they reach is compared
+with home. Anything that does not hold makes phase 1 fall back to the search.
+
+**Rider loops.** Wherever a turn that is not free is possible, it and its *twin* (the free turn
+to the same shape that moves the bearers alike: the block of free layers just round the turn's
+block, or just inside it) differ by a loop that moves only riders. These loops generate what
+pinned phase 1 leaves, and they are short. They are looked for at every shape within two free
+turns of home and on random walks of growing length. Phase 2 solves a colouring in H by the
+group solvers as before; one outside H by word tables over the rider loops.
+
+### The oracle
+
+- **The free turns' group has a cube's order where they are a cube's.** A 4×4×6's is
+  16 972 688 908 618 238 933 770 849 245 964 147 960 401 887 232 000 000 000: the 4×4×4's with
+  every centre told apart (7.07 × 10⁵³), times its 24 orientations. The 3×3×9s' and the
+  cube-shaped 3×3×5's is 2 125 922 464 947 725 402 112 000: the 3×3×3's with every centre's
+  spin told apart, times 24.
+- **Each move of F is the real turn.** Made on the solved puzzle with the full rules, each of
+  F's layer moves must give the shape F says it gives, or F is not used.
+- **Every solution solves**, replayed move by move with the full rules (`tests/cuboid_solver.rs`),
+  on top of the solver's own check and of the check each colour answer now passes before it is
+  taken: on scrambles, and on walks of forty turns of any block, which turn caps alone.
+- **An element read off a look** is in the group, puts every point where it was told, takes up
+  an odd parity with alike points, and is not found where the group has none (`group.rs`).
+
+### Measurements
+
+Native release build on the development machine, four seeded scrambles per size, one size at a
+time (`examples/solve_cuboids.rs`); the first solve of a size includes building its tables.
+
+| Puzzle | F: layers / turns a round, per axis | Tables | Phase 1 turns | Phase 2 turns | Moves, four scrambles |
+| --- | --- | --- | --- | --- | --- |
+| 3×3×5 | 3/4 × 3/4 × 3/4 | 1.6 s | 20 | 44–171 | 160, 59, 166, 187 |
+| 3×4×5 | 3/2 × 4/4 × 3/2 | 1.5 s | 105–139 | 0 | 110, 128, 136, 98 |
+| **4×4×6** | 4/4 × 4/4 × 4/4 | 1.8 s | 186–203 | 0, 0, 331, 0 | 181, 199, 510, 187 |
+| 4×5×6 | 4/2 × 5/4 × 4/2 | 3.4 s | 250–309 | 0, 241, 0, 80 | 243, 464, 300, 362 |
+| 3×5×7 | 3/4 × 5/2 × 5/2 | 3.8 s | 205–316 | 0, 7, 0, 3 | 295, 316, 202, 200 |
+| 5×5×7 | 5/4 × 5/4 × 5/4 | 3.9 s | 290–315 | 0, 0, 442, 0 | 305, 299, 707, 296 |
+| 2×5×7 | 2/4 × 5/2 × 5/2 | 4.0 s | 166–190 | 0, 1 055, 0, 651 | 173, 1 182, 153, 798 |
+| 7×7×9 | 7/4 × 7/4 × 7/4 | 9.7 s | 770–788 | 0 | 771, 752, 769, 751 |
+| 3×3×5 cube-shaped | 3/4 × 3/4 × 3/4 | 1.1 s | 19–20 | 41, 0, 0, 144 | 58, 19, 20, 155 |
+| 3×3×9 | 3/4 × 3/4 × 3/4 | 2.8 s | 157–201 | 80, 27, 0, 51 | 229, 191, 195, 209 |
+| **3×3×9 II** | 3/4 × 3/4 × 3/4 | 2.7 s | 157–201 | 80, 27, 0, 51 | 229, 191, 195, 209 |
+
+(A phase 2 of nothing is a scramble that turned no cap alone: every piece was pinned. The moves
+are counted after turns of one block in a row are merged, so they can be fewer than the two
+phases' turns. The 3×3×9s' phase 1 is long for a 3×3×3 because their stacks show their spin,
+which two-phase does not solve; the commutator solver takes over.) After its tables are built a
+solve takes 4 to 560 ms.
+
+**Before and after**, on the sizes the sixth slice measured: the 3×3×5 was 163 and 118 moves
+after 7–11 s of tables; the cube-shaped 3×3×5 was 541 and 416 after 10–17 s. The first version
+of this slice, which solved the shape by kind and left all the colours to phase 2's random
+loops, took 2 671 to 4 974 moves on a 4×4×6; pinning and rider loops brought that to the figures
+above.
+
+**Coverage**: every shape-shifting cuboid size with x ≤ y ≤ z from 2 to 10 (165), two seeded
+scrambles each, three minutes each at most, natively with six at a time. **164 solve both**
+(129 in the sixth slice); the one left, 9×10×10, solves one of the two: it has no trusted free
+turns, and its group is too big for the word tables, as before. 37 sizes are solved by the free
+turns, among them all 34 the sixth slice could not bring home: 2×5×7, 2×6×8, 2×7×9, 2×8×10,
+3×3×5, 3×4×5, 3×4×6, 3×5×5, 3×5×7, 3×6×8, 3×7×9, 3×8×10, 4×4×6, 4×5×6, 4×5×7, 4×6×6, 4×6×8,
+4×7×9, 4×8×10, 5×5×7, 5×6×7, 5×6×8, 5×7×7, 5×7×9, 5×8×10, 6×6×8, 6×7×8, 6×7×9, 6×8×8, 6×8×10,
+7×7×9, 7×8×9, 7×8×10, 7×9×9, 8×8×10, 8×9×10, 8×10×10. Their answers are 19 to 1 983 moves
+(median 465) and their tables took 2 to 75 s with six sizes building at once (median 11 s).
+The sizes solved without free turns are as they were, apart from their tables, which build
+faster now that the table round home stops at the level that does not fit (a 5×6×7's took
+56 s, of which 54 s went into a level it then left out; now 6 s).
+
+**Walks of any turns** (forty turns of any block of layers, which turn caps and inner layers on
+their own): 40 of 40 solved on a 4×4×6 and a 5×5×7, 39 of 40 on a 3×5×7 (the one left is the
+cap turned by a quarter, above).
+
+**In the browser** (the app's own pane, WASM): a scrambled 4×4×6 solved in 522 moves within ten
+seconds of pressing Solve, its tables included, and a 3×3×9 II in 247 moves after 3.7 s; each
+played to its end and shown as solved, no console errors.
+
+### Still not done
+
+- **Shapes the free turns do not reach.** The 3×5×7's cap turned by a quarter (one walk in
+  forty; no scramble of the sweep), and the 2×4×6's two kinds of states. Both are a turn that
+  is not free leading out of the shapes the free turns reach. The way through: take such a
+  shape as a second home for F (its clusters as they lie there), solve to it, and make the
+  turn back. For those shapes phase 1 is the search of the sixth slice, which solves the 2×4×6
+  and gives up on the 3×5×7.
+- **Lengths.** Phase 2 is long where riders were moved and H is turned by halves, since the
+  word tables then do it (a 2×5×7: 1 055 turns). Phase 1 is as long as the group solvers make
+  it: no true N×N×N reduction yet (M3).
+- **9×10×10**: no trusted free turns, a group too big for the word tables.
+- **The free turns are sampled.** A turn wrongly taken as free cannot give a wrong answer (the
+  turn is refused when made, and the search takes over), but nothing proves the sample saw
+  every refusal.
 - **Not verified**: a real phone, the Compose smoke test, CI.

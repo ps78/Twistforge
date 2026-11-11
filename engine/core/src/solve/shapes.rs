@@ -6,13 +6,17 @@
 //! are fused, never the colours. So a state splits into a shape and a colouring, and solving
 //! splits in two:
 //!
-//! - **Phase 1, the shape** ([`ShapeSolver::restore`]). A search over shapes alone, from the
-//!   state's to the solved one. Round home a breadth-first table gives every shape's exact
-//!   distance, and a solution walks down it. Farther out, a descent walks in until it meets the
-//!   table, led by an estimate: over the pieces, how many moves each would need alone to reach a
-//!   placement some piece has at home. Each step takes a single move that lowers the estimate;
-//!   where none does, a commutator or conjugate of two moves (stray pieces of a shape-shifted
-//!   3×3×5 behave like a big cube's centres, which need them); where neither does, a short
+//! - **Phase 1, the shape** ([`ShapeSolver::restore`]). Round home a breadth-first table gives
+//!   every shape's exact distance, and a solution walks down it. Farther out the *free turns* do
+//!   it where they can ([`super::free`]): the turns nothing ever blocks form a group, every shape
+//!   a scramble reaches is the home shape moved by them, and bringing it back is an ordinary
+//!   group puzzle solved by look, which has no dead ends. That same pass brings home, piece for
+//!   piece, everything the free turns carry rigidly (a 4×4×6's inner 4×4×4, colours and all),
+//!   so that phase 2 is left with what rides on it (the caps). Where the free turns are not
+//!   enough (a 2×4×6 has two kinds of states, each with its own), a search over shapes walks in
+//!   instead, led by an estimate: over the pieces, how many moves each would need alone to reach
+//!   a placement some piece has at home. Each step takes a single move that lowers the estimate;
+//!   where none does, a commutator or conjugate of two moves; where neither does, a short
 //!   best-first search. The estimate does not see every dead end, so a failed descent is tried
 //!   again with random improving moves, up to [`DESCENTS`] times and [`MAX_WALK_NODES`] shapes.
 //! - **Phase 2, the colours** ([`ShapeSolver::solve_colours`]). Every turn sequence that leaves
@@ -23,19 +27,28 @@
 //!   it: the cube's own for a cuboid with equal sides, commutators otherwise. A colouring H
 //!   cannot reach is first moved into H by a short product of loops. Where that or the group
 //!   solvers fail (some half-turn-only groups have orbits no commutator reaches), word tables
-//!   over a stabiliser chain ([`super::words`]) solve in G\* directly, which works for any group.
+//!   over a stabiliser chain ([`super::words`]) solve it, which works for any group: over the
+//!   rider loops alone where they hold the colouring, else over all of G\*. Each of these
+//!   answers is made with the full rules and must look solved before it is taken.
 //!
-//! The loops are found two ways. As the spike found them: breadth-first over shapes from home,
+//! The loops are found three ways. As the spike found them: breadth-first over shapes from home,
 //! each edge outside the search tree closing one (Schreier's lemma); where the search reaches
-//! every shape, that gives all of G\*, and the tests compare its order with the spike's. And,
-//! where it cannot, by random walks out past the table and phase 1 back, which close the long
-//! loops the colourings phase 1 brings home need. A loop is kept only when the group so far does
-//! not already hold it. The loops found may still generate less than G\*; a state outside them is
-//! reported as beyond reach, never solved wrongly. Every solution is replayed with the full rules
-//! and checked by look before it is returned ([`super::Solvers::solve_poses`]).
+//! every shape, that gives all of G\*, and the tests compare its order with the spike's. With
+//! free turns, as *rider loops* (`ShapeSolver::shadow_loops`): wherever a turn that is not
+//! free is possible, it and the free turn to the same shape differ by a loop that moves only
+//! what rides on the rigid part, which is exactly what phase 1 by the free turns leaves; these
+//! loops are short. And without free turns, by random walks out past the table and phase 1
+//! back, which close the long loops the colourings phase 1 brings home need. A loop is kept
+//! only when the group so far does not already hold it. The loops found may still generate less
+//! than G\*; a state outside them is reported as beyond reach, never solved wrongly. Every
+//! solution is replayed with the full rules and checked by look before it is returned
+//! ([`super::Solvers::solve_poses`]).
+//!
+//! Where both ways home apply (the table and the free turns), [`ShapeSolver::solve`] takes both
+//! through phase 2 and keeps the shorter answer: a shape one turn from home is solved in one.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::ops::ControlFlow;
 use std::sync::OnceLock;
 
@@ -51,6 +64,7 @@ use crate::notation::Turn;
 use crate::rng::Rng;
 use crate::state::{OrbitState, State};
 
+use super::free::FreeGroup;
 use super::poses::{Blocks, Model, apply, quantise};
 use super::words::Words;
 use super::{Method, SolveError, Solvers};
@@ -71,6 +85,28 @@ const MAX_WALKS: usize = 400;
 
 /// Once this many random walks in a row add nothing to the group, no more are taken.
 const WALKS_SETTLED: usize = 24;
+
+/// Once this many short walks in a row add no rider loop, no more are taken
+/// ([`ShapeSolver::shadow_loops`]). More than for the long walks: these are cheap, and each
+/// finds only what a few turns can do.
+const RIDERS_SETTLED: usize = 120;
+
+/// The most short walks taken for rider loops.
+const MAX_RIDER_WALKS: usize = 2_000;
+
+/// The longest of those walks, in turns.
+const RIDER_WALK: usize = 6;
+
+/// How many free turns from home the search for rider loops looks at every shape
+/// ([`ShapeSolver::shadow_loops`]).
+const RIDER_SEARCH_DEPTH: usize = 2;
+
+/// The most turns that search tries, for a puzzle of up to 64 pieces; a bigger one gets
+/// proportionally fewer, since each costs more.
+const RIDER_SEARCH_TURNS: u64 = 300_000;
+
+/// Scrambles the free turns must bring home when the solver is built, to be trusted with phase 1.
+const FREE_PROBES: u64 = 3;
 
 /// The most shapes a best-first search out of a dead end may visit before it gives up.
 pub const MAX_SEARCH_SHAPES: usize = 4_000;
@@ -113,10 +149,13 @@ pub struct HomeGroup {
     /// The puzzle: the same faces, axes and cuts, each axis turning by the step that keeps the
     /// shape.
     pub puzzle: CompiledPuzzle,
-    /// Per sticker of the jamming puzzle, the same sticker in `puzzle`.
+    /// Per sticker of the jamming puzzle, the same sticker in `puzzle`, or [`NONE`]: a part cut
+    /// its own way (a 3×3×9 II's centre strips) has stickers the ordinary puzzle, which leaves
+    /// that part whole, does not. They ride on the sticker it has there.
     sticker: Vec<u32>,
-    /// Per sticker of `puzzle`, the same sticker in the jamming puzzle.
-    back: Vec<u32>,
+    /// Per layer move of `puzzle`, what the jamming puzzle's turn of that layer does to its own
+    /// stickers.
+    layer_perms: Vec<Perm>,
     /// Per axis, how many of the jamming puzzle's steps one of H's steps is.
     step: Vec<u32>,
     /// The group solvers for `puzzle`, with their tables.
@@ -151,10 +190,24 @@ pub struct ShapeSolver {
     chain: StabiliserChain,
     /// H as a compiled puzzle, where one can be made.
     home_group: Option<HomeGroup>,
+    /// H's turns of one layer, as loops: what generates H for the word tables where H is not a
+    /// compiled puzzle (a 3×3×9 II's centre strips are regions, which an ordinary puzzle cannot
+    /// hold).
+    home_turns: Vec<Loop>,
     /// The order of H on the stickers, labelled: what the loops add shows against it.
     h_order: BigUint,
     /// The stabiliser-chain solver over G\*, built when first needed.
     words: OnceLock<Result<Words, String>>,
+    /// The turns nothing ever blocks, as a puzzle of their own, where the table round home does
+    /// not hold every shape and they make one ([`super::free`]): phase 1's way home from afar.
+    free: Option<FreeGroup>,
+    /// The rider loops: short loops that leave everything the free turns carry rigidly where it
+    /// was and move only what rides on it ([`Self::shadow_loops`]).
+    riders: Vec<Loop>,
+    /// The stabiliser chain of the group the rider loops generate, on stickers.
+    rider_chain: Option<StabiliserChain>,
+    /// The stabiliser-chain solver over that group, built when first needed.
+    rider_words: OnceLock<Result<Words, String>>,
 }
 
 /// The pose data of a jamming puzzle, or why there is none.
@@ -309,11 +362,20 @@ impl ShapeSolver {
             })
             .map_err(|_| SolveError::Cancelled)?,
             home_group: None,
+            home_turns: Vec::new(),
             h_order: BigUint::one(),
             words: OnceLock::new(),
+            free: None,
+            riders: Vec::new(),
+            rider_chain: None,
+            rider_words: OnceLock::new(),
             model,
         };
         let found = solver.search_near(puzzle, jam, &solved, on_progress)?;
+        if !solver.complete {
+            let free = FreeGroup::new(puzzle, jam, &solver.model, on_progress)?;
+            solver.free = solver.trusted(puzzle, free, on_progress)?;
+        }
         solver.find_loops(puzzle, jam, &found, on_progress)?;
         Ok(solver)
     }
@@ -333,10 +395,16 @@ impl ShapeSolver {
         let mut depth: u8 = 0;
         let (mut codes, mut child) = (Vec::new(), Vec::with_capacity(n));
         self.complete = true;
-        while !level.is_empty() {
+        'levels: while !level.is_empty() {
             let mut next: Vec<(u64, Vec<u8>, u32, u32)> = Vec::new();
             let mut seen: HashMap<u64, ()> = HashMap::new();
             for &i in &level {
+                // A level that will not fit is left out whole, so there is no need to finish
+                // it: on a big cuboid that level is most of the search.
+                if found.keys.len() + next.len() > MAX_NEAR_SHAPES {
+                    self.complete = false;
+                    break 'levels;
+                }
                 let state = found.state(i, n).to_vec();
                 let legal = self.model.legal(puzzle, &state);
                 for (t, _) in legal.iter().enumerate().filter(|&(_, &ok)| ok) {
@@ -424,6 +492,11 @@ impl ShapeSolver {
         .map_err(|_| SolveError::Cancelled)?;
         self.h_order = h_chain.order();
         self.home_group = HomeGroup::new(puzzle, &h_moves, h_chain.clone());
+        self.home_turns = h_moves
+            .iter()
+            .filter(|l| l.turns[0].layers.start() == l.turns[0].layers.end())
+            .cloned()
+            .collect();
 
         // G*: H and every loop it does not hold yet.
         let mut generators = h_perms;
@@ -492,8 +565,331 @@ impl ShapeSolver {
                 return Err(SolveError::Cancelled);
             }
         }
-        self.sample_loops(puzzle, jam, &mut generators, &mut chain, on_progress)?;
+        if self.free.is_some() {
+            self.shadow_loops(puzzle, &mut generators, &mut chain, on_progress)?;
+        } else {
+            self.sample_loops(puzzle, jam, &mut generators, &mut chain, on_progress)?;
+        }
         self.chain = chain;
+        Ok(())
+    }
+
+    /// The free turns' puzzle, if it brings scrambles home: [`FREE_PROBES`] scrambles, each
+    /// restored by the free turns alone. On a puzzle whose states come in kinds with different
+    /// free turns (a 2×4×6) the turns free everywhere reach too little, and phase 1 is left to
+    /// the search, as if there were none.
+    fn trusted(
+        &self,
+        puzzle: &CompiledPuzzle,
+        free: Option<FreeGroup>,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Option<FreeGroup>, SolveError> {
+        let Some(free) = free else {
+            return Ok(None);
+        };
+        for seed in 0..FREE_PROBES {
+            let mut state = PoseState::solved(puzzle);
+            let scramble =
+                crate::jam::scramble(puzzle, 0x0070_726f_6265 + seed, puzzle.scramble_length);
+            if crate::jam::apply_moves(puzzle, &mut state, &scramble).is_err() {
+                return Ok(None);
+            }
+            let mut codes = Vec::new();
+            if self.model.shape(&state.poses, &mut codes) == self.home {
+                continue;
+            }
+            let way = free.restore(puzzle, &self.model, &state, self.home, on_progress)?;
+            if way.is_none() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(free))
+    }
+
+    /// What a turn that is not free amounts to beside the free turns: its *twin*, and the loop
+    /// the two make. The turn takes `now` to `next`, and `shadow` is free turns from home to
+    /// the shape of `now`. Every turn that is not free either leaves the shape alone or leads to
+    /// the shape some free turn leads to ([`super::free`]): that free turn is its twin, and
+    /// nothing is its twin in the first case ([`FreeGroup::twins`] names the free turns it can
+    /// be). Of several twins the one is taken that moves the most bearers as the turn did
+    /// (`bearers`, [`FreeGroup::bearers`]: the pieces phase 1 pins when not every piece can be),
+    /// then the deepest classes of pieces (`depths`, [`FreeGroup::depths`]), then the most
+    /// pieces. The loop is the
+    /// shadow, the turn, its twin undone, the shadow undone: it puts back whatever the free
+    /// turns carry rigidly and leaves only the riders moved (a 4×4×6's caps turned on the cube
+    /// they sit on). `None` if the turn has no twin; no loop if it cannot be made from the
+    /// solved puzzle or does not end on the home shape.
+    #[allow(clippy::too_many_arguments)]
+    fn shadowed(
+        &self,
+        puzzle: &CompiledPuzzle,
+        free: &FreeGroup,
+        depths: &[usize],
+        bearers: &[bool],
+        now: &[u8],
+        next: &[u8],
+        turn: &Turn,
+        shadow: &[Turn],
+    ) -> Option<(Option<Turn>, Option<Loop>)> {
+        let mut codes = Vec::new();
+        // How well a twin's state agrees with the turn's: how few bearers they put differently
+        // (phase 1 pins those first), then the depth of the deepest piece they put differently
+        // (none is best), then how few pieces.
+        let agreement = |twin: &[u8]| {
+            let apart = twin
+                .iter()
+                .zip(next)
+                .enumerate()
+                .filter(|(_, (x, y))| x != y);
+            let deepest = apart.clone().map(|(p, _)| depths[p]).min();
+            (
+                std::cmp::Reverse(apart.clone().filter(|&(p, _)| bearers[p]).count()),
+                deepest.unwrap_or(usize::MAX),
+                std::cmp::Reverse(apart.count()),
+            )
+        };
+        let key = self.model.shape(next, &mut codes);
+        // Doing nothing is a twin where the turn leaves the shape alone.
+        let mut twin = (key == self.model.shape(now, &mut codes)).then(|| (agreement(now), None));
+        for a in free.twins(turn) {
+            let mut s = PoseState {
+                poses: now.to_vec(),
+            };
+            if s.turn(puzzle, &a).is_err() || self.model.shape(&s.poses, &mut codes) != key {
+                continue;
+            }
+            let score = agreement(&s.poses);
+            if twin.as_ref().is_none_or(|(best, _)| score > *best) {
+                twin = Some((score, Some(a)));
+            }
+        }
+        let (_, twin) = twin?;
+        // The loop, made from the solved puzzle: `now` may have riders moved already, by turns
+        // earlier in a walk, and what the loop does must be the loop's own doing.
+        let mut turns = shadow.to_vec();
+        turns.push(turn.clone());
+        turns.extend(twin.iter().map(|a| undo(puzzle, a)));
+        turns.extend(undo_all(puzzle, shadow));
+        let mut end = PoseState::solved(puzzle);
+        let found = turns
+            .iter()
+            .all(|t| end.turn(puzzle, t).is_ok())
+            .then(|| self.perm_of(puzzle, &end.poses))
+            .flatten()
+            .map(|perm| Loop {
+                turns: merge_turns(puzzle, turns),
+                perm,
+            });
+        Some((twin, found))
+    }
+
+    /// The rider loops ([`Self::shadowed`]): the loops that generate what is left to solve after
+    /// phase 1 has brought home, piece for piece, everything the free turns carry rigidly. They
+    /// are looked for where turns that are not free are possible, which is mostly near home
+    /// (such a turn needs what it turns to lie symmetrically), in two ways:
+    ///
+    /// - **Every shape within [`RIDER_SEARCH_DEPTH`] free turns of home**, breadth-first, with
+    ///   every turn that is not free tried at each: a 3×5×7 with both its 5×7 sides turned a
+    ///   quarter has only the middle row of each cap left to turn, which no turn at home does.
+    ///   Bounded by [`RIDER_SEARCH_TURNS`].
+    /// - **Random walks** out from home, any possible turn at each step and half the draws from
+    ///   the turns that are not free, each with its *shadow*: the walk with every such turn left
+    ///   out or replaced by its twin, which is free turns to the same shapes. The nearer home
+    ///   the turn, the shorter its loop: so the walks start short ([`RIDER_WALK`] turns at most)
+    ///   and double in length, up to a scramble's, each time [`RIDERS_SETTLED`] walks in a row
+    ///   (fewer on a big puzzle) have added nothing. Far from home such turns are rare, but
+    ///   they do happen, and what they do there is not always something a turn near home does.
+    ///
+    /// Loops are kept where they add to the group.
+    fn shadow_loops(
+        &mut self,
+        puzzle: &CompiledPuzzle,
+        generators: &mut Vec<Perm>,
+        chain: &mut StabiliserChain,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<(), SolveError> {
+        let Some(free) = &self.free else {
+            return Ok(());
+        };
+        let depths = free.depths(puzzle.pieces.len());
+        let bearers = free.bearers();
+        let unbound: Vec<usize> = (0..self.model.turns.len())
+            .filter(|&t| free.is_free(&self.model.turns[t]))
+            .collect();
+        // The turns that are not free: every block of layers short of a whole axis, the blocks
+        // in the middle too, which the search over shapes leaves out. Everything between two
+        // caps turns where neither cap turns alone.
+        let mut bound: Vec<Turn> = Vec::new();
+        for (axis, a) in puzzle.axes.iter().enumerate() {
+            let last = a.layer_count() - 1;
+            for low in 0..=last {
+                for high in low..=last {
+                    for amount in 1..a.order {
+                        let turn = Turn {
+                            axis,
+                            layers: low..=high,
+                            amount,
+                        };
+                        if (low, high) != (0, last) && !free.is_free(&turn) {
+                            bound.push(turn);
+                        }
+                    }
+                }
+            }
+        }
+        // A turn made with the full rules, or `None` if it is blocked.
+        let made = |poses: &[u8], turn: &Turn| {
+            let mut s = PoseState {
+                poses: poses.to_vec(),
+            };
+            s.turn(puzzle, turn).is_ok().then_some(s.poses)
+        };
+        // Walks of each length go on until this many in a row add nothing: fewer on a big
+        // puzzle, where each costs more.
+        let settle = (RIDERS_SETTLED * 64 / puzzle.pieces.len().max(64)).max(24);
+        let degree = puzzle.stickers.len();
+        let base = base(puzzle);
+        let mut riders: Vec<Loop> = Vec::new();
+        // Keeps a loop if it adds to the group, and says whether it did.
+        let mut keep = |found: Loop,
+                        riders: &mut Vec<Loop>,
+                        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>|
+         -> Result<bool, SolveError> {
+            if chain.contains(&found.perm) {
+                return Ok(false);
+            }
+            generators.push(found.perm.clone());
+            riders.push(found);
+            *chain = StabiliserChain::build(
+                degree,
+                generators,
+                &base,
+                1,
+                CONFIRMATIONS,
+                &mut *on_progress,
+            )
+            .map_err(|_| SolveError::Cancelled)?;
+            Ok(true)
+        };
+
+        // Every shape near home by free turns.
+        let budget = RIDER_SEARCH_TURNS * 64 / puzzle.pieces.len().max(64) as u64;
+        let mut tried = 0u64;
+        let mut codes = Vec::new();
+        let mut seen: HashSet<u64> = HashSet::from([self.home]);
+        let mut level: Vec<(Vec<u8>, Vec<Turn>)> =
+            vec![(PoseState::solved(puzzle).poses, Vec::new())];
+        'search: for depth in 0..=RIDER_SEARCH_DEPTH {
+            let mut next_level = Vec::new();
+            for (now, shadow) in &level {
+                for turn in &bound {
+                    tried += 1;
+                    let Some(next) = made(now, turn) else {
+                        continue;
+                    };
+                    if let Some((_, Some(found))) =
+                        self.shadowed(puzzle, free, &depths, bearers, now, &next, turn, shadow)
+                    {
+                        keep(found, &mut riders, on_progress)?;
+                    }
+                }
+                if depth < RIDER_SEARCH_DEPTH {
+                    for &t in &unbound {
+                        tried += 1;
+                        let Some(next) = self.try_move(puzzle, now, t) else {
+                            continue;
+                        };
+                        if seen.insert(self.model.shape(&next, &mut codes)) {
+                            let mut way = shadow.clone();
+                            way.push(self.model.turns[t].clone());
+                            next_level.push((next, way));
+                        }
+                    }
+                }
+                if tried > budget {
+                    break 'search;
+                }
+                if on_progress(Progress {
+                    depth: depth as u32,
+                    nodes: tried,
+                })
+                .is_break()
+                {
+                    return Err(SolveError::Cancelled);
+                }
+            }
+            level = next_level;
+        }
+
+        // Random walks.
+        let mut rng = Rng::new(0x7269_6465_7273);
+        let mut longest = RIDER_WALK;
+        let mut settled = 0;
+        for walk in 0..MAX_RIDER_WALKS {
+            if settled >= settle {
+                if longest >= puzzle.scramble_length as usize {
+                    break;
+                }
+                longest = (2 * longest).min(puzzle.scramble_length as usize);
+                settled = 0;
+            }
+            let mut added = false;
+            let mut now = PoseState::solved(puzzle).poses;
+            let mut shadow: Vec<Turn> = Vec::new();
+            for _ in 0..1 + rng.below(longest) {
+                // A possible turn, drawn until one is: half the draws from those not free,
+                // which are what make riders move.
+                let mut drawn = None;
+                for _ in 0..24 {
+                    let turn = if !bound.is_empty() && rng.coin() {
+                        &bound[rng.below(bound.len())]
+                    } else {
+                        &self.model.turns[rng.below(self.model.turns.len())]
+                    };
+                    if let Some(next) = made(&now, turn) {
+                        drawn = Some((turn, next));
+                        break;
+                    }
+                }
+                let Some((turn, next)) = drawn else {
+                    break;
+                };
+                if free.is_free(turn) {
+                    shadow.push(turn.clone());
+                    now = next;
+                    continue;
+                }
+                let Some((twin, found)) =
+                    self.shadowed(puzzle, free, &depths, bearers, &now, &next, turn, &shadow)
+                else {
+                    // A turn the free turns do not shadow: nothing more from this walk.
+                    break;
+                };
+                if let Some(found) = found {
+                    added |= keep(found, &mut riders, on_progress)?;
+                }
+                shadow.extend(twin);
+                now = next;
+            }
+            settled = if added { 0 } else { settled + 1 };
+            if on_progress(Progress {
+                depth: 0,
+                nodes: walk as u64,
+            })
+            .is_break()
+            {
+                return Err(SolveError::Cancelled);
+            }
+        }
+        if !riders.is_empty() {
+            let perms: Vec<Perm> = riders.iter().map(|l| l.perm.clone()).collect();
+            self.rider_chain = Some(
+                StabiliserChain::build(degree, &perms, &base, 1, CONFIRMATIONS, &mut *on_progress)
+                    .map_err(|_| SolveError::Cancelled)?,
+            );
+            self.loops.extend(riders.iter().cloned());
+            self.riders = riders;
+        }
         Ok(())
     }
 
@@ -548,15 +944,9 @@ impl ShapeSolver {
             // counts as a walk that added nothing: where phase 1 cannot bring short walks home,
             // it will not bring scrambles home either, and the walks would only cost time.
             let walked = PoseState { poses: now };
-            let Ok((back, home)) =
-                self.restore_with(
-                    puzzle,
-                    &walked,
-                    1,
-                    false,
-                    &mut |_| ControlFlow::Continue(()),
-                )
-            else {
+            let Ok((back, home)) = self.restore_with(puzzle, &walked, 1, false, true, &mut |_| {
+                ControlFlow::Continue(())
+            }) else {
                 settled += 1;
                 continue;
             };
@@ -630,9 +1020,61 @@ impl ShapeSolver {
         &self.loops
     }
 
+    /// The free turns as a puzzle of their own, where they make one.
+    pub fn free_group(&self) -> Option<&FreeGroup> {
+        self.free.as_ref()
+    }
+
     /// H as a compiled puzzle, where one can be made.
     pub fn home_group(&self) -> Option<&HomeGroup> {
         self.home_group.as_ref()
+    }
+
+    /// Both phases: turns that solve `state`. Where the free turns bring the shape home they
+    /// are tried first; where the shape is in the table round home, the way down the table is
+    /// tried too (a few turns, where the free turns take a whole solve of their puzzle), and the
+    /// shorter answer is kept. Where the free turns do not reach the shape, the search does
+    /// phase 1.
+    pub fn solve(
+        &self,
+        puzzle: &CompiledPuzzle,
+        state: &PoseState,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Vec<Turn>, SolveError> {
+        let mut best: Option<Vec<Turn>> = None;
+        let mut failure: Option<SolveError> = None;
+        let mut codes = Vec::new();
+        let near = self
+            .near
+            .contains_key(&self.model.shape(&state.poses, &mut codes));
+        let freed = match &self.free {
+            Some(free) => free.restore(puzzle, &self.model, state, self.home, on_progress)?,
+            None => None,
+        };
+        let mut ways: Vec<(Vec<Turn>, PoseState)> = freed.into_iter().collect();
+        if near || ways.is_empty() {
+            match self.restore_with(puzzle, state, DESCENTS, true, false, on_progress) {
+                Ok(way) => ways.push(way),
+                Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
+                Err(e) => failure = Some(e),
+            }
+        }
+        for (mut turns, home) in ways {
+            match self.solve_colours(puzzle, &home, on_progress) {
+                Ok(colours) => {
+                    turns.extend(colours);
+                    let turns = merge_turns(puzzle, turns);
+                    if best.as_ref().is_none_or(|b| turns.len() < b.len()) {
+                        best = Some(turns);
+                    }
+                }
+                Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
+                Err(e) => failure = Some(e),
+            }
+        }
+        best.ok_or_else(|| {
+            failure.unwrap_or_else(|| SolveError::Failed("no way home was tried".into()))
+        })
     }
 
     /// Phase 1: turns that bring `state` to the home shape, and the state they reach.
@@ -642,17 +1084,18 @@ impl ShapeSolver {
         state: &PoseState,
         on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
     ) -> Result<(Vec<Turn>, PoseState), SolveError> {
-        self.restore_with(puzzle, state, DESCENTS, true, on_progress)
+        self.restore_with(puzzle, state, DESCENTS, true, true, on_progress)
     }
 
-    /// [`Self::restore`] with at most `descents` descents from outside the table, and best-first
-    /// searches out of dead ends only with `escape`.
+    /// [`Self::restore`] with at most `descents` descents from outside the table, best-first
+    /// searches out of dead ends only with `escape`, and the free turns only with `freely`.
     fn restore_with(
         &self,
         puzzle: &CompiledPuzzle,
         state: &PoseState,
         descents: usize,
         escape: bool,
+        freely: bool,
         on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
     ) -> Result<(Vec<Turn>, PoseState), SolveError> {
         let jam = jamming(puzzle)?;
@@ -661,27 +1104,43 @@ impl ShapeSolver {
         let mut turns = Vec::new();
         let mut now = state.poses.clone();
         if !self.near.contains_key(&self.model.shape(&now, &mut codes)) {
-            let (path, reached) = self.walk_in(puzzle, jam, &now, descents, escape, on_progress)?;
+            // The free turns first: where they reach the shape they bring it straight home.
+            let freed = match &self.free {
+                Some(free) if freely => {
+                    free.restore(puzzle, &self.model, state, self.home, on_progress)?
+                }
+                _ => None,
+            };
+            let (path, reached) = match freed {
+                Some((path, reached)) => (path, reached.poses),
+                None => self.walk_in(puzzle, jam, &now, descents, escape, on_progress)?,
+            };
             turns.extend(path);
             now = reached;
         }
-        // Down the table, a move one closer at a time.
+        // Down the table, a move one closer at a time. Of the moves that reach home, one that
+        // leaves the puzzle looking solved is taken where there is one: a side turned by a
+        // quarter comes home by a quarter either way, and only one of them needs no phase 2.
         let mut child = Vec::with_capacity(n);
         let mut left = self.near[&self.model.shape(&now, &mut codes)];
         while left > 0 {
             let legal = self.model.legal(puzzle, &now);
-            let step = legal
-                .iter()
-                .enumerate()
-                .filter(|&(_, &ok)| ok)
-                .find_map(|(t, _)| {
-                    self.model.apply_into(jam, t, &now, &mut child);
-                    let key = self.model.shape(&child, &mut codes);
-                    (self.near.get(&key) == Some(&(left - 1))).then_some(t)
-                })
-                .ok_or_else(|| {
-                    SolveError::Failed("no move brings the shape closer to home".into())
-                })?;
+            let mut step = None;
+            for (t, _) in legal.iter().enumerate().filter(|&(_, &ok)| ok) {
+                self.model.apply_into(jam, t, &now, &mut child);
+                let key = self.model.shape(&child, &mut codes);
+                if self.near.get(&key) != Some(&(left - 1)) {
+                    continue;
+                }
+                if left > 1 || jam.looks_solved(&child) {
+                    step = Some(t);
+                    break;
+                }
+                step = step.or(Some(t));
+            }
+            let step = step.ok_or_else(|| {
+                SolveError::Failed("no move brings the shape closer to home".into())
+            })?;
             self.model.apply_into(jam, step, &now, &mut child);
             std::mem::swap(&mut now, &mut child);
             turns.push(self.model.turns[step].clone());
@@ -955,6 +1414,13 @@ impl ShapeSolver {
                     .into(),
             ));
         }
+        // Each way of solving the colours is checked here before it is taken: made with the
+        // full rules from `state`, it must end looking solved. A way that does not is passed
+        // over for the next.
+        let solves = |turns: &[Turn]| {
+            let mut end = state.clone();
+            turns.iter().all(|t| end.turn(puzzle, t).is_ok()) && end.is_solved(puzzle)
+        };
         if let Some(group) = &self.home_group {
             let attempt =
                 self.reduce_to_home_group(puzzle, &perm, group)
@@ -966,9 +1432,37 @@ impl ShapeSolver {
                         })
                     });
             match attempt {
-                Ok(turns) => return Ok(turns),
+                Ok(turns) if solves(&turns) => return Ok(turns),
                 Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
-                Err(_) => {}
+                _ => {}
+            }
+        }
+        // What phase 1 by the free turns leaves is made of rider loops, which are short and
+        // generate a small group: its word tables give far shorter answers than G*'s.
+        if let Some(riders) = self.rider_chain.as_ref().filter(|c| c.contains(&perm)) {
+            let words = match self.rider_words.get() {
+                Some(words) => words,
+                None => {
+                    let built = match Words::build(
+                        self.riders.clone(),
+                        riders,
+                        |t| undo_all(puzzle, t),
+                        on_progress,
+                    ) {
+                        Ok(words) => Ok(words),
+                        Err(SolveError::Unavailable(m) | SolveError::Failed(m)) => Err(m),
+                        Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
+                    };
+                    self.rider_words.get_or_init(|| built)
+                }
+            };
+            if let Some(turns) = words
+                .as_ref()
+                .ok()
+                .and_then(|w| w.solve(&perm))
+                .filter(|t| solves(t))
+            {
+                return Ok(turns);
             }
         }
         // Built once and kept, failure included; a cancelled build is not kept.
@@ -993,17 +1487,17 @@ impl ShapeSolver {
             .map_err(|m| SolveError::Unavailable(m.clone()))?;
         words
             .solve(&perm)
-            .ok_or_else(|| SolveError::Failed("the word tables do not reach the state".into()))
+            .filter(|t| solves(t))
+            .ok_or_else(|| SolveError::Failed("the word tables do not solve the state".into()))
     }
 
     /// Every generator of G\*: H's moves (as the home group's own layer turns, or the jamming
-    /// moves that keep the shape) and the loops.
+    /// puzzle's turns of one layer that keep the shape) and the loops.
     fn generators(&self) -> Vec<Loop> {
-        let mut all: Vec<Loop> = self
-            .home_group
-            .as_ref()
-            .map(|g| g.layer_loops())
-            .unwrap_or_default();
+        let mut all: Vec<Loop> = match &self.home_group {
+            Some(group) => group.layer_loops(),
+            None => self.home_turns.clone(),
+        };
         all.extend(self.loops.iter().cloned());
         all
     }
@@ -1120,9 +1614,11 @@ fn base(puzzle: &CompiledPuzzle) -> Vec<u16> {
 
 impl HomeGroup {
     /// H as a compiled puzzle: the jamming puzzle's faces, axes and cuts, each axis turning by
-    /// the smallest step whose turns of every single layer keep the home shape. `None` where an
-    /// axis has no such step, the puzzle has regions or fused pieces that an ordinary puzzle
-    /// cannot hold, or anything fails to match.
+    /// the smallest step whose turns of every single layer keep the home shape. Parts cut their
+    /// own way are left whole: the ordinary puzzle has one sticker where the jamming puzzle has
+    /// several, and stands for H as long as its moves agree with the jamming puzzle's on every
+    /// sticker both have. `None` where an axis has no such step, the puzzle has fused pieces,
+    /// which an ordinary puzzle cannot hold, or anything fails to match.
     fn new(puzzle: &CompiledPuzzle, h_moves: &[Loop], chain: StabiliserChain) -> Option<Self> {
         let jam = puzzle.jamming.as_ref()?;
         if !jam.bandages.is_empty() {
@@ -1177,11 +1673,10 @@ impl HomeGroup {
             bandages: Vec::new(),
         };
         let h = compile(&definition).ok()?;
-        if h.stickers.len() != puzzle.stickers.len()
-            || h.axes
-                .iter()
-                .zip(&puzzle.axes)
-                .any(|(a, b)| a.cuts != b.cuts)
+        if h.axes
+            .iter()
+            .zip(&puzzle.axes)
+            .any(|(a, b)| a.cuts != b.cuts)
         {
             return None;
         }
@@ -1195,29 +1690,48 @@ impl HomeGroup {
         let sticker: Vec<u32> = puzzle
             .stickers
             .iter()
-            .map(|s| index.get(&at(s.centroid, s.normal)).copied())
-            .collect::<Option<_>>()?;
-        let mut back = vec![0u32; sticker.len()];
-        for (j, &i) in sticker.iter().enumerate() {
+            .map(|s| {
+                index
+                    .get(&at(s.centroid, s.normal))
+                    .copied()
+                    .unwrap_or(NONE)
+            })
+            .collect();
+        // Every sticker of H must be one of the jamming puzzle's.
+        let mut back = vec![NONE; h.stickers.len()];
+        for (j, &i) in sticker.iter().enumerate().filter(|&(_, &i)| i != NONE) {
             back[i as usize] = j as u32;
         }
-        let group = Self {
+        if back.contains(&NONE) {
+            return None;
+        }
+        // Each layer move of H must be the jamming puzzle's turn of that layer, sticker for
+        // sticker both have: the oracle that the two puzzles are one.
+        let mut layer_perms = Vec::with_capacity(h.moves.len());
+        for m in &h.moves {
+            let turn = Turn {
+                axis: m.axis,
+                layers: m.layer..=m.layer,
+                amount: step[m.axis],
+            };
+            let jam_move = h_moves.iter().find(|l| l.turns[0] == turn)?;
+            let agrees = sticker.iter().enumerate().all(|(s, &i)| {
+                i == NONE
+                    || back[m.stickers.images()[i as usize] as usize] == u32::from(jam_move.perm[s])
+            });
+            if !agrees {
+                return None;
+            }
+            layer_perms.push(jam_move.perm.clone());
+        }
+        Some(Self {
             puzzle: h,
             sticker,
-            back,
+            layer_perms,
             step,
             solvers: Solvers::new(),
             chain,
-        };
-        // Each layer move of H must be the jamming puzzle's turn of that layer, sticker for
-        // sticker: the oracle that the two puzzles are one.
-        for l in group.layer_loops() {
-            let jam_move = h_moves.iter().find(|m| m.turns == l.turns)?;
-            if jam_move.perm != l.perm {
-                return None;
-            }
-        }
-        Some(group)
+        })
     }
 
     /// H's layer moves (one step each) as loops of the jamming puzzle.
@@ -1225,31 +1739,31 @@ impl HomeGroup {
         self.puzzle
             .moves
             .iter()
-            .map(|m| Loop {
+            .zip(&self.layer_perms)
+            .map(|(m, perm)| Loop {
                 turns: vec![Turn {
                     axis: m.axis,
                     layers: m.layer..=m.layer,
                     amount: self.step[m.axis],
                 }],
-                perm: (0..self.sticker.len())
-                    .map(|s| {
-                        let image = m.stickers.images()[self.sticker[s] as usize];
-                        self.back[image as usize] as u16
-                    })
-                    .collect(),
+                perm: perm.clone(),
             })
             .collect()
     }
 
     /// The colouring `perm` (on the jamming puzzle's stickers) as a state of H: per orbit, the
     /// piece at each position and how it is turned. One-sticker pieces get no spin, which no
-    /// solver looks at where spins do not show.
+    /// solver looks at where spins do not show. Stickers H does not have are left out: they ride
+    /// on one it has.
     fn state(&self, perm: &[u16]) -> State {
         let h = &self.puzzle;
         // Which home sticker is at each home place, in H's numbering.
-        let mut at = vec![0u32; perm.len()];
+        let mut at: Vec<u32> = (0..h.stickers.len() as u32).collect();
         for (s, &p) in perm.iter().enumerate() {
-            at[self.sticker[p as usize] as usize] = self.sticker[s];
+            let (place, sticker) = (self.sticker[p as usize], self.sticker[s]);
+            if place != NONE && sticker != NONE {
+                at[place as usize] = sticker;
+            }
         }
         State {
             orbits: h

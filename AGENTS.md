@@ -27,8 +27,11 @@ jamming definition, with the owner's 3×3×3 solved optimally from a complete di
 the cuboid solver (`solve/shapes.rs`, the same day): the shape restored by a search over shapes,
 then the colours by the group solvers on the shape-keeping turns compiled as an ordinary puzzle,
 after a product of loops, with word tables over a stabiliser chain (`solve/words.rs`) where those
-cannot finish. What is left of M3 is **true N×N reduction**. What is left of M4 is phase 1 for the
-cuboids with two sides two apart and of one parity (4×4×6, 3×5×7, …) and the 3×3×9s, building any
+cannot finish; then (2026-11-10) phase 1 by the *free turns* (`solve/free.rs`): the turns nothing
+ever blocks form a group (a 4×4×6's are a 4×4×4's, a 3×3×9's a 3×3×3's), so restoring the shape is
+an ordinary group puzzle, which solved the 4×4×6, the 3×3×9s and every cuboid size but one. What
+is left of M3 is **true N×N reduction**. What is left of M4 is the shapes the free turns do not
+reach (a 2×4×6's two kinds of states, a 3×5×7's cap turned by a quarter), the 9×10×10, building any
 cube-shaped cuboid in the app, more bandaged cubes and the even Megaminx sizes
 (Kilominx, Master Kilominx), which need axes other than face axes; see
 [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
@@ -53,6 +56,9 @@ Each toolchain's folder README has its commands: [engine/](engine/README.md),
   cube (`core/tests/cuboids.rs`).
 - **Every solver's answer is checked by look** (`solve/mod.rs`) before it is returned. A new
   solver plugs in behind that check and falls back to the commutator solver, never around it.
+- **A turn of a jamming puzzle is free only by measurement** (`solve/free.rs`): no solver may
+  assume one is. Whatever is built on the free turns is made on the real puzzle with the full
+  rules and compared with what was expected, and gives way to the search where it does not hold.
 
 ## Conventions
 
