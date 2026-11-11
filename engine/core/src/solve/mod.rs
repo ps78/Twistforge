@@ -10,10 +10,14 @@
 //! - [`twophase`]: Kociemba's two-phase algorithm for the 3×3×3: about twenty moves.
 //! - [`poses`]: optimal solutions for small jamming puzzles (the bandaged cubes, the 2×2×3), from
 //!   a complete distance table over their states, which are no group.
-//! - [`shapes`]: jamming puzzles too big for that (the cuboids): the shape restored by search,
-//!   then the colours solved in the group of turn sequences that keep the shape, by the solvers
-//!   above on the shape-keeping turns where they can, and otherwise by [`words`], word tables
-//!   over a stabiliser chain, which work for any group.
+//! - [`shapes`]: jamming puzzles too big for that (the cuboids): the shape restored, then the
+//!   colours solved in the group of turn sequences that keep the shape, by the solvers above on
+//!   the shape-keeping turns where they can, and otherwise by [`words`], word tables over a
+//!   stabiliser chain, which work for any group.
+//! - [`free`]: how the shape is restored on the bigger ones. The turns nothing ever blocks form
+//!   a group; they are compiled as an ordinary puzzle (a 4×4×6's are a 4×4×4's), the scrambled
+//!   shape is read as one of its states, and the solvers above solve it by look. Where they do
+//!   not reach the shape, [`shapes`] searches.
 //!
 //! Big cubes are solved in stages: the commutator library's parity stage first, then the cube's
 //! corners (and, on odd cubes, its middle edges) by the 2×2×2 table or two-phase, using outer
@@ -27,6 +31,7 @@
 
 pub mod commutator;
 pub mod coord;
+pub mod free;
 pub mod moves;
 pub mod poses;
 pub mod shapes;
@@ -50,7 +55,7 @@ use table::{DistanceTable, TableOrbit};
 
 use crate::jam::PoseState;
 use poses::{MAX_POSE_STATES, PoseTable};
-use shapes::{ShapeSolver, merge_turns};
+use shapes::ShapeSolver;
 use twophase::{CubeParts, TwoPhase};
 
 /// The solvers a request may ask for.
@@ -340,9 +345,7 @@ impl Solvers {
             (turns, table.optimal)
         } else {
             let shapes = self.shape_solver(puzzle, on_progress)?;
-            let (mut turns, home) = shapes.restore(puzzle, state, on_progress)?;
-            turns.extend(shapes.solve_colours(puzzle, &home, on_progress)?);
-            (merge_turns(puzzle, turns), false)
+            (shapes.solve(puzzle, state, on_progress)?, false)
         };
         let mut check = state.clone();
         for turn in &turns {

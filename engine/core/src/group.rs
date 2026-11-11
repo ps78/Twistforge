@@ -210,6 +210,111 @@ impl StabiliserChain {
             .map(|(g, _)| g.as_slice())
     }
 
+    /// An element of the group that sends every point `p` to an image `allowed(p, image)`
+    /// accepts, or `None` if the search gives up.
+    ///
+    /// This is how a group element is read off a *look*: `allowed` says which places show what
+    /// the piece at `p` shows, and the element found is one arrangement of the pieces, among
+    /// those that look alike, that the group really holds (a guess made piece by piece would
+    /// often have the wrong parity). The search goes down the chain and, at every level, gives
+    /// the base point an image from the points of that level's orbit that `allowed` accepts,
+    /// given the images chosen so far, in random order. Every point is a base point, so an
+    /// element that comes out satisfies `allowed` everywhere. A level with no acceptable image
+    /// sends the search back to the last level that had another choice (an earlier choice among
+    /// alike pieces fixed a parity the rest cannot meet). After `backtracks` such steps it starts
+    /// again with other random orders, `tries` times in all. A base that lists the points with
+    /// the fewest acceptable images first keeps the steps back few.
+    pub fn element_where(
+        &self,
+        allowed: &dyn Fn(u16, u16) -> bool,
+        rng: &mut Rng,
+        tries: usize,
+        backtracks: usize,
+    ) -> Option<Perm> {
+        /// A level where the search chose, and what it has left to choose there.
+        struct Choice {
+            level: usize,
+            candidates: Vec<u16>,
+            next: usize,
+            /// The transversal elements chosen before this level, the latest applied first.
+            before: Perm,
+        }
+        // `before` with the level's base point sent to orbit point `p`.
+        let with = |level: &Level, before: &[u16], p: u16| -> Perm {
+            if p == level.base_point {
+                before.to_vec()
+            } else {
+                let back = level.back[p as usize].as_deref().expect("on the orbit");
+                then(&inverse(back), before)
+            }
+        };
+        'attempt: for _ in 0..tries {
+            let mut so_far: Perm = (0..self.degree as u16).collect();
+            let mut choices: Vec<Choice> = Vec::new();
+            let mut steps_back = 0;
+            let mut at = 0;
+            loop {
+                let mut stuck = false;
+                while at < self.levels.len() {
+                    let level = &self.levels[at];
+                    let b = level.base_point;
+                    if level.orbit.len() == 1 {
+                        if !allowed(b, so_far[b as usize]) {
+                            stuck = true;
+                            break;
+                        }
+                        at += 1;
+                        continue;
+                    }
+                    let mut candidates: Vec<u16> = level
+                        .orbit
+                        .iter()
+                        .copied()
+                        .filter(|&p| allowed(b, so_far[p as usize]))
+                        .collect();
+                    if candidates.is_empty() {
+                        stuck = true;
+                        break;
+                    }
+                    for i in (1..candidates.len()).rev() {
+                        candidates.swap(i, rng.below(i + 1));
+                    }
+                    let chosen = with(level, &so_far, candidates[0]);
+                    choices.push(Choice {
+                        level: at,
+                        candidates,
+                        next: 1,
+                        before: std::mem::replace(&mut so_far, chosen),
+                    });
+                    at += 1;
+                }
+                if !stuck {
+                    return Some(so_far);
+                }
+                // Back to the last level with a choice left.
+                loop {
+                    let Some(choice) = choices.last_mut() else {
+                        continue 'attempt;
+                    };
+                    if choice.next == choice.candidates.len() {
+                        choices.pop();
+                        continue;
+                    }
+                    steps_back += 1;
+                    if steps_back > backtracks {
+                        continue 'attempt;
+                    }
+                    let level = &self.levels[choice.level];
+                    so_far = with(level, &choice.before, choice.candidates[choice.next]);
+                    choice.next += 1;
+                    at = choice.level + 1;
+                    break;
+                }
+            }
+        }
+        None
+    }
+
     /// Sifts `h` down the chain. Returns the residue and, if sifting stopped early, the level
     /// whose orbit lacks the image of its base point.
     fn sift(&self, mut h: Perm) -> (Perm, Option<usize>) {
@@ -376,6 +481,61 @@ mod tests {
             assert_eq!((g[0], g[1]), (0, 1));
         }
         assert!(c.stabiliser_generators(2).count() > 0);
+    }
+
+    #[test]
+    fn an_element_is_read_off_a_look() {
+        // Points 0, 1, 2 are red, the rest blue, and places 4, 5, 6 show red: any element that
+        // puts the red points there will do, and the even permutations hold one.
+        let three: Perm = vec![1, 2, 0, 3, 4, 5, 6];
+        let c = chain(7, &[three, cycle(7)]);
+        let shown = [false, false, false, false, true, true, true];
+        let allowed = |from: u16, to: u16| (from < 3) == shown[to as usize];
+        let found = c
+            .element_where(&allowed, &mut Rng::new(1), 4, 100)
+            .expect("the group holds such an element");
+        assert!(c.contains(&found));
+        assert!((0..7).all(|p| allowed(p, found[p as usize])));
+    }
+
+    #[test]
+    fn alike_points_take_up_the_parity_the_rest_leaves() {
+        // Points 0 and 1 must change places, which alone is odd; the other five are alike, so
+        // two of them can change places too. Whatever is chosen first, the search ends on an
+        // even permutation.
+        let three: Perm = vec![1, 2, 0, 3, 4, 5, 6];
+        let c = chain(7, &[three, cycle(7)]);
+        let allowed = |from: u16, to: u16| match from {
+            0 => to == 1,
+            1 => to == 0,
+            _ => to > 1,
+        };
+        for seed in 0..20 {
+            let found = c
+                .element_where(&allowed, &mut Rng::new(seed), 1, 1_000)
+                .expect("an even permutation swaps 0 and 1 and two more");
+            assert!(c.contains(&found), "seed {seed}");
+            assert_eq!((found[0], found[1]), (1, 0));
+        }
+    }
+
+    #[test]
+    fn a_look_the_group_does_not_hold_is_not_read() {
+        // Every point told where to go, and that is one swap: odd, so not among the even
+        // permutations, though the symmetric group has it.
+        let swap = swap01(7);
+        let allowed = |from: u16, to: u16| swap[from as usize] == to;
+        let three: Perm = vec![1, 2, 0, 3, 4, 5, 6];
+        let even = chain(7, &[three, cycle(7)]);
+        assert_eq!(
+            even.element_where(&allowed, &mut Rng::new(3), 8, 1_000),
+            None
+        );
+        let all = chain(7, &[swap01(7), cycle(7)]);
+        assert_eq!(
+            all.element_where(&allowed, &mut Rng::new(3), 8, 1_000),
+            Some(swap)
+        );
     }
 
     #[test]

@@ -5,6 +5,10 @@
 //! and for the 2×2×3 it also counted every state outright. The shape solver must find the same
 //! groups. Beyond that, every solution must solve: each is replayed here move by move with the
 //! full rules and must end looking solved, apart from the check the solver makes itself.
+//!
+//! The free turns ([`twistforge_core::solve::free`]) have an oracle of their own: where they are
+//! the turns of a cube, their group must have the order of that cube with every centre told
+//! apart, times its 24 orientations.
 
 use std::ops::ControlFlow;
 
@@ -13,6 +17,7 @@ use twistforge_core::cuboid::{CubeShaped, cube_shaped, cuboid};
 use twistforge_core::jam::{self, PoseState};
 use twistforge_core::notation::Turn;
 use twistforge_core::protocol::{JobEvent, run_job_json};
+use twistforge_core::rng::Rng;
 use twistforge_core::solve::shapes::{ShapeSolver, merge_turns};
 use twistforge_core::solve::{Method, Solution, Solvers};
 
@@ -161,6 +166,176 @@ fn the_cube_shaped_three_by_three_by_five_is_solved() {
 #[ignore = "searches thousands of shapes: run in release"]
 fn a_two_by_four_by_six_is_solved() {
     solve_scrambles(&shifting(2, 4, 6), 0..4);
+}
+
+/// The layers and order of each axis of a puzzle's free turns, and the order of their group.
+fn free_turns(p: &CompiledPuzzle) -> (Vec<(usize, u32)>, String) {
+    let s = ShapeSolver::build(p, &mut keep_going).unwrap();
+    let free = s
+        .free_group()
+        .unwrap_or_else(|| panic!("{}: the free turns make a puzzle", p.name));
+    let axes = free
+        .puzzle
+        .axes
+        .iter()
+        .map(|a| (a.layer_count(), a.order))
+        .collect();
+    (axes, free.order().to_string())
+}
+
+#[test]
+#[ignore = "samples scrambles of a hundred pieces: run in release"]
+fn the_free_turns_of_a_four_by_four_by_six_are_a_four_by_four_by_fours() {
+    // Each cap turns with the layer under it, so the long axis has four free layers too. The
+    // order is the 4×4×4's with every centre told apart, times 24.
+    let (axes, order) = free_turns(&shifting(4, 4, 6));
+    assert_eq!(axes, [(4, 4), (4, 4), (4, 4)]);
+    assert_eq!(
+        order,
+        "16972688908618238933770849245964147960401887232000000000"
+    );
+}
+
+#[test]
+#[ignore = "samples scrambles: run in release"]
+fn the_free_turns_of_the_three_by_three_by_nines_are_a_three_by_three_by_threes() {
+    // The thin layers turn freely only a third of the cube at a time. The order is the
+    // 3×3×3's with every centre's spin told apart, times 24.
+    for model in [
+        CubeShaped::ThreeByThreeByNine,
+        CubeShaped::ThreeByThreeByNineII,
+        CubeShaped::ThreeByThreeByFive,
+    ] {
+        let (axes, order) = free_turns(&compile(&cube_shaped(model)).unwrap());
+        assert_eq!(axes, [(3, 4), (3, 4), (3, 4)], "{model:?}");
+        assert_eq!(order, "2125922464947725402112000", "{model:?}");
+    }
+}
+
+#[test]
+#[ignore = "samples scrambles: run in release"]
+fn free_turns_keep_to_halves_where_quarters_would_jam() {
+    // A 3×5×7 shifts shape by quarter turns of its 5×7 sides alone; a 3×4×5 by those of its
+    // 3×5 sides, the only layers whose sides are of one parity.
+    assert_eq!(free_turns(&shifting(3, 5, 7)).0, [(3, 4), (5, 2), (5, 2)]);
+    assert_eq!(free_turns(&shifting(3, 4, 5)).0, [(3, 2), (4, 4), (3, 2)]);
+}
+
+#[test]
+#[ignore = "builds the free turns' solvers: run in release"]
+fn the_cuboids_the_search_could_not_bring_home_are_solved() {
+    // Sides two apart and of one parity, which shift shape freely: the owner's 4×4×6, a
+    // 5×5×7, one with three different sides, and two with a side of the other parity.
+    for ((x, y, z), longest) in [
+        ((4, 4, 6), 900),
+        ((5, 5, 7), 1_400),
+        ((3, 5, 7), 700),
+        ((3, 4, 5), 400),
+        ((4, 5, 6), 1_400),
+    ] {
+        let p = shifting(x, y, z);
+        for solution in solve_scrambles(&p, 0..4) {
+            assert_eq!(solution.method, Method::Shape, "{}", p.name);
+            assert!(
+                solution.turns.len() <= longest,
+                "{}: {} turns",
+                p.name,
+                solution.turns.len()
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "builds the free turns' solvers: run in release"]
+fn the_cube_shaped_three_by_three_by_nines_are_solved() {
+    for model in [
+        CubeShaped::ThreeByThreeByNine,
+        CubeShaped::ThreeByThreeByNineII,
+    ] {
+        let p = compile(&cube_shaped(model)).unwrap();
+        for solution in solve_scrambles(&p, 0..4) {
+            assert!(
+                solution.turns.len() <= 900,
+                "{}: {} turns",
+                p.name,
+                solution.turns.len()
+            );
+        }
+    }
+}
+
+/// The state `steps` random turns reach: any block of layers by any amount, each drawn until
+/// one is possible. Unlike a scramble, such a walk turns caps and inner layers on their own.
+fn walked(p: &CompiledPuzzle, seed: u64, steps: usize) -> PoseState {
+    let mut rng = Rng::new(seed);
+    let mut state = PoseState::solved(p);
+    for _ in 0..steps {
+        loop {
+            let axis = rng.below(p.axes.len());
+            let last = p.axes[axis].layer_count() - 1;
+            let low = rng.below(last + 1);
+            let high = low + rng.below(last + 1 - low);
+            if low == 0 && high == last {
+                continue;
+            }
+            let turn = Turn {
+                axis,
+                layers: low..=high,
+                amount: 1 + rng.below(p.axes[axis].order as usize - 1) as u32,
+            };
+            if state.turn(p, &turn).is_ok() {
+                break;
+            }
+        }
+    }
+    state
+}
+
+#[test]
+#[ignore = "builds the free turns' solvers: run in release"]
+fn caps_turned_apart_from_what_they_sit_on_are_solved() {
+    // A scramble seldom turns a cap alone, and then the whole puzzle comes home with the free
+    // turns. Walks of any possible turns do turn them: the inside comes home piece for piece,
+    // and the caps are what the colours have left. (Not every such walk is solved yet: a
+    // 3×5×7's cap, emptied in part, can turn by a quarter onto cubes it does not belong on, a
+    // shape the free turns do not bring home. Walk 9 of that size does it; these do not.)
+    for (x, y, z) in [(4, 4, 6), (3, 3, 5), (5, 5, 7), (3, 5, 7)] {
+        let p = shifting(x, y, z);
+        let solvers = Solvers::new();
+        for seed in 0..6 {
+            let state = walked(&p, seed, 40);
+            let solution = solvers
+                .solve_poses(&p, &state, Method::Auto, &mut keep_going)
+                .unwrap_or_else(|e| panic!("{} walk {seed}: {e:?}", p.name));
+            assert_solves(&p, &state, &solution.turns);
+        }
+    }
+}
+
+#[test]
+#[ignore = "builds the free turns' solvers: run in release"]
+fn a_shape_one_turn_from_home_is_solved_in_one_turn() {
+    // Near home the way down the table is tried beside the free turns, and the shorter kept;
+    // and of the two quarter turns that bring the shape home, the table takes the one that
+    // leaves the colours solved.
+    let p = shifting(4, 4, 6);
+    let mut state = PoseState::solved(&p);
+    state
+        .turn(
+            &p,
+            &Turn {
+                axis: 0,
+                layers: 0..=0,
+                amount: 1,
+            },
+        )
+        .unwrap();
+    let solution = Solvers::new()
+        .solve_poses(&p, &state, Method::Auto, &mut keep_going)
+        .unwrap();
+    assert_solves(&p, &state, &solution.turns);
+    assert_eq!(solution.turns.len(), 1);
 }
 
 #[test]

@@ -680,8 +680,12 @@ impl Search<'_> {
         for depth in h..=room {
             if self.phase2(corner, edge, slice, depth, NONE) {
                 let mut best = self.path1.clone();
-                let merges =
-                    last != NONE && tp.face[self.path2[0] as usize] == tp.face[last as usize];
+                // Phase 2 has nothing to add where phase 1 already ends solved.
+                let merges = last != NONE
+                    && self
+                        .path2
+                        .first()
+                        .is_some_and(|&first| tp.face[first as usize] == tp.face[last as usize]);
                 if merges {
                     // A quarter turn and a half turn of one face: never nothing.
                     let first = self.path2.remove(0) as usize;

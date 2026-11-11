@@ -74,6 +74,14 @@ seeded scrambles solved; see
 cargo run --release -p twistforge-core --example solve_cuboids -- 2 2 4 3 3 5 n5
 ```
 
+The spike that measured the free turns (which turns a jamming puzzle never refuses, and where
+every other turn leads; see
+[docs/m4-plan.md](../docs/m4-plan.md#seventh-slice-the-free-turns-2026-11-10)):
+
+```bash
+cargo run --release -p twistforge-core --example free_turns -- 4 4 6 3 5 7 n9ii
+```
+
 ## What is in `core/`
 
 Read [docs/m1-plan.md](../docs/m1-plan.md) for how the pieces fit together,
@@ -97,7 +105,8 @@ bandaged cubes.
 | `solve/commutator.rs` | The generic solver: pure 3-cycles as commutators (a second search, with both halves conjugated, for orbits the first leaves empty), closed under conjugation; the parity stage, which also places orbits carried by the frame, and says at once when a rigid orbit is too big to search (`OutOfReach`); orbit by orbit; pieces a move twists alone, last. |
 | `solve/commutator/relative.rs` | For orbits with no pure 3-cycle and too big to place by search (the icosahedra's): 3-cycles pure only relative to the orbits solved before them, from commutators of turns and of powers that vanish on those orbits, and the order to solve them in; twist pairs for orbits carried by the frame whose twist shows. |
 | `solve/poses.rs` | Optimal solving of small jamming puzzles (the bandaged cubes, the 2×2×3) from a complete distance table over their states, by look and up to a turn of the whole puzzle, which turns are possible worked out once per shape; refused past 3 million states. `Model`, what both jamming solvers share: moves, frame symmetries, placements, shapes, which moves are allowed. |
-| `solve/shapes.rs` | The cuboid solver (`Method::Shape`): the shape restored first (a table of the shapes round home, and a descent led by how far each piece is from a home placement, with commutators of two moves and random restarts out of dead ends), then the colours: the shape-keeping turns compiled as an ordinary puzzle (H) and solved by the group solvers, after a short product of loops (turn sequences that leave the shape and come back) moves the colouring into H. Loops from a breadth-first search round home and from random walks. |
+| `solve/free.rs` | The free turns of a jamming puzzle: the turns nothing ever blocks, found by sampling scrambles, form a group (a 4×4×6's are a 4×4×4's, a 3×3×9's a 3×3×3's). They are compiled as an ordinary puzzle; a scrambled shape is read as one of its states (`StabiliserChain::element_where` in `group.rs`) and solved by the group solvers by look, which brings the shape home and, piece for piece, everything those turns carry rigidly. No dead ends; where the free turns do not reach a shape, `shapes.rs` searches. |
+| `solve/shapes.rs` | The cuboid solver (`Method::Shape`): the shape restored first (a table of the shapes round home; beyond it the free turns of `free.rs` where they are trusted, else a descent led by how far each piece is from a home placement, with commutators of two moves and random restarts out of dead ends), then the colours: the shape-keeping turns compiled as an ordinary puzzle (H) and solved by the group solvers, after a short product of loops (turn sequences that leave the shape and come back) moves the colouring into H. Loops from a breadth-first search round home, as rider loops where there are free turns (a turn that is not free and the free turn to the same shape differ by a loop that moves only what rides, a 4×4×6's caps), and from random walks otherwise. Each colour answer is checked by look before it is taken. |
 | `solve/words.rs` | Minkwitz's word tables over a stabiliser chain: a solver for any group given by generators with move sequences, the fallback where the commutator solver cannot finish (a 2×3×4's half-turn group). |
 | `solve/table.rs` | Optimal solving from a complete distance table (the 2×2×2, an even cube's corners, the Pyraminx's edges and axial pieces). |
 | `solve/twophase.rs` | Kociemba's two-phase, from the engine's own orbits (the 3×3×3, an odd cube's corners and middle edges). |
