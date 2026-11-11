@@ -81,6 +81,29 @@ fn two_phase_is_short() {
 }
 
 #[test]
+fn two_phase_solves_a_cube_its_first_phase_already_solves() {
+    // One quarter turn from solved, the first phase's path is the whole solution and the second
+    // has nothing to add: the two must still be joined.
+    let p = compile(&cube(3).unwrap()).unwrap();
+    let look = Appearance::plain(&p);
+    let solvers = Solvers::new();
+    for moves in ["R", "U'", "F", "R U", "L F' D"] {
+        let mut state = State::solved(&p);
+        notation::apply(&p, &mut state, &notation::parse(&p, moves).unwrap());
+        let solution = solvers
+            .solve(&p, &look, &state, Method::TwoPhase, &mut |_| {
+                ControlFlow::Continue(())
+            })
+            .unwrap_or_else(|e| panic!("{moves}: {e:?}"));
+        assert!(
+            solution.turns.len() <= moves.split(' ').count(),
+            "{moves}: {} turns",
+            solution.turns.len()
+        );
+    }
+}
+
+#[test]
 fn commutators_solve_every_size() {
     for n in 2..=7 {
         run(n, Method::Commutator, 3);
