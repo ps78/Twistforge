@@ -10,7 +10,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { CellFace, CompiledPuzzle, Turn } from "@twistforge/engine";
-import { applyTurn, cloneState, isBlocked, isLayerStuck, layerOf, makeTurn, piecesInLayers, solvedState, type PuzzleState } from "@twistforge/runtime";
+import { applyTurn, cloneState, isBlocked, isLayerStuck, layersOf, makeTurn, piecesInLayers, solvedState, type PuzzleState } from "@twistforge/runtime";
 import { addGrain, type GrainScale } from "./grain";
 import { cellWidth, fusedBridge, merge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
 import {
@@ -22,6 +22,7 @@ import {
   type DragCandidate,
   type Screen,
 } from "./pick";
+import { buildGuides, disposeGuides, faceGuides, type Guide, type NotationMark } from "./guides";
 import { length, type Vec3 } from "./vec";
 
 /** What the page hears from the view. */
@@ -178,6 +179,9 @@ export class PuzzleView {
   private speed = 1;
   private lastStats: ViewStats = { pieces: 0, drawCalls: 0, triangles: 0, renderMs: 0 };
   private renderMs = 0;
+  /** The notation guides shown, and what they were built from (rebuilt when the puzzle changes). */
+  private guides: Guide[] = [];
+  private notation: { marks: NotationMark[]; focus?: string } | null = null;
 
   /** Sets up the renderer, light, ground and controls in `container` and starts the frame loop. */
   constructor(
@@ -326,6 +330,24 @@ export class PuzzleView {
     shadow.updateProjectionMatrix();
     this.light.shadow.normalBias = style.gap;
     this.frameCamera(radius);
+    // Marks name turns of the puzzle they were read for: a new puzzle drops them.
+    this.showNotation(null);
+    this.dirty = true;
+  }
+
+  /**
+   * Shows what moves' names mean: an arc round each one's axis at its layers, turning the way it
+   * turns, labelled with its name. With `focus`, only that one, with its layers as a band. `null`
+   * hides them. The marks come from the engine reading the names, so the notation stays its own.
+   */
+  showNotation(marks: NotationMark[] | null, focus?: string): void {
+    disposeGuides(this.guides);
+    this.guides = [];
+    this.notation = marks && marks.length > 0 ? { marks, focus } : null;
+    if (this.notation && this.puzzle) {
+      this.guides = buildGuides(this.puzzle, this.notation.marks, focus);
+      for (const guide of this.guides) this.scene.add(guide.group);
+    }
     this.dirty = true;
   }
 
@@ -408,6 +430,7 @@ export class PuzzleView {
     this.resize.disconnect();
     this.controls.dispose();
     this.clearMeshes();
+    disposeGuides(this.guides);
     this.body.dispose();
     this.sticker.dispose();
     this.ground.geometry.dispose();
@@ -532,6 +555,7 @@ export class PuzzleView {
     if (this.dirty) {
       this.dirty = false;
       this.followCamera();
+      if (this.guides.length > 0) faceGuides(this.guides, this.guideDirection());
       const started = performance.now();
       this.renderer.render(this.scene, this.camera);
       const info = this.renderer.info.render;
@@ -545,6 +569,12 @@ export class PuzzleView {
       };
     }
   };
+
+  /** Where the guides' arcs face: towards the viewer and a little above, where arcs read best. */
+  private guideDirection(): THREE.Vector3 {
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+    return this.camera.position.clone().normalize().addScaledVector(up, 0.45);
+  }
 
   // --- Drag to turn ---------------------------------------------------------------------------
 
@@ -596,15 +626,15 @@ export class PuzzleView {
     const moved: Screen = [x - drag.start[0], y - drag.start[1]];
     if (!drag.chosen) {
       if (Math.hypot(moved[0], moved[1]) < DRAG_THRESHOLD) return;
-      // -1: the piece lies across a cut of that axis (a jamming puzzle), so no layer of it
-      // can turn the piece.
-      const layer = (axis: number) => layerOf(this.puzzle!, this.state, drag.piece, axis) ?? -1;
-      const candidate = chooseCandidate(dragCandidates(this.puzzle, drag.point, drag.normal, layer, this.project), moved);
+      // The block the touched piece fills: one layer, or on a jamming puzzle every layer a piece
+      // across cuts reaches into (a 3×3×5 cube's thin piece stood upright turns its whole third).
+      const gripped = (axis: number) => layersOf(this.puzzle!, this.state, drag.piece, axis);
+      const candidate = chooseCandidate(dragCandidates(this.puzzle, drag.point, drag.normal, gripped, this.project), moved);
       if (!candidate) return;
-      const layers: [number, number] = [candidate.layer, candidate.layer];
-      // How far the drag will turn is not known yet: only a piece across the layer's cuts stops it
+      const { layers } = candidate;
+      // How far the drag will turn is not known yet: only a piece across the block's cuts stops it
       // now. Whether the turn it ends on leaves pieces hanging is checked on release.
-      if (candidate.layer < 0 || isLayerStuck(this.puzzle, this.state, candidate.axis, layers)) {
+      if (isLayerStuck(this.puzzle, this.state, candidate.axis, layers)) {
         drag.chosen = { candidate, layers, pieces: [], angle: 0, blocked: true };
         this.options.onBlocked?.({ axis: candidate.axis, layers, amount: 1 });
         return;
@@ -643,7 +673,7 @@ export class PuzzleView {
     const order = this.puzzle.axes[candidate.axis]!.order;
     let steps = snapSteps(angle, order);
     const amount = ((steps % order) + order) % order;
-    const turn: Turn = { axis: candidate.axis, layers: [candidate.layer, candidate.layer], amount };
+    const turn: Turn = { axis: candidate.axis, layers: candidate.layers, amount };
     const made = amount === 0 ? null : makeTurn(this.puzzle, this.state, turn);
     const refused = amount !== 0 && !made;
     if (refused) {
@@ -674,11 +704,9 @@ export class PuzzleView {
     const turn = clickTurn(puzzle, puzzle.pieces[drag.piece]!.stickers.length, drag.normal, back);
     if (!turn) return;
     if (puzzle.jamming) {
-      // The face's layer is the one the centre lies in now: a shape-shifted face need not be
-      // the outer layer.
-      const layer = layerOf(puzzle, this.state, drag.piece, turn.axis);
-      if (layer === undefined) return;
-      turn.layers = [layer, layer];
+      // The face's layers are the ones the centre lies in now: a shape-shifted face need not be
+      // the outer layer, and a centre stood across cuts turns every layer it reaches into.
+      turn.layers = layersOf(puzzle, this.state, drag.piece, turn.axis);
       const made = makeTurn(puzzle, this.state, turn);
       if (!made) {
         this.options.onBlocked?.(turn);

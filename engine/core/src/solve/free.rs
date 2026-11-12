@@ -842,9 +842,11 @@ impl FreeGroup {
         None
     }
 
-    /// Turns that bring `state` to the shape `home`, all of them free, and the state they
-    /// reach; or `None` where the free turns do not do it (see the module's notes), which the
-    /// caller takes as a reason to search.
+    /// Turns that bring `state` to the shape `home` of the pieces that show
+    /// ([`Model::visible_shape`]), all of them free, and the state they reach; or `None` where
+    /// the free turns do not do it (see the module's notes), which the caller takes as a reason
+    /// to search. Pieces wholly inside are left as the turns leave them: F has no piece for a
+    /// 3×3×9's core, which a slice turns with it but a thin layer can turn round.
     pub(crate) fn restore(
         &self,
         puzzle: &CompiledPuzzle,
@@ -922,7 +924,7 @@ impl FreeGroup {
         let mut comes_home = |turns: &[Turn]| {
             let mut reached = state.clone();
             (turns.iter().all(|t| reached.turn(puzzle, t).is_ok())
-                && model.shape(&reached.poses, &mut codes) == home)
+                && model.visible_shape(&reached.poses, &mut codes) == home)
                 .then_some(reached)
         };
         // With pieces to bring home themselves: every piece of F by itself, by the group solvers

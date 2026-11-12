@@ -391,6 +391,30 @@ button:disabled {
   color: var(--text);
 }
 
+.guide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.guide .hint {
+  margin: 0;
+}
+
+.guide-moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.guide-moves button {
+  min-width: 2.6em;
+  padding: 4px 8px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.9rem;
+}
+
 .moves {
   margin: 0;
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;

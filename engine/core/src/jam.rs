@@ -54,9 +54,10 @@
 //! whole puzzle is never blocked, and a block turned back is never blocked either, since it holds
 //! the same pieces in the same places.
 //!
-//! "Solved" is still decided by look ([`Jamming::looks_solved`]): every piece where some
-//! piece that looks the same was at home, with the same stickers facing the same way, all of it
-//! up to one rotation of the whole puzzle.
+//! "Solved" is still decided by look ([`Jamming::looks_solved`]): every piece that shows where
+//! some piece that looks the same was at home, with the same stickers facing the same way, all
+//! of it up to one rotation of the whole puzzle. Pieces wholly inside are never seen, and count
+//! for nothing.
 
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -645,6 +646,50 @@ impl Jamming {
         None
     }
 
+    /// The pairs of pieces that touch face to face at home, both with stickers and not fused
+    /// together, each once (lower id first): what a scramble has to break apart. Two pieces
+    /// keep their home arrangement exactly while their poses are equal, since every turn is a
+    /// rotation about the centre, so a pair with equal poses after a scramble was never pulled
+    /// apart (or came back together). Empty for a puzzle without a grid.
+    pub fn bonds(&self) -> Vec<(usize, usize)> {
+        let Some(grid) = &self.grid else {
+            return Vec::new();
+        };
+        let [sx, sy, sz] = grid.size;
+        let cells = self.fill(grid, &vec![0; self.centres.len()]);
+        let at = |x: usize, y: usize, z: usize| cells[(x * sy + y) * sz + z];
+        let fused = |a: usize, b: usize| {
+            self.bandages
+                .iter()
+                .any(|g| g.contains(&a) && g.contains(&b))
+        };
+        let mut bonds = Vec::new();
+        for x in 0..sx {
+            for y in 0..sy {
+                for z in 0..sz {
+                    let here = at(x, y, z);
+                    let next = [
+                        (x + 1 < sx).then(|| at(x + 1, y, z)),
+                        (y + 1 < sy).then(|| at(x, y + 1, z)),
+                        (z + 1 < sz).then(|| at(x, y, z + 1)),
+                    ];
+                    for there in next.into_iter().flatten() {
+                        if here == EMPTY || there == EMPTY || here == there {
+                            continue;
+                        }
+                        let (a, b) = (here.min(there) as usize, here.max(there) as usize);
+                        if !self.looks[a].is_empty() && !self.looks[b].is_empty() && !fused(a, b) {
+                            bonds.push((a, b));
+                        }
+                    }
+                }
+            }
+        }
+        bonds.sort_unstable();
+        bonds.dedup();
+        bonds
+    }
+
     /// Whether every piece, in these poses, is joined to every other through pieces that touch
     /// face to face: whether the puzzle is still one thing. Each piece is laid on the grid, and
     /// neighbouring cells of different pieces join them.
@@ -725,12 +770,19 @@ impl Jamming {
     }
 
     /// Whether the pieces in these poses look like the solved puzzle, turned as a whole in some
-    /// way: each piece where a piece that looks like it was at home, reaching as far along each
-    /// axis, with the same colours facing the same ways.
+    /// way: each piece with a sticker where a piece that looks like it was at home, reaching as
+    /// far along each axis, with the same colours facing the same ways. Pieces without one are
+    /// left out: no one sees them.
     pub fn looks_solved(&self, poses: &[u8]) -> bool {
         'whole: for whole in 0..self.poses.len() {
             let back = self.inverse[whole] as usize;
             for (piece, &pose) in poses.iter().enumerate() {
+                // A piece wholly inside, with no sticker, is never seen: a 3×3×9's core may lie
+                // across the thin layers once a slice has turned it, and the puzzle still
+                // looks solved. The pieces that show fill the solid round it as at home.
+                if self.looks[piece].is_empty() {
+                    continue;
+                }
                 let at = apply(&self.poses[pose as usize], self.centres[piece]);
                 let Some(&there) = self.home.get(&key(apply(&self.poses[back], at))) else {
                     continue 'whole;
@@ -949,6 +1001,78 @@ fn scramble_blocks(puzzle: &CompiledPuzzle, n: usize) -> Vec<RangeInclusive<usiz
     blocks
 }
 
+/// The blocks the search for unbroken bonds may turn on an axis of `n` layers: the scramble's
+/// own, and every single layer too. A middle slice is often the only way to carry pieces where
+/// other layers can split them: a 3×3×9 II's top centre reaches the thin middle layers only by
+/// a quarter turn of the slice through it, which no block from an end makes.
+fn search_blocks(puzzle: &CompiledPuzzle, n: usize) -> Vec<RangeInclusive<usize>> {
+    let mut blocks = scramble_blocks(puzzle, n);
+    if n > 1 {
+        for layer in 0..n {
+            if !blocks.contains(&(layer..=layer)) {
+                blocks.push(layer..=layer);
+            }
+        }
+    }
+    blocks
+}
+
+/// Per axis and scramble block (in order), whether some amount of it can turn now, judged by
+/// what lies across its cuts and fused groups alone ([`PoseState::turn_pieces`]). What a
+/// scramble keeps open while it mixes: once a turn closes a block, the pieces it would have mixed
+/// wait. The scramble's blocks are enough to tell: from either end, every cut bounds one.
+fn open_blocks(puzzle: &CompiledPuzzle, state: &PoseState) -> Vec<bool> {
+    block_list(puzzle, false)
+        .iter()
+        .map(|(axis, layers)| is_open(puzzle, state, *axis, layers))
+        .collect()
+}
+
+/// Every block of every axis: the search blocks ([`search_blocks`]) with `search`, else the
+/// scramble's own ([`scramble_blocks`]), which is what [`open_blocks`] lists.
+fn block_list(puzzle: &CompiledPuzzle, search: bool) -> Vec<(usize, RangeInclusive<usize>)> {
+    puzzle
+        .axes
+        .iter()
+        .enumerate()
+        .flat_map(|(axis, info)| {
+            let n = info.layer_count();
+            let blocks = if search {
+                search_blocks(puzzle, n)
+            } else {
+                scramble_blocks(puzzle, n)
+            };
+            blocks.into_iter().map(move |layers| (axis, layers))
+        })
+        .collect()
+}
+
+/// Whether some amount of the block can turn in `state` ([`open_blocks`]).
+fn is_open(
+    puzzle: &CompiledPuzzle,
+    state: &PoseState,
+    axis: usize,
+    layers: &RangeInclusive<usize>,
+) -> bool {
+    (1..puzzle.axes[axis].order).any(|amount| {
+        let probe = Turn {
+            axis,
+            layers: layers.clone(),
+            amount,
+        };
+        state.turn_pieces(puzzle, &probe).is_ok()
+    })
+}
+
+/// Whether every block `open` before is still open in `after`: [`open_blocks`] compared, but
+/// stopping at the first block closed, and never probing one that was closed already.
+fn keeps_open(puzzle: &CompiledPuzzle, open: &[bool], after: &PoseState) -> bool {
+    block_list(puzzle, false)
+        .iter()
+        .zip(open)
+        .all(|((axis, layers), &was)| !was || is_open(puzzle, after, *axis, layers))
+}
+
 /// Whether, after `turn`, every other axis still has a block a scramble could turn. A quarter turn
 /// of a layer whose sides differ in parity fails this: it locks the other axes until its own axis
 /// brings it back in line, so a scramble that made it would only shuffle that axis for a while.
@@ -972,7 +1096,8 @@ fn leaves_open(puzzle: &CompiledPuzzle, next: &PoseState, turn: &Turn) -> bool {
 /// none. Preferred: on any axis but `previous`'s, leaving every other axis free to turn. Else any
 /// possible turn on those axes; else, when a layer out of line blocks them all, another block of
 /// `previous`'s axis. Turns in `avoid`, found to lead only into dead ends from here, are never
-/// drawn (the same block by another amount still may be).
+/// drawn (the same block by another amount still may be). With `keep`, the blocks open now
+/// ([`open_blocks`]), only turns that close none of them are drawn at all.
 ///
 /// Candidates that nothing lies across are drawn at random and only then checked in full (holding
 /// together is the dearest test); one that fails is dropped and another drawn. That is still an
@@ -982,6 +1107,7 @@ fn draw(
     state: &PoseState,
     previous: Option<&Turn>,
     avoid: &[Turn],
+    keep: Option<&[bool]>,
     rng: &mut Rng,
 ) -> Option<Turn> {
     for same_axis in [false, true] {
@@ -1016,6 +1142,9 @@ fn draw(
             if next.turn(puzzle, &turn).is_err() {
                 continue;
             }
+            if keep.is_some_and(|open| !keeps_open(puzzle, open, &next)) {
+                continue;
+            }
             if leaves_open(puzzle, &next, &turn) {
                 return Some(turn);
             }
@@ -1028,62 +1157,379 @@ fn draw(
     None
 }
 
+/// The best runs found by the search for unbroken bonds ([`Walk::break_bonds`]), each with its
+/// rate (bonds broken per move) and where it ends: those of the highest rate among the runs that
+/// close none of the blocks `open` now, and `true`; or, when every run closes one, those of the
+/// highest rate overall, and `false`. Looked through from the highest rate down, since telling
+/// what stays open is the dearer test.
+fn best_runs(
+    puzzle: &CompiledPuzzle,
+    open: &[bool],
+    found: &mut [(usize, Vec<Turn>, PoseState)],
+) -> (Vec<Vec<Turn>>, bool) {
+    found.sort_by_key(|a| std::cmp::Reverse(a.0));
+    for group in found.chunk_by(|a, b| a.0 == b.0) {
+        let kept: Vec<Vec<Turn>> = group
+            .iter()
+            .filter(|(_, _, end)| keeps_open(puzzle, open, end))
+            .map(|(_, run, _)| run.clone())
+            .collect();
+        if !kept.is_empty() {
+            return (kept, true);
+        }
+    }
+    let top = found
+        .chunk_by(|a, b| a.0 == b.0)
+        .next()
+        .map(|group| group.iter().map(|(_, run, _)| run.clone()).collect())
+        .unwrap_or_default();
+    (top, false)
+}
+
 /// How often a scramble may take a move back to leave a dead end (see [`scramble`]).
 pub const MAX_BACKTRACKS: u32 = 200;
 
-/// A random scramble of `length` moves, every one of them possible where it is made.
+/// What the rate of a run in the search for unbroken bonds ([`Walk::break_bonds`]) is scaled by,
+/// so that bonds broken per move compare exactly for runs of one, two and three turns.
+const RATE_SCALE: usize = 6;
+
+/// How many mixing moves the search for unbroken bonds may add to get pieces in reach of a
+/// split when no run of its own breaks a bond ([`Walk::break_bonds`]).
+const MAX_STIRS: u32 = 3;
+
+/// A scramble on its way: the state reached, the moves made, and what backing out of dead ends
+/// needs.
+struct Walk<'a> {
+    /// The puzzle being scrambled.
+    puzzle: &'a CompiledPuzzle,
+    /// Where the moves so far have taken it.
+    state: PoseState,
+    /// The moves so far, named.
+    moves: Vec<Move>,
+    /// The same moves as turns.
+    turns: Vec<Turn>,
+    /// Per state on the way (solved first), the turns found to lead only into dead ends from it.
+    dead: Vec<Vec<Turn>>,
+    /// How often a move has been taken back so far.
+    backtracks: u32,
+    /// The scramble's random numbers.
+    rng: Rng,
+}
+
+impl<'a> Walk<'a> {
+    /// A walk from solved.
+    fn new(puzzle: &'a CompiledPuzzle, seed: u64) -> Self {
+        Self {
+            puzzle,
+            state: PoseState::solved(puzzle),
+            moves: Vec::new(),
+            turns: Vec::new(),
+            dead: vec![Vec::new()],
+            backtracks: 0,
+            rng: Rng::new(seed),
+        }
+    }
+
+    /// Makes `turn`, known to be possible, and records it; `false` (and nothing made) if the
+    /// notation has no name for it.
+    fn push(&mut self, turn: Turn) -> bool {
+        let Some(named) = name_turn(self.puzzle, &turn) else {
+            return false;
+        };
+        self.state
+            .turn(self.puzzle, &turn)
+            .expect("only turns that are not blocked are made");
+        self.moves.push(named);
+        self.turns.push(turn);
+        self.dead.push(Vec::new());
+        true
+    }
+
+    /// Adds `count` drawn moves ([`draw`]). With `keep_open`, each move is drawn first among the
+    /// turns that close no block open before it, and only when there is none among all turns.
+    /// When nothing at all can be drawn (a bandaged cube corners itself so, where only the block
+    /// just turned can turn), the last move is taken back and another tried from where it was
+    /// made, up to [`MAX_BACKTRACKS`] times a scramble. That may reach back past the moves of
+    /// this call, into those before it, which are then made again here: a bandaged cube can
+    /// corner itself a few moves into any part.
+    fn extend(&mut self, count: usize, keep_open: bool) {
+        let target = self.turns.len() + count;
+        while self.turns.len() < target {
+            let avoid = self.dead.last().expect("a list per state");
+            let previous = self.turns.last();
+            let kept = keep_open.then(|| open_blocks(self.puzzle, &self.state));
+            let drawn = kept
+                .as_deref()
+                .and_then(|open| {
+                    let (state, rng) = (&self.state, &mut self.rng);
+                    draw(self.puzzle, state, previous, avoid, Some(open), rng)
+                })
+                .or_else(|| {
+                    draw(
+                        self.puzzle,
+                        &self.state,
+                        previous,
+                        avoid,
+                        None,
+                        &mut self.rng,
+                    )
+                });
+            let Some(turn) = drawn else {
+                self.backtracks += 1;
+                if self.backtracks > MAX_BACKTRACKS {
+                    return;
+                }
+                let Some(last) = self.turns.pop() else {
+                    return;
+                };
+                self.moves.pop();
+                self.dead.pop();
+                let order = self.puzzle.axes[last.axis].order;
+                let back = Turn {
+                    axis: last.axis,
+                    layers: last.layers.clone(),
+                    amount: order - last.amount % order,
+                };
+                self.state
+                    .turn(self.puzzle, &back)
+                    .expect("a turn just made can be turned back");
+                self.dead
+                    .last_mut()
+                    .expect("the state it was made from")
+                    .push(last);
+                continue;
+            };
+            if !self.push(turn) {
+                return;
+            }
+        }
+    }
+
+    /// Pulls apart pieces that were neighbours at home and still sit as they did
+    /// ([`Jamming::bonds`]), with at most `budget` more moves. Each round looks at the runs of
+    /// turns of the search blocks ([`search_blocks`]): one turn; and, when no single turn
+    /// breaks a bond while closing nothing, two turns, and two turns with the first taken back
+    /// after them (a setup, a split, the setup undone). It makes one of the runs that break the
+    /// most bonds per move, drawn at random among them; runs that close no block open now come
+    /// first, so that the next round still has room. It stops when no run breaks a bond.
+    ///
+    /// A random walk leaves such pairs where the blocks that would split them are seldom open
+    /// while the pieces are in their reach: the strips of a 3×3×9 II's top centre stay together
+    /// until a slice carries them into the thin middle layers, and a walk of blocks from the
+    /// ends never turns a slice. The slice, a thin layer and the slice back split one and leave
+    /// open everything that was.
+    fn break_bonds(&mut self, budget: usize, hard_only: bool) {
+        let puzzle = self.puzzle;
+        // Only the bonds no move so far has broken: a pair that came back together by chance
+        // is as mixed as a random state leaves one pair in some dozens, and chasing those would
+        // spend the moves that the pairs never split need.
+        let mut bonds = data(puzzle).bonds();
+        let mut replay = PoseState::solved(puzzle);
+        for turn in &self.turns {
+            replay
+                .turn(puzzle, turn)
+                .expect("the walk's own turns can be made again");
+            bonds.retain(|&(a, b)| replay.poses[a] == replay.poses[b]);
+        }
+        if bonds.is_empty() {
+            return;
+        }
+        let jam = data(puzzle);
+        let blocks = block_list(puzzle, true);
+        // Each block's turns, every amount.
+        let turns_of = |(axis, layers): &(usize, RangeInclusive<usize>)| -> Vec<Turn> {
+            (1..puzzle.axes[*axis].order)
+                .map(|amount| Turn {
+                    axis: *axis,
+                    layers: layers.clone(),
+                    amount,
+                })
+                .collect()
+        };
+        if hard_only {
+            // Only the bonds no single turn from here breaks.
+            for turn in blocks.iter().flat_map(turns_of) {
+                if let Ok((next, _)) = self.state.turned(puzzle, &turn) {
+                    bonds.retain(|&(a, b)| next.poses[a] == next.poses[b]);
+                }
+            }
+            if bonds.is_empty() {
+                return;
+            }
+        }
+        let mut used = 0;
+        let mut stirs = 0;
+        while used < budget && !bonds.is_empty() {
+            let now = bonds.len();
+            let intact = |s: &PoseState| {
+                bonds
+                    .iter()
+                    .filter(|&&(a, b)| s.poses[a] == s.poses[b])
+                    .count()
+            };
+            // Every run that breaks a bond: bonds broken per move (scaled by the longest run, so
+            // that runs compare exactly), the run, and where it ends.
+            let mut found: Vec<(usize, Vec<Turn>, PoseState)> = Vec::new();
+            let consider = |found: &mut Vec<_>, run: &[Turn], end: &PoseState| {
+                let broken = now.saturating_sub(intact(end));
+                if broken > 0 {
+                    found.push((broken * RATE_SCALE / run.len(), run.to_vec(), end.clone()));
+                }
+            };
+            let open = open_blocks(puzzle, &self.state);
+            let mut ones = Vec::new();
+            // As a drawn move, a run does not start on the axis just turned.
+            let last_axis = self.turns.last().map(|t| t.axis);
+            for first in blocks
+                .iter()
+                .filter(|(axis, _)| Some(*axis) != last_axis)
+                .flat_map(turns_of)
+            {
+                // Only what lies across the cuts, as for every turn of a run: whether the
+                // puzzle still holds together and shows no face from inside is checked for the
+                // run chosen, which is far cheaper on a big puzzle than for every run looked at.
+                let Ok((one, _)) = self.state.turned(puzzle, &first) else {
+                    continue;
+                };
+                consider(&mut found, std::slice::from_ref(&first), &one);
+                ones.push((first, one));
+            }
+            let (mut best, kept) = best_runs(puzzle, &open, &mut found);
+            // Runs of two only when no single turn breaks a bond and closes nothing: they cost
+            // some sixty times as much to look through, and are needed only where one turn
+            // cannot reach (a slice that carries pieces where a thin layer splits them).
+            if !kept && used + 2 <= budget {
+                let mut moves = vec![false; self.state.poses.len()];
+                for (first, one) in &ones {
+                    // A second turn that breaks nothing the first left whole makes a run no
+                    // better than the first alone; it is told by the pieces the block moves,
+                    // before any amount of it is made.
+                    let whole: Vec<(usize, usize)> = bonds
+                        .iter()
+                        .copied()
+                        .filter(|&(a, b)| one.poses[a] == one.poses[b])
+                        .collect();
+                    for block in blocks.iter().filter(|(axis, _)| *axis != first.axis) {
+                        let mut checked = false;
+                        for second in turns_of(block) {
+                            // A block lying across a cut may still turn by an amount that
+                            // carries a column onto itself, so each amount is asked.
+                            let Ok(pieces) = one.turn_pieces(puzzle, &second) else {
+                                continue;
+                            };
+                            if !checked {
+                                pieces.iter().for_each(|&p| moves[p] = true);
+                                let splits = whole.iter().any(|&(a, b)| moves[a] != moves[b]);
+                                pieces.iter().for_each(|&p| moves[p] = false);
+                                if !splits {
+                                    break;
+                                }
+                                checked = true;
+                            }
+                            let order = puzzle.axes[second.axis].order;
+                            let rotation = jam.turn_pose(second.axis, second.amount % order);
+                            let mut two = one.clone();
+                            for &piece in &pieces {
+                                two.poses[piece] =
+                                    jam.compose[rotation as usize][two.poses[piece] as usize];
+                            }
+                            // The setup taken back: whatever the first turn closed may open again.
+                            let back = Turn {
+                                amount: puzzle.axes[first.axis].order - first.amount,
+                                ..first.clone()
+                            };
+                            if used + 3 <= budget {
+                                if let Ok((three, _)) = two.turned(puzzle, &back) {
+                                    let run = [first.clone(), second.clone(), back];
+                                    consider(&mut found, &run, &three);
+                                }
+                            }
+                            consider(&mut found, &[first.clone(), second], &two);
+                        }
+                    }
+                }
+                best = best_runs(puzzle, &open, &mut found).0;
+            }
+            // A run is made only once every turn of it passes the full rules and has a name.
+            let made = loop {
+                if best.is_empty() {
+                    break false;
+                }
+                let run = best.swap_remove(self.rng.below(best.len()));
+                let mut check = self.state.clone();
+                let fine = run
+                    .iter()
+                    .all(|t| check.turn(puzzle, t).is_ok() && name_turn(puzzle, t).is_some());
+                if fine {
+                    used += run.len();
+                    for t in run {
+                        self.push(t);
+                        let poses = &self.state.poses;
+                        bonds.retain(|&(a, b)| poses[a] == poses[b]);
+                    }
+                    break true;
+                }
+            };
+            if made {
+                continue;
+            }
+            // Nothing in reach breaks a bond from here: one more mixing move, and look again.
+            // The pieces still joined may only be out of line with the blocks that would split
+            // them (a 3×3×9 II's top centre turned a quarter by the top layers, its bottom one
+            // not, so that no slice brings both to the thin middle layers at once).
+            stirs += 1;
+            if hard_only || stirs > MAX_STIRS || used >= budget {
+                return;
+            }
+            let open = open_blocks(puzzle, &self.state);
+            let previous = self.turns.last();
+            let avoid = self.dead.last().expect("a list per state");
+            let Some(turn) = draw(
+                puzzle,
+                &self.state,
+                previous,
+                avoid,
+                Some(&open),
+                &mut self.rng,
+            ) else {
+                return;
+            };
+            if !self.push(turn) {
+                return;
+            }
+            used += 1;
+            let poses = &self.state.poses;
+            bonds.retain(|&(a, b)| poses[a] == poses[b]);
+        }
+    }
+}
+
+/// A random scramble of about `length` moves, every one of them possible where it is made.
 ///
 /// The rules of [`crate::scramble`] hold where they can (blocks from either end up to half the
-/// layers, or from the tip; no axis twice in a row), and each move is drawn evenly from the blocks
-/// and amounts they allow that are not blocked at that point and leave every other axis free to
-/// turn (`draw`). So a scramble never jams the puzzle on the way, and ends on a
-/// state any axis can turn from where it can. When only the previous move's block can turn (a
-/// bandaged cube corners itself so), that move is taken back and another turn tried from where
-/// it was made, up to [`MAX_BACKTRACKS`] times a scramble; it stops early only past that, or
-/// when nothing at all is possible.
+/// layers, or from the tip; no axis twice in a row), and each drawn move is drawn evenly from the
+/// blocks and amounts they allow that are not blocked at that point and leave every other axis
+/// free to turn (`draw`). So a scramble never jams the puzzle on the way. It goes in three parts:
+///
+/// 1. **Mixing**, `length` less a third: moves that close no block open before them, where there
+///    are any. A side's quarter turn on a 3×3×9 blocks the thin layers until the side comes back
+///    in line, so a scramble that took them freely mixed the thin layers only now and then;
+///    kept open, they mix with the rest.
+/// 2. **Breaking bonds** ([`Walk::break_bonds`]): up to a quarter of `length` more, found by a
+///    short search, that pull apart neighbours the mixing left together. A slice may turn here.
+/// 3. **Shape**, a third of `length`: moves drawn from every turn possible, so that a
+///    shape-shifting puzzle ends in a random shape and a 3×3×9 with its sides out of line.
+///
+/// When only the previous move's block can turn (a bandaged cube corners itself so), that move is
+/// taken back and another turn tried from where it was made, up to [`MAX_BACKTRACKS`] times a
+/// scramble; a part stops early only past that, or when nothing at all is possible.
 pub fn scramble(puzzle: &CompiledPuzzle, seed: u64, length: u32) -> Vec<Move> {
-    let mut rng = Rng::new(seed);
-    let mut state = PoseState::solved(puzzle);
-    let mut moves = Vec::with_capacity(length as usize);
-    let mut turns: Vec<Turn> = Vec::with_capacity(length as usize);
-    // Per state on the way (solved first), the turns found to lead only into dead ends from it.
-    let mut dead: Vec<Vec<Turn>> = vec![Vec::new()];
-    let mut backtracks = 0;
-    while moves.len() < length as usize {
-        let avoid = dead.last().expect("a list per state");
-        let Some(turn) = draw(puzzle, &state, turns.last(), avoid, &mut rng) else {
-            // Cornered: a bandaged cube can reach states where only the block just turned can
-            // turn, by any amount. The move is taken back and another tried from where it was
-            // made, which reaches the full length unless dead ends are everywhere.
-            backtracks += 1;
-            let Some(last) = turns.pop().filter(|_| backtracks <= MAX_BACKTRACKS) else {
-                break;
-            };
-            moves.pop();
-            dead.pop();
-            let order = puzzle.axes[last.axis].order;
-            let back = Turn {
-                axis: last.axis,
-                layers: last.layers.clone(),
-                amount: order - last.amount % order,
-            };
-            state
-                .turn(puzzle, &back)
-                .expect("a turn just made can be turned back");
-            dead.last_mut()
-                .expect("the state it was made from")
-                .push(last);
-            continue;
-        };
-        let Some(named) = name_turn(puzzle, &turn) else {
-            break;
-        };
-        state
-            .turn(puzzle, &turn)
-            .expect("only turns that are not blocked are offered");
-        moves.push(named);
-        turns.push(turn);
-        dead.push(Vec::new());
-    }
-    moves
+    let length = length as usize;
+    let shape = length / 3;
+    let mut walk = Walk::new(puzzle, seed);
+    walk.break_bonds(length / 4, true);
+    walk.extend(length - shape, true);
+    walk.break_bonds(length / 2, false);
+    walk.extend(shape, false);
+    walk.moves
 }

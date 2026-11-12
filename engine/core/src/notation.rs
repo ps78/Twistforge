@@ -393,6 +393,70 @@ pub fn name_turn(puzzle: &CompiledPuzzle, turn: &Turn) -> Option<Move> {
     })
 }
 
+/// The moves a person reads this puzzle's notation by, one clockwise turn each, for a front end
+/// that shows what each name turns: every face letter alone; on an axis of four or more layers
+/// also its second layer (`2U`) and its two outer layers (`Uw`), and of six or more its three
+/// (`3Uw`, the 3×3×9's regular third); on a Pyraminx, `R` for all but the base as well as the tip
+/// `r`; then each slice and each rotation. Listed letter by letter as the table has them, each
+/// turn once. The names are the notation's own, so a puzzle whose letters mean other layers (a
+/// 3×3×5 cube's `U` is its thin top slice, `Uw` the top third) shows exactly that.
+pub fn guide(puzzle: &CompiledPuzzle) -> Vec<Move> {
+    let table = &puzzle.notation;
+    let mut moves = Vec::new();
+    let mut push = |m: Move| {
+        let turn = m.turn(puzzle);
+        if !moves.iter().any(|o: &Move| o.turn(puzzle) == turn) {
+            moves.push(m);
+        }
+    };
+    let layers = |t: &NamedTurn| puzzle.axes[t.axis].layer_count() as u32;
+    for t in &table.faces {
+        let n = layers(t);
+        let face = |first, last| Move {
+            kind: MoveKind::Face,
+            letter: t.letter,
+            first,
+            last,
+            amount: 1,
+        };
+        let mut blocks = vec![(1, 1)];
+        if table.style == NotationStyle::Pyraminx && n >= 3 {
+            blocks.push((1, n - 1));
+        }
+        if n >= 4 {
+            blocks.extend([(2, 2), (1, 2)]);
+        }
+        if n >= 6 {
+            blocks.push((1, 3));
+        }
+        for (first, last) in blocks {
+            push(face(first, last));
+        }
+    }
+    for t in &table.slices {
+        let n = layers(t);
+        if n >= 3 {
+            push(Move {
+                kind: MoveKind::Slice,
+                letter: t.letter,
+                first: 2,
+                last: n - 1,
+                amount: 1,
+            });
+        }
+    }
+    for t in &table.rotations {
+        push(Move {
+            kind: MoveKind::Rotation,
+            letter: t.letter,
+            first: 1,
+            last: layers(t),
+            amount: 1,
+        });
+    }
+    moves
+}
+
 /// Prints a move sequence, moves separated by single spaces.
 pub fn format(puzzle: &CompiledPuzzle, moves: &[Move]) -> String {
     moves

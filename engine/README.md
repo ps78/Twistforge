@@ -82,6 +82,14 @@ every other turn leads; see
 cargo run --release -p twistforge-core --example free_turns -- 4 4 6 3 5 7 n9ii
 ```
 
+How well jamming scrambles mix (`jam::scramble`): over seeded scrambles, how many pairs of pieces
+that touch at home are still together at the end, how many no move ever pulled apart, and how
+long a scramble takes; see [docs/decisions.md](../docs/decisions.md) (2026-11-11):
+
+```bash
+cargo run --release -p twistforge-core --example scramble_bonds -- n9 n9ii n5 4 4 6
+```
+
 ## What is in `core/`
 
 Read [docs/m1-plan.md](../docs/m1-plan.md) for how the pieces fit together,
@@ -97,7 +105,7 @@ bandaged cubes.
 | `compile.rs` | Definition → compiled puzzle: stickers, pieces (with their cells), orbits, layer moves, rotations. A one-sticker piece's spin frame comes from its shape and is aligned along the moves, so spins count only what a piece can come back turned with. A shape-shifting definition gets every cell as a piece, the inside ones too, and pose data instead of orbits and moves. |
 | `jam.rs` | Jamming puzzles (turns that are not symmetries of what they cut: shape-shifting cuboids, cube-shaped cuboids with squashed layers): each piece's pose; pieces across a cut that make a column round the axis stay while the rest turns round them; no turn may leave pieces hanging free (`holds_together`) or turn an inside face outward (`shows_inside`), unless the pieces it would strand are held only through its block, which then carries them along as the wider block made (`PoseState::make`); no turn may split a group of pieces fused together (`Why::Fused`, never widened); (one of the rotations the axes generate), which pieces a turn moves or which piece blocks it (a piece across one of its cuts), "solved" by look up to a whole-puzzle turn, and scrambles that only make possible turns and never jam the puzzle. |
 | `appearance.rs`, `state.rs` | What the puzzle looks like; states, applying moves, "solved" by look. |
-| `notation.rs` | WCA/SiGN parse (WCA Pyraminx style, `R++` for fifths), print, invert, simplify, metrics, and the canonical name of any turn. |
+| `notation.rs` | WCA/SiGN parse (WCA Pyraminx style, `R++` for fifths), print, invert, simplify, metrics, the canonical name of any turn, and the guide: the moves a person reads a puzzle's notation by (`guide`), which the compiled puzzle carries for the Play page to draw. |
 | `scramble.rs` | Random-move scrambles, seeded by the caller, their length from the definition. |
 | `group.rs`, `count.rs`, `bigint.rs`, `rng.rs` | Schreier–Sims, state counts, big integers, seeded randomness. |
 | `enumerate.rs`, `perm.rs` | The M0 brute-force enumeration and its permutation type. |
@@ -140,7 +148,7 @@ A request is tagged by `kind`. There are six:
 | `kind` | Request | Result |
 | --- | --- | --- |
 | `enumerate` | `generators`, `maxStates?` | `order`, `distances`, `complete` (M0's bridge check) |
-| `compile` | `puzzle` | the compiled puzzle: `faces`, `stickers`, `pieces` (each with its `cell`, the convex solid the renderer meshes), `orbits`, `axes`, `moves`, `referencePiece`, `notation`, `scrambleLength` |
+| `compile` | `puzzle` | the compiled puzzle: `faces`, `stickers`, `pieces` (each with its `cell`, the convex solid the renderer meshes), `orbits`, `axes`, `moves`, `referencePiece`, `notation` (with `guide`, each move a person reads the notation by, named and as a turn), `scrambleLength` |
 | `countStates` | `puzzle`, `visibleSpins?`, `seed?` | `order` and `distinct`, as decimal strings |
 | `algorithm` | `puzzle`, `moves?`, `turns?` | `moves`, `simplified`, `inverse`, `metrics`, `simplifiedMetrics`, `solved`, `state`, `turns` (every move as a turn with its name) |
 | `scramble` | `puzzle`, `seed`, `length?` | `moves`, the same as `turns`, and `randomState` |

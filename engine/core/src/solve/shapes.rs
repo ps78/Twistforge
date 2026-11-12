@@ -105,6 +105,10 @@ const RIDER_SEARCH_DEPTH: usize = 2;
 /// proportionally fewer, since each costs more.
 const RIDER_SEARCH_TURNS: u64 = 300_000;
 
+/// Scrambles brought home when the solver is built, for the loops they make
+/// ([`ShapeSolver::scramble_loops`]).
+const SCRAMBLE_LOOPS: u64 = 4;
+
 /// Scrambles the free turns must bring home when the solver is built, to be trusted with phase 1.
 const FREE_PROBES: u64 = 3;
 
@@ -174,6 +178,9 @@ pub struct ShapeSolver {
     home_at: Vec<u32>,
     /// The solved shape.
     home: u64,
+    /// The solved shape of the pieces that show ([`Model::visible_shape`]): where phase 1 by the
+    /// free turns ends, since they cannot tell how a core wholly inside lies.
+    home_visible: u64,
     /// Per placement, the fewest moves that bring a piece in it to a placement some piece has
     /// at home, the piece moved alone and nothing blocking: what leads the search for the shape.
     reach: Vec<u8>,
@@ -347,11 +354,13 @@ impl ShapeSolver {
         let reach = reach(puzzle, jam, &model);
         let mut codes = Vec::new();
         let home = model.shape(&solved, &mut codes);
+        let home_visible = model.visible_shape(&solved, &mut codes);
 
         let mut solver = Self {
             place_of,
             home_at,
             home,
+            home_visible,
             reach,
             near: HashMap::from([(home, 0)]),
             radius: 0,
@@ -570,7 +579,59 @@ impl ShapeSolver {
         } else {
             self.sample_loops(puzzle, jam, &mut generators, &mut chain, on_progress)?;
         }
+        if !self.complete {
+            self.scramble_loops(puzzle, &mut generators, &mut chain, on_progress)?;
+        }
         self.chain = chain;
+        Ok(())
+    }
+
+    /// Loops from scrambles: [`SCRAMBLE_LOOPS`] scrambles, each brought home by phase 1, the
+    /// scramble and the way back making a loop, kept where it adds to the group. The scrambler
+    /// pulls pieces apart wherever a short run of turns can (`jam::scramble`), and the colourings
+    /// its scrambles reach are what phase 2 is asked to solve; the edges round home and short
+    /// random walks find some of the loops they need only by luck. A 3×3×5's group came out an
+    /// eighth of what its scrambles reach: a quarter of them could not be solved.
+    fn scramble_loops(
+        &mut self,
+        puzzle: &CompiledPuzzle,
+        generators: &mut Vec<Perm>,
+        chain: &mut StabiliserChain,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<(), SolveError> {
+        let degree = puzzle.stickers.len();
+        let base = base(puzzle);
+        for seed in 0..SCRAMBLE_LOOPS {
+            let scramble =
+                crate::jam::scramble(puzzle, 0x006c_6f6f_7073 + seed, puzzle.scramble_length);
+            let mut walked = PoseState::solved(puzzle);
+            if crate::jam::apply_moves(puzzle, &mut walked, &scramble).is_err() {
+                continue;
+            }
+            let way = self.restore_with(puzzle, &walked, DESCENTS, true, true, on_progress);
+            let (back, home) = match way {
+                Ok(way) => way,
+                Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
+                Err(_) => continue,
+            };
+            let Some(perm) = self.perm_of(puzzle, &home.poses) else {
+                continue;
+            };
+            if chain.contains(&perm) {
+                continue;
+            }
+            let mut turns: Vec<Turn> = scramble.iter().map(|m| m.turn(puzzle)).collect();
+            turns.extend(back);
+            self.loops.push(Loop {
+                turns: merge_turns(puzzle, turns),
+                perm: perm.clone(),
+            });
+            generators.push(perm);
+            *chain = StabiliserChain::build(degree, generators, &base, 1, CONFIRMATIONS, |p| {
+                on_progress(p)
+            })
+            .map_err(|_| SolveError::Cancelled)?;
+        }
         Ok(())
     }
 
@@ -598,7 +659,7 @@ impl ShapeSolver {
             if self.model.shape(&state.poses, &mut codes) == self.home {
                 continue;
             }
-            let way = free.restore(puzzle, &self.model, &state, self.home, on_progress)?;
+            let way = free.restore(puzzle, &self.model, &state, self.home_visible, on_progress)?;
             if way.is_none() {
                 return Ok(None);
             }
@@ -1048,7 +1109,9 @@ impl ShapeSolver {
             .near
             .contains_key(&self.model.shape(&state.poses, &mut codes));
         let freed = match &self.free {
-            Some(free) => free.restore(puzzle, &self.model, state, self.home, on_progress)?,
+            Some(free) => {
+                free.restore(puzzle, &self.model, state, self.home_visible, on_progress)?
+            }
             None => None,
         };
         let mut ways: Vec<(Vec<Turn>, PoseState)> = freed.into_iter().collect();
@@ -1107,7 +1170,7 @@ impl ShapeSolver {
             // The free turns first: where they reach the shape they bring it straight home.
             let freed = match &self.free {
                 Some(free) if freely => {
-                    free.restore(puzzle, &self.model, state, self.home, on_progress)?
+                    free.restore(puzzle, &self.model, state, self.home_visible, on_progress)?
                 }
                 _ => None,
             };
@@ -1117,6 +1180,13 @@ impl ShapeSolver {
             };
             turns.extend(path);
             now = reached;
+        }
+        // The free turns end where everything that shows is home; a core inside may still lie
+        // otherwise, out of the table's reach, and nothing that shows needs it home.
+        if !self.near.contains_key(&self.model.shape(&now, &mut codes))
+            && self.model.visible_shape(&now, &mut codes) == self.home_visible
+        {
+            return Ok((turns, PoseState { poses: now }));
         }
         // Down the table, a move one closer at a time. Of the moves that reach home, one that
         // leaves the puzzle looking solved is taken where there is one: a side turned by a
