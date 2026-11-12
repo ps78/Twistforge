@@ -173,7 +173,13 @@ fn scrambles_of_the_owners_cube_are_full_length_and_possible() {
     let p = owners();
     for seed in 0..20 {
         let moves = jam::scramble(&p, seed, p.scramble_length);
-        assert_eq!(moves.len(), p.scramble_length as usize, "seed {seed}");
+        // The drawn moves, and at most three quarters as many again that pull neighbours apart.
+        let length = p.scramble_length as usize;
+        assert!(
+            (length..=length * 7 / 4).contains(&moves.len()),
+            "seed {seed}: {} moves",
+            moves.len()
+        );
         let mut state = PoseState::solved(&p);
         jam::apply_moves(&p, &mut state, &moves).unwrap();
         assert!(!state.is_solved(&p), "seed {seed}");

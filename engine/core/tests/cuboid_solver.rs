@@ -19,7 +19,7 @@ use twistforge_core::notation::Turn;
 use twistforge_core::protocol::{JobEvent, run_job_json};
 use twistforge_core::rng::Rng;
 use twistforge_core::solve::shapes::{ShapeSolver, merge_turns};
-use twistforge_core::solve::{Method, Solution, Solvers};
+use twistforge_core::solve::{Method, Solution, SolveError, Solvers};
 
 /// The compiled shape-shifting `x`×`y`×`z` cuboid.
 fn shifting(x: u32, y: u32, z: u32) -> CompiledPuzzle {
@@ -158,14 +158,33 @@ fn a_shape_shifted_three_by_three_by_five_is_brought_home_and_solved() {
 #[test]
 #[ignore = "searches thousands of shapes: run in release"]
 fn the_cube_shaped_three_by_three_by_five_is_solved() {
+    // Seeds 3 and 4 need the loops from scrambles (docs/decisions.md, 2026-11-11).
     let p = compile(&cube_shaped(CubeShaped::ThreeByThreeByFive)).unwrap();
-    solve_scrambles(&p, 0..3);
+    solve_scrambles(&p, 0..6);
 }
 
 #[test]
 #[ignore = "searches thousands of shapes: run in release"]
 fn a_two_by_four_by_six_is_solved() {
-    solve_scrambles(&shifting(2, 4, 6), 0..4);
+    let p = shifting(2, 4, 6);
+    solve_scrambles(&p, 0..2);
+    solve_scrambles(&p, 3..5);
+}
+
+#[test]
+#[ignore = "searches thousands of shapes: run in release"]
+fn some_two_by_four_by_six_colourings_are_beyond_the_loops_found() {
+    // The open gap of docs/decisions.md (2026-11-10, 2026-11-11): a 2×4×6 has two kinds of
+    // states, and the loops found at home do not reach every colouring. About one scramble in
+    // five ends there, with the old scrambler as with the new; seed 2 is one. When the gap is
+    // closed this test fails, and seed 2 goes back into the one above.
+    let p = shifting(2, 4, 6);
+    let solvers = Solvers::new();
+    let result = solvers.solve_poses(&p, &scrambled(&p, 2), Method::Auto, &mut keep_going);
+    assert!(
+        matches!(&result, Err(SolveError::Unavailable(m)) if m.contains("beyond the loops")),
+        "{result:?}"
+    );
 }
 
 /// The layers and order of each axis of a puzzle's free turns, and the order of their group.

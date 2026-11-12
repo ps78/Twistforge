@@ -82,6 +82,14 @@ every other turn leads; see
 cargo run --release -p twistforge-core --example free_turns -- 4 4 6 3 5 7 n9ii
 ```
 
+How well jamming scrambles mix (`jam::scramble`): over seeded scrambles, how many pairs of pieces
+that touch at home are still together at the end, how many no move ever pulled apart, and how
+long a scramble takes; see [docs/decisions.md](../docs/decisions.md) (2026-11-11):
+
+```bash
+cargo run --release -p twistforge-core --example scramble_bonds -- n9 n9ii n5 4 4 6
+```
+
 ## What is in `core/`
 
 Read [docs/m1-plan.md](../docs/m1-plan.md) for how the pieces fit together,

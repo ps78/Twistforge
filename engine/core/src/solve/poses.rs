@@ -71,6 +71,8 @@ pub(crate) struct Model {
     pub(crate) placement: Vec<u32>,
     /// The fused groups, and every other piece alone: what moves as one.
     pub(crate) units: Vec<Vec<usize>>,
+    /// Per unit, whether some piece of it has a sticker: what [`Model::visible_shape`] counts.
+    seen: Vec<bool>,
     /// The poses per piece: the stride of the flattened tables.
     pub(crate) pose_count: usize,
     /// Per move, then piece and pose (flattened), whether the piece lies wholly inside the
@@ -255,6 +257,10 @@ impl Model {
                 .map(|p| vec![p]),
         );
 
+        let seen = units
+            .iter()
+            .map(|u| u.iter().any(|&p| !puzzle.pieces[p].stickers.is_empty()))
+            .collect();
         let frame = frame_symmetries(puzzle, jam);
         let turns = all_turns(puzzle, jam, &frame, blocks);
         let mut inside = Vec::with_capacity(turns.len() * puzzle.pieces.len() * pose_count);
@@ -280,6 +286,7 @@ impl Model {
             frame,
             placement,
             units,
+            seen,
             pose_count,
             inside,
             rotation,
@@ -294,9 +301,28 @@ impl Model {
     /// A state's shape: where each fused group and free piece lies, without saying which is
     /// which. Which turns are possible depends on this alone. `codes` is scratch space.
     pub(crate) fn shape(&self, poses: &[u8], codes: &mut Vec<u64>) -> u64 {
+        self.shape_of(poses, codes, false)
+    }
+
+    /// The shape of the pieces that show, leaving out those wholly inside, which no one sees: a
+    /// 3×3×9's core can lie across the thin layers once a slice has turned it, and the free
+    /// turns, which carry it only with the slices, cannot tell. Whether a state of the home
+    /// shape that shows looks solved does not depend on them ([`crate::jam::Jamming::looks_solved`]), though
+    /// which turns are possible may; every turn is made with the full rules all the same.
+    pub(crate) fn visible_shape(&self, poses: &[u8], codes: &mut Vec<u64>) -> u64 {
+        self.shape_of(poses, codes, true)
+    }
+
+    /// [`Model::shape`], or with `visible_only` [`Model::visible_shape`].
+    fn shape_of(&self, poses: &[u8], codes: &mut Vec<u64>, visible_only: bool) -> u64 {
         codes.clear();
         let mut members: Vec<u32> = Vec::new();
-        for u in &self.units {
+        for (u, _) in self
+            .units
+            .iter()
+            .zip(&self.seen)
+            .filter(|&(_, &seen)| seen || !visible_only)
+        {
             members.clear();
             members.extend(u.iter().map(|&p| self.placement_of(p, poses[p])));
             members.sort_unstable();

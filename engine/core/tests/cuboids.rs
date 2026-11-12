@@ -403,7 +403,9 @@ fn scrambles_are_reproducible_possible_and_unsolved() {
         let p = shifting(x, y, z);
         let a = jam::scramble(&p, 42, p.scramble_length);
         assert_eq!(a, jam::scramble(&p, 42, p.scramble_length));
-        assert_eq!(a.len() as u32, p.scramble_length, "{}", p.name);
+        // The drawn moves, and at most three quarters as many again that pull neighbours apart.
+        let length = p.scramble_length as usize;
+        assert!((length..=length * 7 / 4).contains(&a.len()), "{}", p.name);
         let mut state = PoseState::solved(&p);
         jam::apply_moves(&p, &mut state, &a).expect("every scramble move is possible");
         assert!(!state.is_solved(&p), "{}", p.name);
@@ -678,6 +680,59 @@ fn the_thin_top_layers_of_the_three_by_three_by_nine_ii_turn_round_its_centre() 
     // After M the whole middle slice of the top third stands upright, which is no column round
     // the axis: the thin top layers are blocked, as on the plain 3×3×9.
     assert_eq!(after(&p, "M U"), Err(1));
+}
+
+#[test]
+fn scrambles_of_the_cube_shaped_cuboids_pull_every_pair_of_neighbours_apart() {
+    // A scramble that left two neighbours as they were at home left that part unmixed: the
+    // thin layers of a 3×3×9 while its sides were out of line, the strips of the II's centres,
+    // which only a slice into the thin middle layers splits. Every bond is broken at some point
+    // of every scramble (it may come back together by chance, as in a random state).
+    for model in MODELS {
+        let p = shaped(model);
+        let bonds = p.jamming.as_ref().unwrap().bonds();
+        assert!(!bonds.is_empty(), "{}", p.name);
+        for seed in 0..12 {
+            let scramble = jam::scramble(&p, seed, p.scramble_length);
+            assert!(scramble.len() >= p.scramble_length as usize, "{}", p.name);
+            let mut state = PoseState::solved(&p);
+            let mut whole = bonds.clone();
+            for m in &scramble {
+                jam::apply_moves(&p, &mut state, std::slice::from_ref(m)).unwrap();
+                whole.retain(|&(a, b)| state.poses[a] == state.poses[b]);
+            }
+            assert_eq!(whole, [], "{} seed {seed}: never pulled apart", p.name);
+        }
+    }
+}
+
+#[test]
+fn the_bonds_of_a_three_by_three_by_nine_ii_include_its_centre_strips() {
+    let p = shaped(CubeShaped::ThreeByThreeByNineII);
+    let bonds = p.jamming.as_ref().unwrap().bonds();
+    // Each pair once, lower id first, both with stickers: the hidden middle of the cube is not
+    // what a scramble has to mix.
+    assert!(bonds.windows(2).all(|w| w[0] < w[1]));
+    assert!(bonds.iter().all(|&(a, b)| a < b
+        && !p.pieces[a].stickers.is_empty()
+        && !p.pieces[b].stickers.is_empty()));
+    // The white centre's three strips touch in a row.
+    let strips: Vec<usize> = (0..p.pieces.len())
+        .filter(|&q| {
+            let s = &p.pieces[q].stickers;
+            s.len() == 1
+                && p.faces[p.stickers[s[0]].face].name == "U"
+                && p.stickers[s[0]].polygon.area() < 0.2
+        })
+        .collect();
+    assert_eq!(strips.len(), 3);
+    let joined = |a: usize, b: usize| bonds.contains(&(a.min(b), a.max(b)));
+    let touching = strips
+        .iter()
+        .flat_map(|&a| strips.iter().map(move |&b| (a, b)))
+        .filter(|&(a, b)| a < b && joined(a, b))
+        .count();
+    assert_eq!(touching, 2, "three strips in a row");
 }
 
 /// Every face a piece shows without a sticker, in `state`: the piece, and the direction (axis and

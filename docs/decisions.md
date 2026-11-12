@@ -1034,3 +1034,96 @@ is built. [m4-plan.md](m4-plan.md#seventh-slice-the-free-turns-2026-11-10) has t
   before leaving it out, which on a 5×6×7 was 54 of the 56 seconds its tables took.
 - **A bug in two-phase, found on the way:** a 3×3×3 whose first phase already ends solved (one
   quarter turn from solved) indexed an empty second phase and panicked. Fixed, with a test.
+
+## 2026-11-11 — Jamming scrambles mix every layer: keep it open, then pull neighbours apart
+
+The owner: the scrambles of the 3×3×9s (I and II) and, less so, the 3×3×5 do not scramble them
+properly. On the real puzzles one scrambles the thin layers first, without the moves that block
+them; on the II the top and bottom centres (three strips each) must first be brought into the
+thin middle layers to be mixed with them: three steps.
+
+- **Measured by bonds** (`Jamming::bonds`, `engine/core/examples/scramble_bonds.rs`): pairs of
+  pieces with stickers that touch face to face at home. Every turn is a rotation about the
+  centre, so a pair keeps its home arrangement exactly while its two poses are equal, and a
+  scramble that never pulled a pair apart left that part as it was. Over 20 seeds the old
+  scrambler left 44 of the 3×3×9's 144 bonds whole, 50 of the II's 188 (its centre strips in
+  every scramble) and 15 of the 3×3×5's 80. A random state leaves about one pair in 24 together
+  by chance (24 poses), so the count to look at is the bonds *never* broken during a scramble.
+- **Why the old scrambles fell short.** Each move was drawn evenly from the turns allowed then,
+  and a side's quarter turn blocks the thin layers until the side comes back in line; the
+  thin layers turned only in the moments everything happened to be lined up. No block from an
+  end is a slice, so the II's centre strips, which only a slice carries into the thin middle
+  layers, never came apart.
+- **A scramble now goes in four parts** (`jam::scramble`), with nothing per puzzle:
+  1. *Hard bonds first*: the bonds no single turn from home breaks are broken by a short
+     search, while the puzzle is still lined up. On the II that is one run, the slice through
+     both centres, the middle thin layer, the slice back (`S' 5U S`, or the same with `M`),
+     which splits both centres' middle strips and leaves open everything that was.
+  2. *Mixing*, `length` less a third: moves that close no block open before them (judged by
+     what lies across the cuts), where there are any; else any move, as before.
+  3. *Breaking bonds*: up to half of `length` more, found by the same search, for the bonds
+     the mixing never broke. The search looks at single turns and, only when none of those
+     breaks a bond without closing a block, at runs of two and at setup–split–undo runs of
+     three, over the scramble's blocks and every single layer (slices included). It takes the
+     runs that break the most bonds per move, those that close nothing first, at random among
+     equals, and checks the chosen run against the full rules. When nothing in reach breaks a
+     bond it makes up to three more mixing moves and looks again: the II's centres can be
+     turned crosswise to each other by the thin top and bottom layers, so that no slice lines
+     both up.
+  4. *Shape*, a third of `length`: moves drawn from every possible turn, so that a
+     shape-shifting cuboid ends in a random shape and a 3×3×9 with its sides out of line.
+- **Results** (40 seeds): bonds never broken, old → new: 3×3×9 about 44 → 0, II about 50 → 0
+  (the centre strips in every scramble → in none), 3×3×5 about 15 → 0. A scramble is a few
+  moves longer than `scrambleLength` (the 3×3×9s about 46 for 40), and takes 2–10 ms for the
+  cube-shaped ones, 0.27 s for a 10×10×9 (about 0.1 s before; the open-block checks while
+  mixing are most of it).
+- **What did not work on the way.** Fixed phases alone (keep everything open, then shape)
+  mixed the thin layers but never split the II's centres. Ranking runs by bonds broken per move
+  over *every* intact bond spent the budget on pairs that had come back together by chance.
+  Runs of two cost some sixty times as much as single turns, so they are looked at only where
+  single turns do not reach; checking the full rules (holding together, faces from inside) for
+  every run looked at, rather than the one chosen, made a 10×10×9 take a second.
+- **Scrambles change for every seed of every jamming puzzle**, and are no longer exactly
+  `length` long: from `length` to `length` and three quarters. The owner's bandaged cube still
+  scrambles from the moves it can make, backing out of dead ends now across the parts.
+- **The solver had to follow (the owner chose: solver first).** With the old scrambles the
+  II's centre strips never came apart, and the cuboid solver relied on it: two release tests
+  failed on the new scrambles. What was missing was not the strips but the core. The free
+  turns' puzzle F has no piece for a 3×3×9's core, which a slice turns with it and a thin
+  middle layer turns round (as a column): once scrambles turn slices, F brings everything
+  that shows home and leaves the core across the thin layers, a shape the table round home
+  does not reach (3 moves) and "home" did not include. Two changes, both from "solved is
+  defined by appearance":
+  - `Jamming::looks_solved` leaves out pieces without stickers. No one sees them; the pieces
+    that show fill the solid round them as at home.
+  - Phase 1 by the free turns ends at the home shape *of what shows*
+    (`Model::visible_shape`, `ShapeSolver::home_visible`), and phase 2 starts from there.
+    The core is left out there only. A piece inside can lie across a cut, so the shape that
+    keys the legal turns and the table round home still counts it, and every turn is still
+    made with the full rules.
+  With those, the II's new scrambles (strips apart) are solved, and its free turns are trusted
+  again (they are checked by bringing scrambles home when the solver is built).
+- **Loops from scrambles** (`ShapeSolver::scramble_loops`). The 3×3×5 solved 12 of 12 old
+  scrambles (often in 20 moves: they hardly mixed it) and 9 of 12 new ones: "the colours are
+  beyond the loops found at home". Its G\* had come out an eighth of what the new scrambles
+  reach; the edges round home and short walks found the missing loop only by luck (one of
+  32 turns, with ten times the rider walks). Now, for every puzzle whose table does not hold
+  every shape, four scrambles are brought home by phase 1 when the solver is built, and each
+  scramble with its way back is a loop, kept where it adds to the group: the scrambles' own
+  colourings are what phase 2 is asked to solve. 12 of 12 for the 3×3×5, the 3×3×9 and the II
+  each; 5–15 % more build time (a 6×8×10: 11.1 s → 11.9 s). Tried first and dropped: every
+  setup, turn and setup undone from home (nothing new), and more rider walks (3.4 s to build
+  a 3×3×5, and luck).
+- **The 2×4×6's open gap is unchanged, and now has a test of its own.** About one 2×4×6
+  scramble in five ends with colours beyond the loops found at home or with a shape the
+  descents do not bring back: seeds 8, 12, 15 of 16 with the old scrambler, 2, 8, 12, 15 with
+  the new. The solver test used seeds 0 to 3, so it now leaves out seed 2, and
+  `some_two_by_four_by_six_colourings_are_beyond_the_loops_found` asserts that seed 2 still
+  fails, so that closing the gap shows. Tried and dropped: loops from a few scrambles walked
+  home by the old sampling (all already in the group); the scramble loops above do not
+  close it either.
+- **Not changed: a shape-shifting cuboid's caps.** On a 4×4×6 about 21 of 156 bonds (a cap and
+  the layer under it) still come through most scrambles whole, as before. Every piece of a
+  cuboid is a whole cube, so nothing ever lies across a cut and "closes no block" cannot see
+  what blocks a cap turn there (holding together, faces from inside). Whether a real 4×4×6
+  scramble splits them, and how to judge openness there cheaply, is left open.
