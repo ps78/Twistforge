@@ -10,7 +10,9 @@ import {
   isBlocked,
   isTurn,
   layerCount,
+  isLayerStuck,
   layerOf,
+  layersOf,
   makeTurn,
   piecesInLayers,
   positions,
@@ -280,6 +282,45 @@ describe("the runtime state", () => {
     expect(isBlocked(p, state, { axis: 1, layers: [0, 0], amount: 1 })).toBe(true);
     expect(isBlocked(p, state, { axis: 0, layers: [1, 1], amount: 1 })).toBe(false);
     expect(piecesInLayers(p, state, 1, [0, 0])).toEqual([]);
+  });
+
+  it("grips the whole third of a 3×3×5 cube whose thin piece stands upright", () => {
+    // The owner's scramble: its last quarter turns of the sides leave thin pieces upright, so
+    // the thin U is blocked, but a drag on such a piece must still turn the regular top third.
+    const spec: PuzzleSpec = { family: "cubeShaped", model: "3x3x5" };
+    const p = compileSync(spec);
+    const scramble =
+      "Uw F2 L2 D2 L2 B2 U' F2 Uw2 F2 Dw2 F2 R2 B2 Uw' L2 Uw2 L2 U F2 D M2 2U M' F2 Uw2 B2 D2 L2 Dw F' L Dw F Uw";
+    const engine = resultSync({ kind: "algorithm", puzzle: spec, moves: scramble }) as AlgorithmResult;
+    const state = { ...solvedState(p), poses: engine.poses };
+    expect(isBlocked(p, state, { axis: 1, layers: [0, 0], amount: 1 })).toBe(true);
+    let upright = 0;
+    for (let piece = 0; piece < p.pieces.length; piece++) {
+      for (let axis = 0; axis < 3; axis++) {
+        const layers = layersOf(p, state, piece, axis);
+        // Every piece lies in one layer or one third: never across a regular cut.
+        expect([[0, 1], [3, 4]].some(([a, b]) => layers[0] >= a! && layers[1] <= b!) || layers[0] === layers[1]).toBe(true);
+        if (layers[0] === layers[1]) continue;
+        // An upright thin piece: no single layer holds it, and the third it fills turns.
+        upright++;
+        expect(layerOf(p, state, piece, axis)).toBeUndefined();
+        expect(isLayerStuck(p, state, axis, layers)).toBe(false);
+      }
+    }
+    expect(upright).toBeGreaterThan(0);
+  });
+
+  it("grips every layer a cuboid's piece off the grid reaches into", () => {
+    const p = compileSync({ family: "cuboid", size: [2, 3, 4] });
+    const state = solvedState(p);
+    applyTurn(p, state, { axis: 0, layers: [0, 0], amount: 1 });
+    const across = piecesInLayers(p, solvedState(p), 0, [0, 0]).filter((q) => layerOf(p, state, q, 1) === undefined);
+    expect(across).toHaveLength(6);
+    for (const piece of across) {
+      const [first, last] = layersOf(p, state, piece, 1);
+      expect(last - first).toBe(1);
+    }
+    expect(layersOf(p, state, across[0]!, 0)).toEqual([0, 0]);
   });
 
   it("copies without sharing", () => {

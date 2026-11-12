@@ -588,6 +588,28 @@ export function layerOf(puzzle: CompiledPuzzle, state: PuzzleState, piece: numbe
   return undefined;
 }
 
+/**
+ * The fewest whole layers of `axis` that hold `piece` now, as `[first, last]` from the tip: the
+ * block a hand gripping that piece turns. One layer, unless the piece lies across cuts of a jamming
+ * puzzle (a 3×3×5 cube's thin piece stood upright spans both thin layers of its third), where the
+ * block reaches every layer the piece reaches into. Whether that block can turn is the turn's own
+ * question (`isLayerStuck`, `makeTurn`).
+ */
+export function layersOf(puzzle: CompiledPuzzle, state: PuzzleState, piece: number, axis: number): [number, number] {
+  const one = layerOf(puzzle, state, piece, axis);
+  if (one !== undefined) return [one, one];
+  const [low, high] = reach(puzzle, state, piece, axis);
+  let first = -1;
+  let last = -1;
+  for (let layer = 0; layer < layerCount(puzzle, axis); layer++) {
+    const [top, bottom] = blockBounds(puzzle, axis, [layer, layer]);
+    if (Math.min(high, top) - Math.max(low, bottom) <= CUT_TOLERANCE) continue;
+    if (first < 0) first = layer;
+    last = layer;
+  }
+  return [first, last];
+}
+
 /** Where each piece is now: `positionOf[piece]` is the position (a piece id) it occupies. */
 export function positions(puzzle: CompiledPuzzle, state: PuzzleState): number[] {
   const at = new Array<number>(puzzle.pieces.length);

@@ -694,6 +694,10 @@ pub struct NotationWire {
     pub slices: Vec<NamedTurnWire>,
     /// Whole-puzzle rotations.
     pub rotations: Vec<NamedTurnWire>,
+    /// The moves a person reads the notation by, each a clockwise turn with its name
+    /// ([`notation::guide`]): a front end draws what each name turns instead of working the
+    /// notation out itself.
+    pub guide: Vec<MoveWire>,
 }
 
 /// One move name.
@@ -798,6 +802,10 @@ impl CompiledPuzzleWire {
                 faces: names(&p.notation.faces),
                 slices: names(&p.notation.slices),
                 rotations: names(&p.notation.rotations),
+                guide: notation::guide(p)
+                    .iter()
+                    .map(|m| MoveWire::new(p, m))
+                    .collect(),
             },
             scramble_length: p.scramble_length,
             jamming: p.jamming.as_ref().map(|s| JammingWire {

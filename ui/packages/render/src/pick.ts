@@ -14,8 +14,11 @@ export type Screen = [number, number];
 /** One way the touched layer could turn. */
 export interface DragCandidate {
   axis: number;
-  /** The layer the touched piece is in, from the tip. */
-  layer: number;
+  /**
+   * The layers the touched piece is in now, `[first, last]` from the tip: one layer, or on a
+   * jamming puzzle the block a piece across cuts fills (a hand turns what it grips).
+   */
+  layers: [number, number];
   /** How the touched point moves on screen per radian of turn, clockwise seen from the tip. */
   screen: Screen;
 }
@@ -27,14 +30,15 @@ export const MAX_NORMAL_ALIGNMENT = 0.8;
 export const MIN_SCREEN_SPEED = 4;
 
 /**
- * Every candidate turn for a touch at `point` on a surface facing `normal`. `layerOf(axis)` is
- * the layer the touched piece is in now; `project` maps a point of the puzzle to the screen.
+ * Every candidate turn for a touch at `point` on a surface facing `normal`. `layersOf(axis)` is
+ * the block of layers the touched piece is in now; `project` maps a point of the puzzle to the
+ * screen.
  */
 export function dragCandidates(
   puzzle: CompiledPuzzle,
   point: Vec3,
   normal: Vec3,
-  layerOf: (axis: number) => number,
+  layersOf: (axis: number) => [number, number],
   project: (p: Vec3) => Screen,
 ): DragCandidate[] {
   const here = project(point);
@@ -48,7 +52,7 @@ export function dragCandidates(
     const there = project(add(point, scale(velocity, step)));
     const screen: Screen = [(there[0] - here[0]) / step, (there[1] - here[1]) / step];
     if (Math.hypot(screen[0], screen[1]) < MIN_SCREEN_SPEED) return;
-    candidates.push({ axis: a, layer: layerOf(a), screen });
+    candidates.push({ axis: a, layers: layersOf(a), screen });
   });
   return candidates;
 }

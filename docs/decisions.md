@@ -1127,3 +1127,29 @@ thin middle layers to be mixed with them: three steps.
   cuboid is a whole cube, so nothing ever lies across a cut and "closes no block" cannot see
   what blocks a cap turn there (holding together, faces from inside). Whether a real 4×4×6
   scramble splits them, and how to judge openness there cheaply, is left open.
+
+## 2026-11-12 — A drag turns the block the gripped piece fills; the notation drawn on the puzzle
+
+The owner, after scrambling the 3×3×5 cube: `U` was blocked, though the 3×3×3's turns must always
+work. In the engine they do: after the owner's scramble `Uw`, `Dw`, `R`, `L`, `F`, `B`, `M`, `S`
+all turn, and `U`, `2U`, `D`, `E` are blocked, as the puzzle itself blocks them (`U` is the thin
+top slice, `Uw` the top third). Asked whether `U` should mean the top third instead, the owner
+kept the notation and named the two real problems:
+
+- **The mouse could not make the turn.** A drag picked the one layer the touched piece lies in,
+  and a thin piece stood upright lies in none, so the drag was refused even on a piece where no
+  thin slice can be gripped. Now a drag (and a click on a centre) turns the fewest whole layers
+  that hold the piece (`layersOf` in `packages/runtime`): one layer as before, or on a jamming
+  puzzle every layer a piece across cuts reaches into. Whether that block can turn stays the
+  rules' question, so a block cut by another piece is still refused. On a shape-shifting cuboid
+  this also lets a drag on a piece half off the grid turn the two layers it spans where they can
+  turn, which is what a hand gripping it would do.
+- **What a name means on a given puzzle was unclear.** The engine now lists, with every compiled
+  puzzle, the moves a person reads its notation by (`notation.guide`: each face letter; on axes
+  of four or more layers `2U` and `Uw`, of six or more `3Uw`; a Pyraminx's `R` beside its tip
+  `r`; the slices and rotations), each named and as a turn. The Play page's Show notation draws
+  each face letter on the puzzle as an arc round its layers, bent round the puzzle's outline on
+  the side the viewer sees, with an arrowhead the way it turns; a chip per guide move shows that
+  move alone, its layers as a translucent band, and plays it when clicked. The names and turns
+  come from the engine, so the page works no notation out itself and every family gets it.
+  Slices and the deeper moves are left out of the overview: drawn together they were unreadable.

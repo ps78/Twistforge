@@ -202,6 +202,12 @@ export interface CompiledPuzzle {
     faces: NamedTurn[];
     slices: NamedTurn[];
     rotations: NamedTurn[];
+    /**
+     * The moves a person reads the notation by, each a clockwise turn with its name: every face
+     * letter, its second layer and two-layer block on deeper axes, the slices and rotations. A
+     * front end draws what each turns rather than working the notation out itself.
+     */
+    guide: NamedMove[];
   };
   /** Moves in a scramble of this puzzle. */
   scrambleLength: number;

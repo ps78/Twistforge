@@ -25,10 +25,13 @@ function pick(x: number, y: number, drag: Screen, state = solvedState(p3)) {
   const position = p3.stickers[sticker]!.piece;
   const piece = at.indexOf(position);
   // The layer the touched piece is in now, along each axis.
-  const layerOf = (axis: number) => p3.pieces[at[piece]!]!.layers[axis]!;
-  const candidates = dragCandidates(p3, touched, [0, 0, 1], layerOf, front);
+  const layersOf = (axis: number): [number, number] => {
+    const layer = p3.pieces[at[piece]!]!.layers[axis]!;
+    return [layer, layer];
+  };
+  const candidates = dragCandidates(p3, touched, [0, 0, 1], layersOf, front);
   const chosen = chooseCandidate(candidates, drag)!;
-  return { axis: chosen.axis, layer: chosen.layer, angle: dragAngle(chosen, drag), candidates };
+  return { axis: chosen.axis, layer: chosen.layers[0], angle: dragAngle(chosen, drag), candidates };
 }
 
 describe("drag to turn on other families", () => {
@@ -57,7 +60,7 @@ describe("drag to turn on other families", () => {
         ];
         // A point near the face's middle, a little off-centre.
         const sticker = p.stickers.find((s) => p.faces[s.face] === face)!;
-        const candidates = dragCandidates(p, sticker.centroid, n, () => 0, project);
+        const candidates = dragCandidates(p, sticker.centroid, n, () => [0, 0], project);
         // A face-turning puzzle (and a Pyraminx) has an axis along each face's normal; a
         // vertex-turning octahedron or icosahedron has none, and offers every axis.
         const along = p.axes.filter((a) => Math.abs(dot(a.direction, n)) > 0.999).length;

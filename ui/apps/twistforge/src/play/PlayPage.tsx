@@ -160,6 +160,19 @@ function keyLetters(puzzle: CompiledPuzzle): string {
     .join(", ");
 }
 
+/**
+ * The moves the notation overview shows on the puzzle at once: the face letters alone, few enough
+ * to read. The rest of the guide (`2U`, `Uw`, slices, rotations) shows one at a time, from its chip.
+ */
+function overviewMoves(puzzle: CompiledPuzzle): NamedMove[] {
+  const { faces, guide } = puzzle.notation;
+  const letters = new Set(faces.map((t) => t.letter));
+  return guide.filter((m) => letters.has(m.text));
+}
+
+/** A guide move as the view draws it: its name and its turn. */
+const markOf = (m: NamedMove) => ({ label: m.text, turn: { axis: m.axis, layers: m.layers, amount: m.amount } });
+
 /** A seed below 2⁵³, from the browser's randomness: the engine has none of its own. */
 function randomSeed(): number {
   const [high, low] = crypto.getRandomValues(new Uint32Array(2));
@@ -219,6 +232,9 @@ export function PlayPage({ active }: { active: boolean }) {
   const [solving, setSolving] = useState<{ progress?: JobProgress; cancel: () => void } | null>(null);
   const [solution, setSolution] = useState<Solved | null>(null);
   const [playing, setPlaying] = useState(false);
+  /** Whether the notation guide is shown, and which of its moves the pointer or focus is on. */
+  const [showNotation, setShowNotation] = useState(false);
+  const [notationFocus, setNotationFocus] = useState<string | null>(null);
 
   const step =
     solution && solution.scramble === scramble
@@ -247,6 +263,19 @@ export function PlayPage({ active }: { active: boolean }) {
   }, []);
 
   useEffect(() => view.current?.setSpeed(speed), [speed]);
+
+  // The notation guide on the puzzle: every face letter, or the one move in focus with
+  // its layers. The moves and their turns are the engine's (`notation.guide`).
+  useEffect(() => {
+    if (!puzzle || !showNotation) {
+      view.current?.showNotation(null);
+      return;
+    }
+    const focus = notationFocus === null ? undefined : puzzle.notation.guide.find((m) => m.text === notationFocus);
+    if (focus) view.current?.showNotation([markOf(focus)], focus.text);
+    else view.current?.showNotation(overviewMoves(puzzle).map(markOf));
+  }, [puzzle, showNotation, notationFocus]);
+  useEffect(() => setNotationFocus(null), [puzzle]);
 
   // A new puzzle: compile it and start solved.
   useEffect(() => {
@@ -627,6 +656,38 @@ export function PlayPage({ active }: { active: boolean }) {
         </form>
         {error && <p className="error">{error}</p>}
 
+        <section className="guide">
+          <button
+            className={showNotation ? "primary" : undefined}
+            aria-pressed={showNotation}
+            onClick={() => setShowNotation((s) => !s)}
+            disabled={!puzzle}
+          >
+            {showNotation ? "Hide notation" : "Show notation"}
+          </button>
+          {showNotation && puzzle && (
+            <>
+              <p className="hint">
+                Each arc turns its layers clockwise as seen from that side. Point at a move to see only its layers; click it to play it.
+              </p>
+              <div className="guide-moves" role="group" aria-label="Moves in this puzzle's notation" onMouseLeave={() => setNotationFocus(null)}>
+                {puzzle.notation.guide.map((m) => (
+                  <button
+                    key={m.text}
+                    className={m.text === notationFocus ? "primary" : undefined}
+                    onMouseEnter={() => setNotationFocus(m.text)}
+                    onFocus={() => setNotationFocus(m.text)}
+                    onBlur={() => setNotationFocus(null)}
+                    onClick={() => void playText(m.text)}
+                  >
+                    {m.text}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+
         {solving && <SolvingNote progress={solving.progress} onCancel={solving.cancel} />}
         {solution && (
           <SolutionPanel
@@ -696,7 +757,8 @@ export function PlayPage({ active }: { active: boolean }) {
         )}
         {spec.family === "cubeShaped" && (
           <p className="hint">
-            The outline stays a cube and the regular layers always turn: the sides, and the thin layers a third of the cube at a time. A side turned by a quarter
+            The outline stays a cube and the regular layers always turn: the sides, and the thin layers a third of the cube at a time (on the 3×3×5,
+            Uw and Dw; on the 3×3×9s, 3Uw and 3Dw), whichever piece you drag them by. A side turned by a quarter
             stands its thin slices upright, which blocks the thin turns across them until it is turned back. Solve stands the thin slices back
             first, by solving the 3×3×3 the regular layers make, then solves the colours. The first solve builds its tables, which takes a
             few seconds.
