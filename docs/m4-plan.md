@@ -1199,7 +1199,7 @@ played to its end and shown as solved, no console errors.
 
 ## Plan: six more puzzles (2026-11-14)
 
-**Status: the Skewbs and Mirror Blocks built (2026-11-14), the rest planned.** The owner asked for six more puzzles. They fall into four
+**Status: the Skewbs, Mirror Blocks and the Pocket Cube built (2026-11-14), the rest planned.** The owner asked for six more puzzles. They fall into four
 kinds by what the engine already has, and that sets the order. Facts below come from the shops'
 pages, Jaap Scherphuis's pages, the Twisty Puzzles museum and Jim Storer's collection; where none
 of them says, it is marked *to confirm*.
@@ -1209,7 +1209,7 @@ of them says, it is marked *to confirm*.
 | **Skewb** | Cube, 4 vertex axes of order 3, one cut through the centre each | Ordinary group puzzle | Nothing expected: the Skewb Diamond (face-turning octahedron 2) is the same mechanism on the dual solid |
 | **Skewb Ultimate** (Meffert's) | Dodecahedron cut by the Skewb's 4 planes (4 of its 10 vertex axes, the ones of an inscribed cube); 6 large two-part pieces whose orientation shows, 8 corners | Ordinary group puzzle | Nothing expected; a generator choosing the inscribed cube's axes |
 | **QiYi Mirror Blocks** 3×3×3 | A 3×3×3 mechanism in a box offset from it per axis; one colour, pieces told apart by size | Jamming (poses), outline off centre, never blocked | An outline off the centre; "solved" by size alone is already how `looks_solved` compares extents |
-| **Meffert's Pocket Cube** (Justin Eplett, 2013) | A 2×2×2 look with off-centre axes and two sizes of cube; shape-shifts | Jamming + bandages, outline off centre | As Mirror Blocks, plus fused cells; *to confirm*: the layer sizes (the guess: a 3×3×3 mechanism with layers s, s, 2s, the big cubes fused from cells, one corner made of eight small cubes) and the 2- or 4-colour scheme |
+| **Meffert's Pocket Cube** (Justin Eplett, 2013) | A 2×2×2 look with off-centre axes and two sizes of cube; shape-shifts | Jamming + bandages, outline off centre | As Mirror Blocks, plus fused cells and part of a face in its own colour. Confirmed by the owner: a 3×3×3 mechanism with layers s, s, 2s, the big cubes fused from cells, one corner made of eight small cubes; the 4-colour edition |
 | **Meffert's Ghost Hedgehog** (Ghost Barrel 2, Benjy Oliver, 2015, after Adam Cowan's Ghost Cube) | A 3×3×3 mechanism in a barrel (59 mm across, 60 mm high), the cuts tilted against the outline ghost-cube style; one colour | Ordinary 3×3×3 group with a new shell | A curved, tilted shell cut by the mechanism: the builder studio's "outer surface remodelling" (design.md §6), brought forward. *To confirm*: the exact tilt and offsets, which no page gives |
 | **Square-2** (ShengShou Mr. M) | Square-1 with its corners cut in half: top and bottom each 12 wedges of 30°, a middle layer of two halves; U and D turn by 30°, the slice by 180° | Jamming (poses in the dihedral group of order 24) | Turns by 30°, radial cuts (regions), cells that are not boxes, the slice's own notation `(x,y)/`, a bare-face rule for the middle layer's top. Square-1-type puzzles are out of scope in design.md; this reopens that |
 
@@ -1303,9 +1303,53 @@ pieces that stand out, and a solve of 20 turns plays back to a cube. One silver 
 flat, not as a mirror finish: a metal material for single-colour puzzles is left to the
 renderer's later work.
 
+### Meffert's Pocket Cube, built (2026-11-14)
+
+The owner confirmed the reading of the shops' description ("centre-shifted so that the smaller
+2×2 block can be turned with the rest"): a 3×3×3 mechanism whose layers along every axis are
+`s`, `s` and `2s`, in a cube of side `4s` (`pocket.rs`, `s = ½` in a cube of side 2). The
+`R`, `U` and `F` layers are the thin ones, so the eight small cubes sit at `UFR`, in view; the
+other seven corners are big cubes of side `2s`, fused from the cells they cover: three of four
+cells (each holds a centre of the mechanism: the 2×2 block of `L`, `D` or `B` round it towards
+`UFR`), three of two (an edge and a corner), and the `DBL` cell alone. The innermost small cube
+is the mechanism's core. Colours are the 4-colour edition's, as the owner chose: purple big
+cubes, and on the small cubes blue on the faces that look along `x`, green along `y`, yellow
+along `z` (one review names the colours; the layout per direction is the owner's pick).
+
+What the engine needed:
+
+- **Part of a face in its own colour** (`paints` in `definition.rs`). A face had one colour,
+  and the small cubes share their faces' planes with purple big cubes. A paint names a face,
+  a colour and half-spaces, and every sticker on that face whose centre lies inside them takes
+  it. The compiler makes each paint a face of its own on its face's plane, so the jam rules,
+  the solved check, the distance table, both bridges and the renderer read the colour off the
+  sticker's face as before, with nothing changed. Only for jamming puzzles: a group puzzle's
+  orbits and sticker order would need checking with faces that share a plane, and nothing
+  asks for it yet. The free-turn solver gives up on such a puzzle (it needs one face per
+  direction), which costs nothing here: the table solves it.
+- **Nothing else.** The outline off the centre and bare faces anywhere are Mirror Blocks'
+  (`BareFaces::Anywhere`): a thick layer turns about the mechanism's centre, not its own, so a
+  quarter turn stands it out by `s`, and its bare sides show. Fused groups are the bandaged
+  cubes'. At home only `L`, `D`, `B` (and the rest of each axis) turn; after `L B'` the thin
+  `U` layer turns alone.
+
+**The solver** is the bandaged cubes' complete table (`solve/poses.rs`): 41 760 states up to a
+turn of the whole puzzle, built in 0.13 s (native, release), optimal in block turns. Over 20
+scrambles (up to 31 moves) the solutions average 13.7 moves, 22 at most, all 20 in 0.18 s
+with the table. In the app a scramble of 25 moves was solved in 11, played back to a cube.
+
+**The oracle** is the bandaged 3×3×3 it is: the same groups written by face letters on the
+centred cube (`L+UL+FL+UFL`, `D+DR+DF+DFR`, `B+UB+BR+UBR`, `DL+DFL`, `BL+UBL`, `DB+DBR`), whose
+table holds 250 560 states. The Pocket Cube holds exactly a sixth: its three big cubes of two
+cells look alike and may trade places in a solved cube, the "several solved states" the shops
+mention, in any of 3! ways. Painted apart (a test-only definition), it holds exactly the 250 560
+(`tests/pocket.rs`). The tests also check by hand the cells, the groups' sizes, the paints, the
+turns open at home, the outline after `L` and `L2`, and that a blocked turn says it is fused.
+
 ### Open
 
 - Whether the Square-2 is in scope now (design.md lists Square-1 puzzles as out of scope).
 - Whether shells come forward from M7 for the Ghost Hedgehog, or it waits for the studio.
-- The Pocket Cube's and the Ghost Hedgehog's exact geometry, best measured from the owner's
-  puzzles.
+- The Ghost Hedgehog's exact geometry, best measured from the owner's puzzle.
+- The Pocket Cube's 2-colour edition (red small cubes, from one shop's description), as a
+  second model of the `pocket` family, if the owner wants it.

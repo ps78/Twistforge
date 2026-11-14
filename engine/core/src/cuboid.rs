@@ -90,6 +90,7 @@ pub fn cuboid(x: u32, y: u32, z: u32) -> Result<PuzzleDefinition, String> {
         regions: Vec::new(),
         bandages: Vec::new(),
         bare_faces: BareFaces::OnSides,
+        paints: Vec::new(),
     })
 }
 
@@ -174,5 +175,6 @@ pub fn cube_shaped(model: CubeShaped) -> PuzzleDefinition {
         regions,
         bandages: Vec::new(),
         bare_faces: BareFaces::OnSides,
+        paints: Vec::new(),
     }
 }

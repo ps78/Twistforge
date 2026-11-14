@@ -34,7 +34,7 @@ jobs:
       - run: cargo test --workspace --locked
       # The solvers on the biggest cubes, Pyraminxes, Megaminxes, octahedra and icosahedra, in release:
       # seconds there, too slow for a debug build.
-      - run: cargo test --release -p twistforge-core --test solvers --test families --test polyhedra --test bandaged --test cuboid_solver --locked -- --include-ignored
+      - run: cargo test --release -p twistforge-core --test solvers --test families --test polyhedra --test bandaged --test pocket --test cuboid_solver --locked -- --include-ignored
       # The browser bridge: the smoke tests run against the real WASM build, in Node.
       - run: cargo test -p twistforge-wasm --target wasm32-unknown-unknown --locked
 

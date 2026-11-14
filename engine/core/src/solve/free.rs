@@ -307,6 +307,7 @@ fn swept(puzzle: &CompiledPuzzle, jam: &Jamming, axes: &[FreeAxis]) -> Option<Pu
         regions: Vec::new(),
         bandages: Vec::new(),
         bare_faces: BareFaces::OnSides,
+        paints: Vec::new(),
     })
 }
 

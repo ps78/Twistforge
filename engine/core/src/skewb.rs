@@ -109,6 +109,7 @@ fn skewb_in(name: &str, faces: Vec<FaceDefinition>) -> PuzzleDefinition {
         regions: Vec::new(),
         bandages: Vec::new(),
         bare_faces: BareFaces::OnSides,
+        paints: Vec::new(),
     }
 }
 

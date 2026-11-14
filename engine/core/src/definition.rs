@@ -44,6 +44,30 @@ pub struct PuzzleDefinition {
     /// Where a face without a sticker may show on a jamming puzzle ([`BareFaces`]). Ignored for
     /// every other puzzle, where no turn brings one into view.
     pub bare_faces: BareFaces,
+    /// Parts of faces whose stickers have another colour than the rest of their face: the small
+    /// cubes of Meffert's Pocket Cube are blue, green and yellow where the big ones round them
+    /// are purple, on the same faces. Each becomes a face of its own in the compiled puzzle,
+    /// with the plane of the face it lies on, so everything that reads a sticker's colour off
+    /// its face reads these too. Only for a jamming puzzle, whose pieces carry their own
+    /// stickers; usually empty.
+    pub paints: Vec<Paint>,
+}
+
+/// A part of a face painted its own colour ([`PuzzleDefinition::paints`]): every sticker on
+/// `face` whose centre lies inside all of `within` takes `colour`. Stickers are told by their
+/// centres because a paint follows pieces (a small cube's side), not a region of the plane
+/// that a cut might cross.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Paint {
+    /// The name of the compiled face it becomes, such as `R·small`.
+    pub name: String,
+    /// The index of the face it lies on, in [`PuzzleDefinition::faces`].
+    pub face: usize,
+    /// The colour of its stickers on the solved puzzle, as `#rrggbb`.
+    pub colour: String,
+    /// Half-spaces, normals pointing out of the painted part: a sticker is painted when its
+    /// centre lies on the inner side of every one.
+    pub within: Vec<Plane>,
 }
 
 /// Where the faces that were inside at home may show once a jamming puzzle has turned: a rule of

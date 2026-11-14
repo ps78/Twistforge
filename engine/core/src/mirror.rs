@@ -78,5 +78,6 @@ pub fn mirror_blocks() -> PuzzleDefinition {
         regions: Vec::new(),
         bandages: Vec::new(),
         bare_faces: BareFaces::Anywhere,
+        paints: Vec::new(),
     }
 }

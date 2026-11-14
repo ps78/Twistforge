@@ -33,7 +33,9 @@ an ordinary group puzzle, which solved the 4×4×6, the 3×3×9s and every cuboi
 (2026-11-14) the Skewb and Meffert's Skewb Ultimate, solved optimally (`solve/skewb.rs`), the
 first of six puzzles the owner asked for (the plan is at the end of `docs/m4-plan.md`), and
 Mirror Blocks (`mirror.rs`, the same day), a jamming puzzle that never jams, whose bare faces may
-show anywhere (`BareFaces`), solved by the cuboid solver's free turns. What
+show anywhere (`BareFaces`), solved by the cuboid solver's free turns, and Meffert's Pocket Cube
+(`pocket.rs`, the same day), a bandaged 3×3×3 off its centre whose small cubes are painted apart
+(`paints`), solved optimally from a complete table. What
 is left of M3 is **true N×N reduction**. What is left of M4 is the shapes the free turns do not
 reach (a 2×4×6's two kinds of states, a 3×5×7's cap turned by a quarter), the 9×10×10, building any
 cube-shaped cuboid in the app, more bandaged cubes and the even Megaminx sizes

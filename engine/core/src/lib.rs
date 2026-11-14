@@ -20,7 +20,9 @@
 //! ([`bandaged`]) are jamming puzzles too: a turn that would split a fused group is blocked.
 //! The Skewbs ([`skewb`]) are one mechanism, four corner axes cut through the centre, in a cube
 //! and in a dodecahedron. Mirror Blocks ([`mirror`]) are the 3×3×3's mechanism in a cube off its
-//! centre: a jamming puzzle that never jams, told apart by the sizes of its pieces.
+//! centre: a jamming puzzle that never jams, told apart by the sizes of its pieces. Meffert's
+//! Pocket Cube ([`pocket`]) is the same mechanism off its centre with its cells fused into big
+//! cubes round a corner of small ones.
 //!
 //! The JSON that crosses a bridge is defined in [`protocol`] and nowhere else, so the WASM
 //! exports and the solver service speak exactly the same format.
@@ -43,6 +45,7 @@ pub mod mirror;
 pub mod notation;
 pub mod octahedron;
 pub mod perm;
+pub mod pocket;
 pub mod protocol;
 pub mod pyraminx;
 pub mod rng;
