@@ -5,8 +5,8 @@
 //! same way it will for every other family.
 
 use crate::definition::{
-    AxisDefinition, FaceDefinition, NamedTurn, NotationStyle, NotationTable, PuzzleDefinition,
-    ScrambleBlocks,
+    AxisDefinition, BareFaces, FaceDefinition, NamedTurn, NotationStyle, NotationTable,
+    PuzzleDefinition, ScrambleBlocks,
 };
 use crate::geometry::{Plane, Vec3};
 
@@ -88,6 +88,7 @@ pub fn cube(n: u32) -> Result<PuzzleDefinition, String> {
         jamming: false,
         regions: Vec::new(),
         bandages: Vec::new(),
+        bare_faces: BareFaces::OnSides,
     })
 }
 

@@ -64,7 +64,9 @@ use std::sync::OnceLock;
 
 use crate::appearance::Appearance;
 use crate::compile::{CompiledPuzzle, compile};
-use crate::definition::{AxisDefinition, FaceDefinition, PuzzleDefinition, ScrambleBlocks};
+use crate::definition::{
+    AxisDefinition, BareFaces, FaceDefinition, PuzzleDefinition, ScrambleBlocks,
+};
 use crate::enumerate::Progress;
 use crate::geometry::{Plane, Vec3};
 use crate::group::{Perm, StabiliserChain};
@@ -304,6 +306,7 @@ fn swept(puzzle: &CompiledPuzzle, jam: &Jamming, axes: &[FreeAxis]) -> Option<Pu
         jamming: false,
         regions: Vec::new(),
         bandages: Vec::new(),
+        bare_faces: BareFaces::OnSides,
     })
 }
 

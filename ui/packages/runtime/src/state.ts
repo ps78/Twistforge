@@ -333,9 +333,11 @@ function shownTable(puzzle: CompiledPuzzle, grid: Grid): Uint8Array {
  * Whether some piece, in `poses`, shows a face without a sticker where real puzzles never do
  * (`shows_inside` in the engine): a bare face may show only on a piece that reaches the edge of
  * the grid (the smallest cube round the puzzle), facing across the axes along which it reaches
- * it, as the side of a piece sticking out from a face.
+ * it, as the side of a piece sticking out from a face. Never on a puzzle whose bare faces may show
+ * anywhere (`bareFacesAnywhere`, Mirror Blocks).
  */
 function showsInside(puzzle: CompiledPuzzle, poses: readonly number[]): boolean {
+  if (puzzle.jamming!.bareFacesAnywhere) return false;
   const grid = gridOf(puzzle);
   if (!grid) return false;
   const [, sy, sz] = grid.size;

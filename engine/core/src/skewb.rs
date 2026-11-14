@@ -16,8 +16,8 @@
 //! Their state counts are checked against the published figures (tests/group_orders.rs).
 
 use crate::definition::{
-    AxisDefinition, FaceDefinition, NamedTurn, NotationStyle, NotationTable, PuzzleDefinition,
-    ScrambleBlocks,
+    AxisDefinition, BareFaces, FaceDefinition, NamedTurn, NotationStyle, NotationTable,
+    PuzzleDefinition, ScrambleBlocks,
 };
 use crate::geometry::{Plane, Vec3};
 
@@ -108,6 +108,7 @@ fn skewb_in(name: &str, faces: Vec<FaceDefinition>) -> PuzzleDefinition {
         jamming: false,
         regions: Vec::new(),
         bandages: Vec::new(),
+        bare_faces: BareFaces::OnSides,
     }
 }
 

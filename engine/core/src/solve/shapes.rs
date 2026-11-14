@@ -55,7 +55,9 @@ use std::sync::OnceLock;
 use crate::appearance::Appearance;
 use crate::bigint::BigUint;
 use crate::compile::{CompiledPuzzle, compile};
-use crate::definition::{AxisDefinition, FaceDefinition, PuzzleDefinition, ScrambleBlocks};
+use crate::definition::{
+    AxisDefinition, BareFaces, FaceDefinition, PuzzleDefinition, ScrambleBlocks,
+};
 use crate::enumerate::Progress;
 use crate::geometry::Plane;
 use crate::group::{Perm, StabiliserChain};
@@ -1474,6 +1476,11 @@ impl ShapeSolver {
         state: &PoseState,
         on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
     ) -> Result<Vec<Turn>, SolveError> {
+        // Phase 1 may have finished the job: on Mirror Blocks the shape is all there is to see,
+        // and the loops at home are only turns of the whole puzzle, which no solver needs.
+        if state.is_solved(puzzle) {
+            return Ok(Vec::new());
+        }
         let perm = self
             .perm_of(puzzle, &state.poses)
             .ok_or_else(|| SolveError::Failed("the state is not of the home shape".into()))?;
@@ -1741,6 +1748,7 @@ impl HomeGroup {
             jamming: false,
             regions: Vec::new(),
             bandages: Vec::new(),
+            bare_faces: BareFaces::OnSides,
         };
         let h = compile(&definition).ok()?;
         if h.axes

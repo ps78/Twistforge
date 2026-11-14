@@ -1190,3 +1190,22 @@ with some thickness. Each arc is now a band about the axis, wide along it (5% of
 radius) and thin outwards (1.2%), in a polished gold metal lit by the room environment like the
 pieces are, ending in a flat arrowhead in the band's own surface that narrows from barbs 2.3 band
 widths across to a point. It replaces the round tube and cone.
+
+## 2026-11-14 — Mirror Blocks: bare faces may show anywhere
+
+Mirror Blocks are the next of the six puzzles the owner asked for (docs/m4-plan.md). They are
+built as a jamming puzzle, the 3×3×3's cuts in a cube off its centre, one colour.
+
+- **Jamming, not a group puzzle.** A turn is not a symmetry of what it turns (a thick layer
+  stands where a thin one was), so pieces carry their poses, as on the cuboids; it simply never
+  jams. The alternative, a permutation puzzle whose "colours" are piece sizes, would need the
+  compiler to accept turns that change the outline, which is what `jamming` already means.
+- **Where bare faces may show is the definition's** (`BareFaces`): the cuboids keep the owner's
+  rule (only on the side of a piece sticking out), Mirror Blocks show them anywhere, as the real
+  puzzle does. A rule in the geometry could not tell the two apart: both are a mechanism in a
+  box. The cuboids' default is unchanged, and the wire field is absent for them.
+- **The offsets are a guess** (a sixth, a third and a half of the centre layer), to be measured
+  on the owner's puzzle; the model, the solver and the tests do not depend on their values, only
+  on no two axes being alike.
+- **One family, `mirror`, with a model** (`3x3x3`), so the 2×2×2 Mirror Blocks can join it.
+

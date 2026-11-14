@@ -41,6 +41,23 @@ pub struct PuzzleDefinition {
     /// puzzle, since whether a turn can be made then depends on where the groups are; usually
     /// empty.
     pub bandages: Vec<Vec<Vec3>>,
+    /// Where a face without a sticker may show on a jamming puzzle ([`BareFaces`]). Ignored for
+    /// every other puzzle, where no turn brings one into view.
+    pub bare_faces: BareFaces,
+}
+
+/// Where the faces that were inside at home may show once a jamming puzzle has turned: a rule of
+/// the physical puzzle, not of the geometry, so the definition says which.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum BareFaces {
+    /// Only on the side of a piece that sticks out from a face of the smallest cube round the
+    /// puzzle, and a turn that would show one anywhere else is refused: shape-shifting cuboids
+    /// are cubes with parts taken away, and the owner's never show an inner face outward.
+    #[default]
+    OnSides,
+    /// Anywhere a piece leaves a neighbour's face uncovered: Mirror Blocks, whose mechanism is
+    /// a 3×3×3's and never jams, and whose pieces show their bare sides wherever they stand out.
+    Anywhere,
 }
 
 /// A part of the solid cut its own way ([`PuzzleDefinition::regions`]).

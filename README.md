@@ -6,8 +6,8 @@ A workshop for Rubik's-Cube-style permutation puzzles, built on one general puzz
 of a list of special cases:
 
 - **Play** cubes from 2×2×2 to 10×10×10, n×m×k cuboids, Pyraminx and Megaminx in several sizes,
-  octahedra and icosahedra turned by faces or by vertices, bandaged cubes, and the Skewb and Skewb
-  Ultimate, in a realistic 3D view.
+  octahedra and icosahedra turned by faces or by vertices, bandaged cubes, the Skewb and Skewb
+  Ultimate, and Mirror Blocks, in a realistic 3D view.
 - **Solve** any of them efficiently, and the small ones (2×2×2, 3×3×3, Pyraminx, Skewbs) optimally.
 - **Scan** a physical puzzle with the device camera and have it solved.
 - **Build** new variants in a studio: reshape the outer surface, project images onto it, and,
@@ -24,7 +24,8 @@ a layer carries along the pieces held only through it) and the
 cube-shaped cuboids with squashed layers (3×3×9, 3×3×9 II, 3×3×5), solved shape first and then
 colours (every size but the 9×10×10 on the scrambles tried; where some turns are never blocked, as on the
 4×4×6 and the 3×3×9s, by solving the puzzle those turns make), and a bandaged 3×3×3 (one free corner, every other piece fused), solved
-optimally, and the Skewb and Meffert's Skewb Ultimate, solved optimally, all
+optimally, and the Skewb and Meffert's Skewb Ultimate, solved optimally, and Mirror Blocks (a 3×3×3 off its
+centre, told apart by size, solved by the cuboid solver), all
 playable on the same page: the three toolchains, both engine bridges, Docker Compose and CI; an
 engine that compiles any N×N×N from 2 to 10 from its geometry, applies and names its moves, and
 counts its states exactly as published; a Play page where any of those cubes can be turned in 3D
