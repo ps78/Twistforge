@@ -1175,3 +1175,18 @@ owner chose to start with the Skewbs.
   commutators.
 - **Orientation that does not show is not solved.** The tables ignore a one-sticker piece's
   spin unless the appearance shows it, as "solved by look" requires.
+
+## 2026-11-14 — A notation arc is one circle
+
+The owner: the notation arrows were made of two arcs instead of one bigger one. Each arc followed
+the outline of its layers point by point, which round a polygon is a chain of small circles, one
+per corner, with a kink where they meet. Now each arc is one circle about the axis, as far out as
+the outline reaches anywhere along its span plus the same gap (`shapeGuide` in
+`packages/render/src/guides.ts`). It clears the puzzle the same way and sits a little further out
+in the middle of a face.
+
+Then, the same day, the owner asked for the arrows to look like **thin metal bands**: flat, but
+with some thickness. Each arc is now a band about the axis, wide along it (5% of the puzzle's
+radius) and thin outwards (1.2%), in a polished gold metal lit by the room environment like the
+pieces are, ending in a flat arrowhead in the band's own surface that narrows from barbs 2.3 band
+widths across to a point. It replaces the round tube and cone.
