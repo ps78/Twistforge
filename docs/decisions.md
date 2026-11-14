@@ -1257,3 +1257,34 @@ The owner, looking at the Pocket Cube in the app:
   family: on the owner's bandaged cube `M` at home is now `Lw`, `D` is `Dw`. Scrambles, solvers
   and tables still turn blocks as they are (`turn`), so nothing they count changed.
 
+## 2026-11-14 — The Square-2: in scope, read as Jaap Scherphuis describes it
+
+The owner asked for the Square-2 ("start with the square-2"), which settles the open question
+in docs/m4-plan.md: Square-1-type puzzles, out of scope in design.md, are in now, the Square-2
+first.
+
+- **The geometry is Jaap Scherphuis's description** (his Square-2 page): a cube of three layers,
+  the top and bottom cut like a pie into twelve wedges of 30° (the cuts through the cube's
+  corners too, so each side of a layer shows an edge between two half corners), the middle cut
+  once, from front left to back right, into two halves. The slice's plane is one of the six
+  wedge planes, so every turn of `U` and `D` by a twelfth keeps the slice open: it never jams,
+  unlike a Square-1's. The middle layer's height is a third of the cube's, *to confirm* on the
+  owner's puzzle (`SQUARE2_MIDDLE`).
+- **A jamming puzzle, nothing new in the model**: an axis of order 12 (`U`, `D`), one of order
+  2 (the slice), the wedges as regions cut by planes that are no axis's. Its poses are the 24
+  rotations of a dodecagonal prism. Its cells are not boxes, so it has no grid: no checks for
+  holding together or bare faces, which no turn of it can break.
+- **Jaap's notation, not the Square-1's** `(x,y)/`: `U` and `D` clockwise by a twelfth seen
+  from their face (`U6` a half turn), `R` the slice (the right half turned over), `y` the whole
+  puzzle. It needed nothing in the parser. `(x,y)/` is not read; whether to read it is open.
+- **Scrambles turn `U`, `D` and `R` only** (`ScrambleBlocks::FaceLetters`, a new choice for any
+  puzzle: the outer layer each face letter names), never the left half, which is the slice with
+  the puzzle turned over and would read `2R`.
+- **Solved by swapping wedges two pairs at a time** (`solve/square.rs`), a solver for this
+  mechanism, recognised by its axes, behind the look check like every other. The slots the
+  wedges lie in are permuted by each turn the same way whatever lies in them, so the puzzle is
+  a permutation group on 24 slots and a flip of the middle; its order is 2 · 24!, Jaap's count,
+  checked by Schreier–Sims in the tests. No sequence `R (a,b) R (c,d) R (e,f) R` cycles three
+  wedges alone, but some swap two pairs, which conjugated by the shortest setup over ordered
+  quadruples of slots solve any even arrangement. Correct first: about 150 turns. Shorter
+  solutions (a two-phase search through the shapes, as for the Square-1) are for later.

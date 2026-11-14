@@ -36,6 +36,7 @@ use crate::pyraminx;
 use crate::scramble;
 use crate::skewb;
 use crate::solve::{self, Solvers};
+use crate::square2;
 use crate::state::{SolvedLooks, State};
 
 /// The engine's name and version.
@@ -143,6 +144,20 @@ pub enum PuzzleSpec {
         /// Which one.
         model: PocketModel,
     },
+    /// A Square-1-type puzzle: three layers, the top and bottom turning by twelfths, and a
+    /// vertical slice turning half the puzzle by a half ([`SquareModel`]).
+    Square {
+        /// Which one.
+        model: SquareModel,
+    },
+}
+
+/// The Square-1-type puzzles on offer, by the names the wire uses.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum SquareModel {
+    /// The Square-2: the Square-1 with its corners cut in half, so the slice always turns.
+    #[serde(rename = "square-2")]
+    SquareTwo,
 }
 
 /// The Pocket Cubes on offer, by the names the wire uses.
@@ -1044,6 +1059,9 @@ fn compile_spec(spec: &PuzzleSpec) -> Result<Rc<CompiledPuzzle>, JobError> {
         PuzzleSpec::Pocket { model } => match model {
             PocketModel::FourColour => pocket::pocket_cube(),
         },
+        PuzzleSpec::Square { model } => match model {
+            SquareModel::SquareTwo => square2::square_two(),
+        },
     };
     let puzzle = Rc::new(
         compiler::compile(&definition).map_err(|e| JobError::Invalid(format!("compile: {e}")))?,
@@ -1726,6 +1744,22 @@ mod tests {
         let solved = done(json!({"kind": "solve", "puzzle": spec, "moves": "R U F'"}));
         assert_eq!(solved["method"], "shape");
         assert_eq!(solved["moves"], "F U' R'");
+    }
+
+    #[test]
+    fn the_square_two_goes_through_the_protocol() {
+        let spec = json!({"family": "square", "model": "square-2"});
+        let square = done(json!({"kind": "compile", "puzzle": spec}));
+        assert_eq!(square["name"], "Square-2");
+        assert_eq!(square["pieces"].as_array().unwrap().len(), 26);
+        assert_eq!(square["axes"][0]["order"], 12);
+        assert_eq!(square["jamming"]["poses"].as_array().unwrap().len(), 24);
+        let a = done(json!({"kind": "algorithm", "puzzle": spec, "moves": "U3 D' R U6 R"}));
+        assert_eq!(a["moves"], "U3 D' R U6 R");
+        let solved = done(json!({"kind": "solve", "puzzle": spec, "moves": "U3 D' R U6 R"}));
+        assert_eq!(solved["method"], "commutator");
+        let scramble = done(json!({"kind": "scramble", "puzzle": spec, "seed": 1}));
+        assert!(!scramble["moves"].as_str().unwrap().is_empty());
     }
 
     #[test]

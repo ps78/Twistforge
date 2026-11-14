@@ -50,6 +50,21 @@ pub fn scramble(puzzle: &CompiledPuzzle, seed: u64, length: u32) -> Vec<Move> {
                 let layer = rng.below(n);
                 layer..=layer
             }
+            ScrambleBlocks::FaceLetters => {
+                let ends: Vec<usize> = puzzle
+                    .notation
+                    .faces
+                    .iter()
+                    .filter(|t| t.axis == axis)
+                    .map(|t| if t.from_tip { 0 } else { n - 1 })
+                    .collect();
+                let layer = if ends.is_empty() {
+                    0
+                } else {
+                    ends[rng.below(ends.len())]
+                };
+                layer..=layer
+            }
         };
         let amount = 1 + rng.below(info.order as usize - 1) as u32;
         let turn = Turn {

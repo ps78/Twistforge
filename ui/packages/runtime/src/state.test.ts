@@ -151,6 +151,8 @@ describe("the runtime state", () => {
       { family: "mirror", model: "3x3x3" },
       // The Pocket Cube: faces turned with the big cubes fused across their cuts.
       { family: "pocket", model: "four-colour" },
+      // The Square-2: an axis of order 12, wedges that are not boxes, so no grid at all.
+      { family: "square", model: "square-2" },
     ];
     for (const [n, spec] of specs.entries()) {
       const p = compileSync(spec);

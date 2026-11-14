@@ -1199,7 +1199,7 @@ played to its end and shown as solved, no console errors.
 
 ## Plan: six more puzzles (2026-11-14)
 
-**Status: the Skewbs, Mirror Blocks and the Pocket Cube built (2026-11-14), the rest planned.** The owner asked for six more puzzles. They fall into four
+**Status: the Skewbs, Mirror Blocks, the Pocket Cube and the Square-2 built (2026-11-14), the rest planned.** The owner asked for six more puzzles. They fall into four
 kinds by what the engine already has, and that sets the order. Facts below come from the shops'
 pages, Jaap Scherphuis's pages, the Twisty Puzzles museum and Jim Storer's collection; where none
 of them says, it is marked *to confirm*.
@@ -1347,9 +1347,55 @@ mention, in any of 3! ways. Painted apart (a test-only definition), it holds exa
 (`tests/pocket.rs`). The tests also check by hand the cells, the groups' sizes, the paints, the
 turns open at home, the outline after `L` and `L2`, and that a blocked turn says it is fused.
 
+### The Square-2, built (2026-11-14)
+
+In scope at the owner's request (decisions.md). Jaap Scherphuis's page fixes the mechanism:
+the top and bottom cut into twelve wedges of 30°, the cuts through the cube's corners too, the
+middle cut once from front left to back right, and 2 · 24! states. `square2.rs` describes it
+as a jamming puzzle: the vertical axis of order 12 cut at ±⅓, the slice's axis of order 2 cut
+through the centre (its normal 15° off `R`, so the cut leaves the front face between the front
+edge and the half corner left of it), and the top and bottom layers as regions cut by the six
+vertical planes at 30° from one another, the slice's among them.
+
+What the engine needed:
+
+- **Nothing in the model.** Regions cut the wedges; poses (24, a dodecagonal prism's
+  rotations) and blocking by extents along the axes took them as they are. The cells are not
+  boxes, so there is no grid, and the rules that rely on one (holding together, bare faces) do
+  not run: no turn of the Square-2 could break them. The slice is never blocked by a wedge,
+  since every pose keeps the wedge boundaries on the six planes; only the middle layer turned
+  by itself blocks it.
+- **Scramble blocks by the notation's letters** (`ScrambleBlocks::FaceLetters`): `U`, `D` and
+  `R`, never the left half.
+- **Notation**: Jaap's (`U6`, `D5'`, `R`), which the parser already reads with an axis of order
+  12. The Square-1's `(x,y)/` is not read.
+
+**The solver** (`solve/square.rs`): the wedges lie in 24 slots (twelve sectors, top and
+bottom), each pose of a wedge its own slot, and each of `U`, `D`, `R` permutes the slots
+whatever lies in them (checked for every wedge in every pose when the solver is built). In the
+frame of the middle layer's left half (a middle layer turned out of line is turned back first):
+`R` if the right half is flipped, `U` if the wedges are an odd arrangement, then double swaps,
+the shortest `R (a,b) R (c,d) R (e,f) R` that swaps two pairs (no sequence of that form cycles
+three) conjugated by the shortest setup over the 331 776 ordered quadruples of slots. Built in
+about 20 ms (native, release); 300 states from any turns of any blocks, whole-puzzle turns and
+middle-layer turns among them, all solved, about 145 turns on average. In the app a scramble
+was solved in 157.
+
+**The oracle** is the group: `U`, `D` and `R` as permutations of the 24 slots and the middle's
+flip generate exactly 2 · 24! elements (Schreier–Sims, `tests/square2.rs`), Jaap's count. The
+tests also check the cells (twelve wedges on top and below, four edges and eight half corners
+in each, two middle halves of three stickers), that the slice never jams over 2 000 random
+turns, that the middle layer out of line blocks it, that the slice trades six wedges, the
+notation read and printed back, and scrambles of `U`, `D` and `R` only.
+
+In the browser: the Play page draws it, typed moves change the outline, a sideways drag on a
+top-layer sticker turns `U` by twelfths, and a scramble's solution plays back to the cube.
+
 ### Open
 
-- Whether the Square-2 is in scope now (design.md lists Square-1 puzzles as out of scope).
+- Shorter Square-2 solutions; reading the Square-1's `(x,y)/`; the middle layer's real height.
+- The Square-1 itself, now that its mechanism is in: a Square-2 with its corners whole, whose
+  slice the top and bottom layers can block.
 - Whether shells come forward from M7 for the Ghost Hedgehog, or it waits for the studio.
 - The Ghost Hedgehog's exact geometry, best measured from the owner's puzzle.
 - The Pocket Cube's 2-colour edition (red small cubes, from one shop's description), as a

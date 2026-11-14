@@ -1061,8 +1061,8 @@ pub fn apply_moves(
     Ok(made)
 }
 
-/// The blocks of layers a scramble turns on an axis of `n` layers ([`ScrambleBlocks`]).
-fn scramble_blocks(puzzle: &CompiledPuzzle, n: usize) -> Vec<RangeInclusive<usize>> {
+/// The blocks of layers a scramble turns on `axis`, of `n` layers ([`ScrambleBlocks`]).
+fn scramble_blocks(puzzle: &CompiledPuzzle, axis: usize, n: usize) -> Vec<RangeInclusive<usize>> {
     let mut blocks = Vec::new();
     match puzzle.scramble_blocks {
         ScrambleBlocks::EitherEnd => {
@@ -1079,16 +1079,24 @@ fn scramble_blocks(puzzle: &CompiledPuzzle, n: usize) -> Vec<RangeInclusive<usiz
             }
         }
         ScrambleBlocks::EveryLayer => blocks.extend((0..n).map(|layer| layer..=layer)),
+        ScrambleBlocks::FaceLetters => {
+            for t in puzzle.notation.faces.iter().filter(|t| t.axis == axis) {
+                let layer = if t.from_tip { 0 } else { n - 1 };
+                if !blocks.contains(&(layer..=layer)) {
+                    blocks.push(layer..=layer);
+                }
+            }
+        }
     }
     blocks
 }
 
-/// The blocks the search for unbroken bonds may turn on an axis of `n` layers: the scramble's
+/// The blocks the search for unbroken bonds may turn on `axis`, of `n` layers: the scramble's
 /// own, and every single layer too. A middle slice is often the only way to carry pieces where
 /// other layers can split them: a 3×3×9 II's top centre reaches the thin middle layers only by
 /// a quarter turn of the slice through it, which no block from an end makes.
-fn search_blocks(puzzle: &CompiledPuzzle, n: usize) -> Vec<RangeInclusive<usize>> {
-    let mut blocks = scramble_blocks(puzzle, n);
+fn search_blocks(puzzle: &CompiledPuzzle, axis: usize, n: usize) -> Vec<RangeInclusive<usize>> {
+    let mut blocks = scramble_blocks(puzzle, axis, n);
     if n > 1 {
         for layer in 0..n {
             if !blocks.contains(&(layer..=layer)) {
@@ -1120,9 +1128,9 @@ fn block_list(puzzle: &CompiledPuzzle, search: bool) -> Vec<(usize, RangeInclusi
         .flat_map(|(axis, info)| {
             let n = info.layer_count();
             let blocks = if search {
-                search_blocks(puzzle, n)
+                search_blocks(puzzle, axis, n)
             } else {
-                scramble_blocks(puzzle, n)
+                scramble_blocks(puzzle, axis, n)
             };
             blocks.into_iter().map(move |layers| (axis, layers))
         })
@@ -1161,7 +1169,7 @@ fn keeps_open(puzzle: &CompiledPuzzle, open: &[bool], after: &PoseState) -> bool
 fn leaves_open(puzzle: &CompiledPuzzle, next: &PoseState, turn: &Turn) -> bool {
     puzzle.axes.iter().enumerate().all(|(axis, info)| {
         axis == turn.axis
-            || scramble_blocks(puzzle, info.layer_count())
+            || scramble_blocks(puzzle, axis, info.layer_count())
                 .into_iter()
                 .any(|layers| {
                     let probe = Turn {
@@ -1201,7 +1209,7 @@ fn draw(
             if previous.is_some_and(|p| (p.axis == axis) != same_axis) {
                 continue;
             }
-            for layers in scramble_blocks(puzzle, info.layer_count()) {
+            for layers in scramble_blocks(puzzle, axis, info.layer_count()) {
                 if previous.is_some_and(|p| p.axis == axis && p.layers == layers) {
                     continue;
                 }

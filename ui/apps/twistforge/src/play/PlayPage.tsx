@@ -18,6 +18,7 @@ import type {
   PuzzleSpec,
   SkewbModel,
   SolveResult,
+  SquareModel,
   Turn,
 } from "@twistforge/engine";
 import { PuzzleView, type ViewStats } from "@twistforge/render";
@@ -58,6 +59,7 @@ const FAMILIES: readonly { family: Family; label: string; sizes: readonly number
   { family: "skewb", label: "Skewb", sizes: [] },
   { family: "mirror", label: "Mirror Blocks", sizes: [] },
   { family: "pocket", label: "Pocket Cube", sizes: [] },
+  { family: "square", label: "Square-2", sizes: [] },
 ];
 /** The cube-shaped cuboids: thin layers from U to D in a cube's outline. */
 const CUBE_SHAPED: readonly { model: CubeShapedModel; label: string; title: string }[] = [
@@ -99,8 +101,16 @@ const POCKETS: readonly { model: PocketModel; label: string; title: string }[] =
       "A 2×2×2 to look at whose corner is eight small cubes, off its centre (Meffert's, Justin Eplett): the big cubes purple, the small ones blue, green and yellow",
   },
 ];
+/** The Square-1-type puzzles: top and bottom turning by twelfths, a slice turning half by a half. */
+const SQUARES: readonly { model: SquareModel; label: string; title: string }[] = [
+  {
+    model: "square-2",
+    label: "Square-2",
+    title: "A Square-1 with its corners cut in half: twelve wedges on top and below, so the slice always turns, but the outline changes",
+  },
+];
 /** The families picked by a model rather than a size. */
-const MODEL_FAMILIES = ["cubeShaped", "bandaged", "skewb", "mirror", "pocket"] as const;
+const MODEL_FAMILIES = ["cubeShaped", "bandaged", "skewb", "mirror", "pocket", "square"] as const;
 /** The cuboid's three sizes, as the dropdowns name them to a screen reader. */
 const CUBOID_AXES = ["left to right", "bottom to top", "back to front"] as const;
 /** Whether the page offers this family at this size: three sides for a cuboid, else one. */
@@ -130,7 +140,9 @@ const firstSpec = (family: Family): PuzzleSpec =>
             ? { family, model: MIRRORS[0]!.model }
             : family === "pocket"
               ? { family, model: POCKETS[0]!.model }
-              : { family, size: family === "cube" ? 3 : FAMILIES.find((f) => f.family === family)!.sizes[0]! };
+              : family === "square"
+                ? { family, model: SQUARES[0]!.model }
+                : { family, size: family === "cube" ? 3 : FAMILIES.find((f) => f.family === family)!.sizes[0]! };
 const PUZZLE_KEY = "twistforge.play.puzzle";
 /** What an earlier version stored: the cube's size alone. */
 const SIZE_KEY = "twistforge.play.size";
@@ -149,6 +161,7 @@ const EXAMPLES: Record<PuzzleSpec["family"], string> = {
   skewb: "R U' L B",
   mirror: "R U R' U'",
   pocket: "L B' U",
+  square: "U2 D' R U6 R",
 };
 const SPEED_KEY = "twistforge.play.speed";
 /** What a jammed turn says. */
@@ -176,7 +189,7 @@ function store(key: string, value: number | string) {
 
 /**
  * `cube:3`, `cuboid:2x3x4`, `cubeShaped:3x3x9-ii`, `bandaged:one-free-corner`, `skewb:ultimate`,
- * `mirror:3x3x3` or `pocket:four-colour`: what is stored, and how two specs are compared.
+ * `mirror:3x3x3`, `pocket:four-colour` or `square:square-2`: what is stored, and how two specs are compared.
  */
 const specKey = (s: PuzzleSpec) =>
   `${s.family}:${"model" in s ? s.model : Array.isArray(s.size) ? s.size.join("x") : s.size}`;
@@ -199,6 +212,8 @@ function storedSpec(): PuzzleSpec {
     if (family === "mirror" && mirror) return { family, model: mirror };
     const pocket = POCKETS.find((m) => m.model === size)?.model;
     if (family === "pocket" && pocket) return { family, model: pocket };
+    const square = SQUARES.find((m) => m.model === size)?.model;
+    if (family === "square" && square) return { family, model: square };
     const n = Number(size);
     if (family !== "cuboid" && offered(family, n)) return { family: family as SizedFamily, size: n };
     const old = Number(localStorage.getItem(SIZE_KEY));
@@ -683,6 +698,22 @@ export function PlayPage({ active }: { active: boolean }) {
                   ))}
                 </div>
               )
+          : spec.family === "square"
+            ? (
+                <div className="row" role="group" aria-label="Square-1 type">
+                  {SQUARES.map((m) => (
+                    <button
+                      key={m.model}
+                      title={m.title}
+                      className={m.model === spec.model ? "primary" : undefined}
+                      aria-pressed={m.model === spec.model}
+                      onClick={() => choose({ family: "square", model: m.model })}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              )
           : spec.family === "cubeShaped"
             ? (
                 <div className="row" role="group" aria-label="Cube-shaped cuboid">
@@ -880,6 +911,14 @@ export function PlayPage({ active }: { active: boolean }) {
             A 3×3×3 whose layers are a quarter, a quarter and a half of the cube, its cells fused into seven big cubes round a corner of eight
             small ones. At home L, D and B turn alone, and R, U and F turn the half that holds the small cubes, since the big cubes fused across
             their cuts go with them; a turn swings a layer about the mechanism's centre, so it stands out and opens other layers. Big cubes that look alike may change places in a solved cube. Solutions are optimal, from a table of 41 760 states.
+          </p>
+        )}
+        {spec.family === "square" && (
+          <p className="hint">
+            The Square-1 with its corners cut in half. U and D turn the top and bottom by a twelfth (U6 is a half turn), and R turns the right
+            half of the puzzle over, swapping six wedges between top and bottom. Every wedge boundary lines up with the slice, so R always
+            turns; but edges are narrower than half corners, so the outline changes. The solver swaps wedges two pairs at a time: its
+            solutions are long, a hundred turns or more.
           </p>
         )}
         {spec.family === "cubeShaped" && (

@@ -112,6 +112,10 @@ pub enum ScrambleBlocks {
     /// Every single layer, the inner ones too: a bandaged cube, whose slices often turn where
     /// none of its faces can, so a scramble of faces alone runs into dead ends.
     EveryLayer,
+    /// The outer layer each face letter of the notation names, alone: the Square-2, whose
+    /// scrambles turn `U`, `D` and the right half (`R`), never the left half, which is the same
+    /// slice with the puzzle turned over.
+    FaceLetters,
 }
 
 /// One face of the outer solid, and the colour its stickers have when solved.
