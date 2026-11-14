@@ -1313,8 +1313,8 @@ other seven corners are big cubes of side `2s`, fused from the cells they cover:
 cells (each holds a centre of the mechanism: the 2×2 block of `L`, `D` or `B` round it towards
 `UFR`), three of two (an edge and a corner), and the `DBL` cell alone. The innermost small cube
 is the mechanism's core. Colours are the 4-colour edition's, as the owner chose: purple big
-cubes, and on the small cubes blue on the faces that look along `x`, green along `y`, yellow
-along `z` (one review names the colours; the layout per direction is the owner's pick).
+cubes, and on the small cubes green on the faces that look along `x`, yellow along `y`, blue
+along `z` (rotated from the first build's blue, green, yellow at the owner's request; one review names the colours; the layout per direction is the owner's pick).
 
 What the engine needed:
 
@@ -1330,7 +1330,8 @@ What the engine needed:
 - **Nothing else.** The outline off the centre and bare faces anywhere are Mirror Blocks'
   (`BareFaces::Anywhere`): a thick layer turns about the mechanism's centre, not its own, so a
   quarter turn stands it out by `s`, and its bare sides show. Fused groups are the bandaged
-  cubes'. At home only `L`, `D`, `B` (and the rest of each axis) turn; after `L B'` the thin
+  cubes'. At home only `L`, `D`, `B` (and the rest of each axis) turn alone (`R` as a hand
+  makes it is `Rw`, since 2026-11-14: decisions.md); after `L B'` the thin
   `U` layer turns alone.
 
 **The solver** is the bandaged cubes' complete table (`solve/poses.rs`): 41 760 states up to a

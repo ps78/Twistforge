@@ -12,7 +12,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { CellFace, CompiledPuzzle, Turn } from "@twistforge/engine";
 import { applyTurn, cloneState, isBlocked, isLayerStuck, layersOf, makeTurn, piecesInLayers, solvedState, type PuzzleState } from "@twistforge/runtime";
 import { addGrain, type GrainScale } from "./grain";
-import { cellWidth, fusedBridge, merge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
+import { cellWidth, fusedBridges, merge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
 import {
   chooseCandidate,
   clickTurn,
@@ -257,16 +257,11 @@ export class PuzzleView {
     let radius = 0;
     const bodies: THREE.BufferGeometry[] = [];
     const tiles: (THREE.BufferGeometry | null)[] = [];
-    // Fused neighbours (a bandaged puzzle) get a bridge across the gap between them, carried by
-    // the first of the two: they always turn together, so it never shows which one carries it.
+    // Fused neighbours (a bandaged puzzle) get bridges across the gaps between them, carried by
+    // the group's first piece: they always turn together, so it never shows which one carries it.
     const bridges = puzzle.pieces.map((): CellFace[][] => []);
     for (const group of puzzle.jamming?.bandages ?? []) {
-      group.forEach((a, i) =>
-        group.slice(i + 1).forEach((b) => {
-          const bridge = fusedBridge(puzzle.pieces[a]!.cell, puzzle.pieces[b]!.cell);
-          if (bridge) bridges[a]!.push(bridge);
-        }),
-      );
+      bridges[group[0]!]!.push(...fusedBridges(group.map((id) => puzzle.pieces[id]!.cell)));
     }
     puzzle.pieces.forEach((piece, id) => {
       for (const f of piece.cell) for (const v of f.vertices) radius = Math.max(radius, length(v));

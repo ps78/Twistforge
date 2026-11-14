@@ -7,7 +7,8 @@
 //
 // A jamming puzzle (the cuboids, the bandaged cubes) has no orbits: its state is every piece's
 // pose, a turn moves whatever pieces lie in its layers at the time, and it is blocked while a
-// piece lies across one of its cuts or when it would split a group of pieces fused together. That is the engine's rule (engine/core/src/jam.rs), mirrored here so that a
+// piece lies across one of its cuts or when it would split a group of pieces fused together (a
+// hand then turns the group with it, if it can). That is the engine's rule (engine/core/src/jam.rs), mirrored here so that a
 // drag or a key can be refused at once; the engine checks every move again. A drag that would
 // strand pieces beyond its block carries them along instead (`makeTurn`), as the engine does.
 
@@ -186,11 +187,11 @@ function blockBounds(puzzle: CompiledPuzzle, axis: number, layers: [number, numb
 
 /**
  * The pieces a turn of `amount` steps of `layers` on `axis` moves on a jamming puzzle, or `null`
- * when a piece lies across one of the block's cuts and blocks it, or the turn would split a group
- * of pieces fused together. Pieces across the cuts that make a column round the axis do not
- * block; they stay, and the rest turns round them.
+ * when a piece lies across one of the block's cuts and blocks it, or (unless `fused` is false)
+ * the turn would split a group of pieces fused together. Pieces across the cuts that make a
+ * column round the axis do not block; they stay, and the rest turns round them.
  */
-function jammingPieces(puzzle: CompiledPuzzle, state: PuzzleState, axis: number, layers: [number, number], amount: number): number[] | null {
+function jammingPieces(puzzle: CompiledPuzzle, state: PuzzleState, axis: number, layers: [number, number], amount: number, fused = true): number[] | null {
   const [top, bottom] = blockBounds(puzzle, axis, layers);
   // Whether a piece reaching from `low` to `high` lies across a cut.
   const across = (low: number, high: number, cut: number) => low < cut - CUT_TOLERANCE && high > cut + CUT_TOLERANCE;
@@ -202,7 +203,7 @@ function jammingPieces(puzzle: CompiledPuzzle, state: PuzzleState, axis: number,
     else if (high <= top + CUT_TOLERANCE && low >= bottom - CUT_TOLERANCE) moved.push(piece);
   }
   if (crossing.length > 0 && !aColumn(puzzle, state, axis, amount, crossing, moved)) return null;
-  return splitsGroup(puzzle, moved) ? null : moved;
+  return fused && splitsGroup(puzzle, moved) ? null : moved;
 }
 
 /**
@@ -460,11 +461,18 @@ export function isBlocked(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn
  * would leave pieces hanging free or turn an inside face outward strands pieces beyond its block
  * that are held only through it, and in the hand they ride along: the block is widened to the end
  * of its axis on one side or the other, short of the whole axis, and if exactly one of the two
- * can be made, that is the turn. A piece across a cut still blocks outright.
+ * can be made, that is the turn. A turn that would split a fused group is widened the other way:
+ * a hand turns what is fused to the layer with it (`wholeGroups`). A piece across a cut still
+ * blocks outright.
  */
 export function makeTurn(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): Turn | null {
   if (!puzzle.jamming || turnedPoses(puzzle, state, turn)) return turn;
-  if (!jammingPieces(puzzle, state, turn.axis, turn.layers, stepsOf(puzzle, turn))) return null;
+  const steps = stepsOf(puzzle, turn);
+  if (!jammingPieces(puzzle, state, turn.axis, turn.layers, steps, false)) return null;
+  if (!jammingPieces(puzzle, state, turn.axis, turn.layers, steps)) {
+    const wider = wholeGroups(puzzle, state, turn);
+    return wider && turnedPoses(puzzle, state, wider) ? wider : null;
+  }
   const last = layerCount(puzzle, turn.axis) - 1;
   const [low, high] = turn.layers;
   if (low === 0 || high === last) return null;
@@ -475,13 +483,45 @@ export function makeTurn(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn)
 }
 
 /**
+ * The smallest block round `turn`'s that takes every fused group it touches whole, short of the
+ * whole axis, or `null` (`PoseState::whole_groups` in engine/core/src/jam.rs): the turn a hand
+ * makes when it turns a layer a fused group reaches out of. On Meffert's Pocket Cube, `R` at home
+ * turns the half that holds every small cube. Grown until nothing more joins.
+ */
+function wholeGroups(puzzle: CompiledPuzzle, state: PuzzleState, turn: Turn): Turn | null {
+  const groups = puzzle.jamming!.bandages ?? [];
+  const last = layerCount(puzzle, turn.axis) - 1;
+  const spans = puzzle.pieces.map((_, piece) => layersOf(puzzle, state, piece, turn.axis));
+  let [low, high] = turn.layers;
+  for (;;) {
+    let [l, h] = [low, high];
+    for (const group of groups) {
+      if (!group.some((p) => spans[p]![0] <= high && spans[p]![1] >= low)) continue;
+      for (const p of group) [l, h] = [Math.min(l, spans[p]![0]), Math.max(h, spans[p]![1])];
+    }
+    if (l === low && h === high) break;
+    [low, high] = [l, h];
+  }
+  if ((low === turn.layers[0] && high === turn.layers[1]) || (low === 0 && high === last)) return null;
+  const wider: Turn = { axis: turn.axis, layers: [low, high], amount: turn.amount };
+  return jammingPieces(puzzle, state, wider.axis, wider.layers, stepsOf(puzzle, wider)) ? wider : null;
+}
+
+/**
  * Whether a piece lies across a cut of a block of layers, so that no turn of it is possible
- * whatever the amount (a jamming puzzle). A drag asks this before it knows how far it will turn.
+ * whatever the amount (a jamming puzzle), or a fused group reaches out of it and no wider block
+ * takes the group whole. A drag asks this before it knows how far it will turn.
  */
 export function isLayerStuck(puzzle: CompiledPuzzle, state: PuzzleState, axis: number, layers: [number, number]): boolean {
+  if (puzzle.jamming === undefined) return false;
   // A half turn needs the least of a column round the axis: any outline a quarter turn keeps, it keeps.
   const order = puzzle.axes[axis]!.order;
-  return puzzle.jamming !== undefined && jammingPieces(puzzle, state, axis, layers, order % 2 === 0 ? order / 2 : 1) === null;
+  const steps = order % 2 === 0 ? order / 2 : 1;
+  if (jammingPieces(puzzle, state, axis, layers, steps)) return false;
+  // A layer a fused group reaches out of turns with the group, if that wider block can.
+  if (!jammingPieces(puzzle, state, axis, layers, steps, false)) return true;
+  const wider = wholeGroups(puzzle, state, { axis, layers, amount: steps });
+  return !wider;
 }
 
 const layerTables = new WeakMap<CompiledPuzzle, LayerMove[][]>();

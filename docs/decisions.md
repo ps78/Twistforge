@@ -1231,3 +1231,29 @@ And, building it:
 - **A family of its own, `pocket`, with a model** (`four-colour`), so the 2-colour edition can
   join it; not a model of `bandaged`, whose models are coloured 3×3×3s.
 - **Solved by the complete table**, as the bandaged cubes are: it holds 41 760 states.
+
+## 2026-11-14 — Pocket Cube: colours turned round, fused squares drawn whole
+
+The owner, looking at the Pocket Cube in the app:
+
+- **The small cubes' colours turned round**: what was green is yellow, yellow is blue and blue
+  is green. Now green looks along `x`, yellow along `y`, blue along `z` (`POCKET_SMALL`).
+- **No holes in the big cubes.** Each big cube fused from four cells showed a small black square
+  in the middle of its face, which the real puzzle does not have. The renderer bridged each two
+  fused neighbours, and the four bridges of a 2×2 square left the point where they meet bare
+  between their stickers' insets. Bridges that face each other are now bridged too
+  (`fusedBridges` in `packages/render/src/mesh.ts`), which fills the middle; a bridge found twice
+  is kept once. Only the drawing changed: what is fused, and the turns, are as before.
+- **A hand turns a layer with what is fused to it.** The owner: after a few turns `R` was
+  refused where the real puzzle turns the plane that holds every small cube. The engine blocked
+  exactly the turns the mechanism blocks (a random walk of 200 000 turns against the bandaged
+  3×3×3 by places agreed everywhere, now a test, `tests/pocket.rs`); what it lacked was the hand.
+  Gripping a face whose big cube reaches into the next layer turns that layer with it, as a
+  bandaged cube does. So `make` (and the runtime's `makeTurn`, which drags and clicks use) now
+  widens a turn refused as fused to the smallest block that takes every group it touches whole
+  (`PoseState::whole_groups`), and refuses it only when that is the whole axis or the wider block
+  is blocked itself. `R` at home is `Rw`; after `L B'`, `F` is `Fw` and `R` stays refused.
+  This replaces the 2026-11-09 rule that a hand never widens past a fused group, for every
+  family: on the owner's bandaged cube `M` at home is now `Lw`, `D` is `Dw`. Scrambles, solvers
+  and tables still turn blocks as they are (`turn`), so nothing they count changed.
+

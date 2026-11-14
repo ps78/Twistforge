@@ -1738,9 +1738,13 @@ mod tests {
         assert_eq!(pocket["faces"].as_array().unwrap().len(), 9);
         assert_eq!(pocket["jamming"]["bareFacesAnywhere"], true);
         assert_eq!(pocket["jamming"]["bandages"].as_array().unwrap().len(), 6);
-        // At home the thin R layer would split the big cubes beside the small corner.
+        // At home the thin R layer would split the big cubes beside the small corner, so a
+        // hand turns them with it: the half that holds the small cubes.
+        let wide = done(json!({"kind": "algorithm", "puzzle": spec, "moves": "R"}));
+        assert_eq!(wide["moves"], "Rw");
+        // After L B', R would take in big cubes that reach every layer: blocked.
         let message = match run_job_json(
-            &json!({"kind": "algorithm", "puzzle": spec, "moves": "R"}).to_string(),
+            &json!({"kind": "algorithm", "puzzle": spec, "moves": "L B' R"}).to_string(),
             |_| ControlFlow::Continue(()),
         ) {
             JobEvent::Failed { message } => message,

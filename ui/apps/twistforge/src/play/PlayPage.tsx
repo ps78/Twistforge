@@ -856,8 +856,8 @@ export function PlayPage({ active }: { active: boolean }) {
         )}
         {spec.family === "bandaged" && (
           <p className="hint">
-            Pieces fused together move as one, so a turn that would split them is blocked. At the start only U, F and R turn; each turn changes which
-            others can. The solver finds a shortest solution, counting every turn of one layer or slice as one move; the first solve builds its table, which
+            Pieces fused together move as one: a layer turns with the layers its fused pieces reach into, as in the hand, and is blocked when
+            that is the whole cube. At the start U, F and R turn alone; each turn changes which others can. The solver finds a shortest solution, counting every turn of one layer or slice as one move; the first solve builds its table, which
             takes a few seconds.
           </p>
         )}
@@ -878,8 +878,8 @@ export function PlayPage({ active }: { active: boolean }) {
         {spec.family === "pocket" && (
           <p className="hint">
             A 3×3×3 whose layers are a quarter, a quarter and a half of the cube, its cells fused into seven big cubes round a corner of eight
-            small ones. At home only L, D and B turn; a turn swings a layer about the mechanism's centre, so it stands out and opens other
-            layers. Big cubes that look alike may change places in a solved cube. Solutions are optimal, from a table of 41 760 states.
+            small ones. At home L, D and B turn alone, and R, U and F turn the half that holds the small cubes, since the big cubes fused across
+            their cuts go with them; a turn swings a layer about the mechanism's centre, so it stands out and opens other layers. Big cubes that look alike may change places in a solved cube. Solutions are optimal, from a table of 41 760 states.
           </p>
         )}
         {spec.family === "cubeShaped" && (
