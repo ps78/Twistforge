@@ -65,6 +65,15 @@ export type PuzzleSpec =
        * axis, all one colour, so the pieces are told apart by size (`3x3x3`).
        */
       model: MirrorModel;
+    }
+  | {
+      family: "pocket";
+      /**
+       * Meffert's Pocket Cube: a 2×2×2 to look at, its big cubes fused from a 3×3×3's cells round
+       * a corner of eight small ones, off its centre (`four-colour`: purple big cubes, the small
+       * ones blue, green and yellow).
+       */
+      model: PocketModel;
     };
 
 /** The cube-shaped cuboids on offer. */
@@ -78,6 +87,9 @@ export type SkewbModel = "skewb" | "ultimate";
 
 /** The Mirror Blocks on offer. */
 export type MirrorModel = "3x3x3";
+
+/** The Pocket Cubes on offer. */
+export type PocketModel = "four-colour";
 
 /** Compile a puzzle into the contract the renderer and runtime consume. */
 export interface CompileRequest {

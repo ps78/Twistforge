@@ -100,7 +100,7 @@ bandaged cubes and the Skewbs.
 
 | Module | What it does |
 | --- | --- |
-| `definition.rs`, `cube.rs`, `pyraminx.rs`, `megaminx.rs`, `octahedron.rs`, `icosahedron.rs` | A puzzle definition (solid, axes, cuts, move names, how notation reads and how a scramble turns) and the generators: the N×N×N cube (2–10), the Pyraminx (3–10 layers), the Megaminx (3, 5, 7, 9: up to the Petaminx), the face-turning octahedron (2–10: Skewb Diamond, FTO, …), the vertex-turning octahedron (3, 5, 7, 9: Trajber's, …), the face-turning icosahedron (2–5) and the vertex-turning icosahedron (2–9, the Megaminx's axes). `cuboid.rs`: the shape-shifting x×y×z cuboid (2–10 per side) and the cube-shaped cuboids (3×3×9, 3×3×9 II, 3×3×5), the families with `jamming` set; a definition's `regions` cut parts of the solid their own way (the II's centre strips). `bandaged.rs`: bandaged 3×3×3s, groups of pieces fused together (`bandages`, written by face letters such as `BL+L+B`), jamming too; the owner's cube with one free corner. `skewb.rs`: the Skewb mechanism (four corner axes, each cut through the centre, turned as WCA names them: `R`, `U`, `L`, `B`) in a cube and in a dodecahedron (Meffert's Skewb Ultimate). `mirror.rs`: Mirror Blocks, the 3×3×3's mechanism in a cube off its centre, one colour, a jamming puzzle that never jams whose bare faces may show anywhere (`bare_faces`). |
+| `definition.rs`, `cube.rs`, `pyraminx.rs`, `megaminx.rs`, `octahedron.rs`, `icosahedron.rs` | A puzzle definition (solid, axes, cuts, move names, how notation reads and how a scramble turns) and the generators: the N×N×N cube (2–10), the Pyraminx (3–10 layers), the Megaminx (3, 5, 7, 9: up to the Petaminx), the face-turning octahedron (2–10: Skewb Diamond, FTO, …), the vertex-turning octahedron (3, 5, 7, 9: Trajber's, …), the face-turning icosahedron (2–5) and the vertex-turning icosahedron (2–9, the Megaminx's axes). `cuboid.rs`: the shape-shifting x×y×z cuboid (2–10 per side) and the cube-shaped cuboids (3×3×9, 3×3×9 II, 3×3×5), the families with `jamming` set; a definition's `regions` cut parts of the solid their own way (the II's centre strips). `bandaged.rs`: bandaged 3×3×3s, groups of pieces fused together (`bandages`, written by face letters such as `BL+L+B`), jamming too; the owner's cube with one free corner. `skewb.rs`: the Skewb mechanism (four corner axes, each cut through the centre, turned as WCA names them: `R`, `U`, `L`, `B`) in a cube and in a dodecahedron (Meffert's Skewb Ultimate). `mirror.rs`: Mirror Blocks, the 3×3×3's mechanism in a cube off its centre, one colour, a jamming puzzle that never jams whose bare faces may show anywhere (`bare_faces`). `pocket.rs`: Meffert's Pocket Cube, the 3×3×3's mechanism in a cube off its centre with layers s, s, 2s, its cells fused into seven big cubes round a corner of eight small ones; a definition's `paints` give the stickers of part of a face their own colour (jamming puzzles only), here the small cubes' blue, green and yellow among purple. |
 | `geometry.rs` | Vectors, planes, polygon clipping, rotations, with the tolerances in one place. |
 | `compile.rs` | Definition → compiled puzzle: stickers, pieces (with their cells), orbits, layer moves, rotations. A one-sticker piece's spin frame comes from its shape and is aligned along the moves, so spins count only what a piece can come back turned with. A shape-shifting definition gets every cell as a piece, the inside ones too, and pose data instead of orbits and moves. |
 | `jam.rs` | Jamming puzzles (turns that are not symmetries of what they cut: shape-shifting cuboids, cube-shaped cuboids with squashed layers): each piece's pose; pieces across a cut that make a column round the axis stay while the rest turns round them; no turn may leave pieces hanging free (`holds_together`) or turn an inside face outward (`shows_inside`), unless the pieces it would strand are held only through its block, which then carries them along as the wider block made (`PoseState::make`); no turn may split a group of pieces fused together (`Why::Fused`, never widened); (one of the rotations the axes generate), which pieces a turn moves or which piece blocks it (a piece across one of its cuts), "solved" by look up to a whole-puzzle turn, and scrambles that only make possible turns and never jam the puzzle. |
@@ -134,7 +134,11 @@ distance table of exactly the 1 108 800 states the shape-graph spike counted),
 `core/tests/skewb.rs` (the Skewbs: pieces, WCA notation, every state up to four turns solved in
 exactly its distance, scrambles solved optimally), `core/tests/mirror.rs` (Mirror Blocks against
 the 3×3×3 they are: the same poses after the same turns, solved exactly when the 3×3×3 is, no turn
-ever jammed, the free group the supercube's times 24, scrambles solved), `core/tests/cuboid_solver.rs` (the cuboid solver: the groups of loops at home have the orders
+ever jammed, the free group the supercube's times 24, scrambles solved), `core/tests/pocket.rs`
+(the Pocket Cube: its cells, groups and paints, the turns open at home and after a thick turn
+worked out by hand, look-alike big cubes trading places, and the oracle: painted apart, it has
+exactly the 250 560 states of the bandaged 3×3×3 with its groups, and as sold a sixth of them;
+scrambles solved optimally, every move replayed), `core/tests/cuboid_solver.rs` (the cuboid solver: the groups of loops at home have the orders
 the spike measured, H is the cube's group where it must be, and every solution replays), and
 `core/tests/solvers.rs` (every
 solver on every cube size, checked by look, with bounds on length). The biggest cubes, and the
@@ -142,7 +146,7 @@ bigger Pyraminxes, Megaminxes, octahedra and icosahedra, are `#[ignore]`d in deb
 release:
 
 ```bash
-cargo test --release -p twistforge-core --test solvers --test families --test polyhedra --test bandaged --test cuboid_solver -- --include-ignored --nocapture
+cargo test --release -p twistforge-core --test solvers --test families --test polyhedra --test bandaged --test pocket --test cuboid_solver -- --include-ignored --nocapture
 ```
 
 ## The protocol

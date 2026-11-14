@@ -1749,6 +1749,7 @@ impl HomeGroup {
             regions: Vec::new(),
             bandages: Vec::new(),
             bare_faces: BareFaces::OnSides,
+            paints: Vec::new(),
         };
         let h = compile(&definition).ok()?;
         if h.axes

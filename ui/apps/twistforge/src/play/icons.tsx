@@ -172,6 +172,28 @@ function bandagedBodies(yaw: number): Body[] {
   return [box([0, 0, 0], [3, 2, 3], 0, false), ...top.sort((a, b) => near(a) - near(b))];
 }
 
+/**
+ * Meffert's Pocket Cube seen from above: a 2×2×2 of big cubes, side 2, whose top corner nearest
+ * the viewer is eight small cubes, which are tinted. The bottom half is one body cut in four;
+ * the top blocks are listed back to front.
+ */
+function pocketBodies(yaw: number): Body[] {
+  const bottom: Body = {
+    ...block([0, 0, 0], [4, 2, 4]),
+    cuts: [
+      { n: [1, 0, 0], d: 2 },
+      { n: [0, 0, 1], d: 2 },
+    ],
+  };
+  const top = [block([0, 2, 0], [2, 4, 2]), block([2, 2, 0], [4, 4, 2]), block([2, 2, 2], [4, 4, 4]), box([0, 2, 2], [2, 4, 4], 0, true)];
+  // How near a block's middle is to the viewer, who looks from z after turning `yaw` about y.
+  const near = (b: Body) => {
+    const m = b.vertices.reduce((a, v) => [a[0] + v[0], a[1] + v[1], a[2] + v[2]] as Vec, [0, 0, 0] as Vec);
+    return -Math.sin(yaw) * m[0] + Math.cos(yaw) * m[2];
+  };
+  return [bottom, ...top.sort((a, b) => near(a) - near(b))];
+}
+
 /** A puzzle family, by its wire name. */
 type Family = PuzzleSpec["family"];
 /** The three axes of a cube, up first. */
@@ -235,6 +257,8 @@ const DRAWINGS: Record<Family, Drawing> = {
     yaw: 0.62,
     pitch: 0.5,
   },
+  // The Pocket Cube: a 2×2×2 of big cubes with one top corner made of eight small ones.
+  pocket: { bodies: pocketBodies(0.62), yaw: 0.62, pitch: 0.5 },
 };
 
 /** The corners of the face of `vertices` facing `n`, in order round it. */

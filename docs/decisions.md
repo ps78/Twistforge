@@ -1209,3 +1209,25 @@ built as a jamming puzzle, the 3×3×3's cuts in a cube off its centre, one colo
   on no two axes being alike.
 - **One family, `mirror`, with a model** (`3x3x3`), so the 2×2×2 Mirror Blocks can join it.
 
+## 2026-11-14 — Meffert's Pocket Cube: layers s, s, 2s, four colours, paints
+
+The plan left the Pocket Cube's geometry and colours to confirm (docs/m4-plan.md). No page found
+gives measurements; the shops say it looks like a 2×2×2, is "centre-shifted" so the small 2×2
+block turns with the rest, and is a bandaged 3×3×3. Asked, the owner chose:
+
+- **The geometry: a 3×3×3 mechanism with layers s, s and 2s along every axis**, seven big cubes
+  of side 2s fused from the cells they cover, one corner made of eight small cubes of side s.
+  Built so, with the small corner at `UFR` (`pocket.rs`).
+- **The 4-colour edition**: big cubes purple; small cubes blue, green and yellow, **one colour
+  per direction** (every small-cube face looking along `x` blue, `y` green, `z` yellow). A review
+  says only "purple for the main cube, blue green yellow for the smaller cubies"; the layout
+  per direction is the owner's pick between the readings offered.
+
+And, building it:
+
+- **Part of a face may have its own colour** (`paints` on a definition), compiled into faces of
+  their own on the same plane rather than a colour per sticker: everything downstream already
+  reads a sticker's colour off its face, so nothing else changed. Jamming puzzles only, for now.
+- **A family of its own, `pocket`, with a model** (`four-colour`), so the 2-colour edition can
+  join it; not a model of `bandaged`, whose models are coloured 3×3×3s.
+- **Solved by the complete table**, as the bandaged cubes are: it holds 41 760 states.

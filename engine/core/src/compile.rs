@@ -273,6 +273,9 @@ pub fn compile(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileE
     if !definition.bandages.is_empty() {
         return error("bandages are only for a jamming puzzle");
     }
+    if !definition.paints.is_empty() {
+        return error("paints are only for a jamming puzzle");
+    }
     let axes = compile_axes(definition)?;
     let faces: Vec<Face> = definition
         .faces
@@ -456,7 +459,7 @@ type CellPlanes = Vec<(Plane, Option<usize>)>;
 /// layers at the time; [`Jamming`] holds what deciding that takes.
 fn compile_jamming(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileError> {
     let axes = compile_axes(definition)?;
-    let faces: Vec<Face> = definition
+    let mut faces: Vec<Face> = definition
         .faces
         .iter()
         .map(|f| Face {
@@ -465,6 +468,32 @@ fn compile_jamming(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, Comp
             normal: f.plane.normal,
         })
         .collect();
+    // Each paint is a face of its own on its face's plane, after the solid's faces.
+    for paint in &definition.paints {
+        let Some(on) = definition.faces.get(paint.face) else {
+            return error(format!("paint {}: no face {}", paint.name, paint.face));
+        };
+        faces.push(Face {
+            name: paint.name.clone(),
+            colour: paint.colour.clone(),
+            normal: on.plane.normal,
+        });
+    }
+    let mut painted = vec![false; definition.paints.len()];
+    // The face a sticker on `face` centred at `centroid` takes: the first paint on that face
+    // holding the centre, else the face itself.
+    let mut paint_of = |face: usize, centroid: Vec3| {
+        let paint = definition.paints.iter().position(|p| {
+            p.face == face
+                && p.within
+                    .iter()
+                    .all(|b| b.signed_distance(centroid) < -POINT_TOLERANCE)
+        });
+        paint.map_or(face, |p| {
+            painted[p] = true;
+            definition.faces.len() + p
+        })
+    };
     face_polygons(definition)?;
     let solid: CellPlanes = definition
         .faces
@@ -574,7 +603,7 @@ fn compile_jamming(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, Comp
                 let first = frame_vertex(&polygon, faces[face].normal);
                 let tangent = (polygon.vertices[first] - centroid).normalized();
                 stickers.push(Sticker {
-                    face,
+                    face: paint_of(face, centroid),
                     piece: id,
                     polygon: polygon.clone(),
                     centroid,
@@ -600,6 +629,12 @@ fn compile_jamming(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, Comp
         });
     }
 
+    if let Some(p) = painted.iter().position(|&used| !used) {
+        return error(format!(
+            "paint {} covers no sticker",
+            definition.paints[p].name
+        ));
+    }
     let bandages = fused_pieces(&definition.bandages, &pieces)?;
     let jamming = Jamming::new(
         &axes,

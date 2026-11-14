@@ -31,6 +31,7 @@ use crate::mirror;
 use crate::notation::{self, Move, Turn};
 use crate::octahedron;
 use crate::perm::Permutation;
+use crate::pocket;
 use crate::pyraminx;
 use crate::scramble;
 use crate::skewb;
@@ -136,6 +137,20 @@ pub enum PuzzleSpec {
         /// Which one.
         model: MirrorModel,
     },
+    /// Meffert's Pocket Cube: a 2×2×2 to look at whose big cubes are fused from a 3×3×3's cells
+    /// round a corner of small ones, off its centre ([`PocketModel`]).
+    Pocket {
+        /// Which one.
+        model: PocketModel,
+    },
+}
+
+/// The Pocket Cubes on offer, by the names the wire uses.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum PocketModel {
+    /// The 4-colour edition: the big cubes purple, the small ones blue, green and yellow.
+    #[serde(rename = "four-colour")]
+    FourColour,
 }
 
 /// The Mirror Blocks on offer, by the names the wire uses.
@@ -1026,6 +1041,9 @@ fn compile_spec(spec: &PuzzleSpec) -> Result<Rc<CompiledPuzzle>, JobError> {
         PuzzleSpec::Mirror { model } => match model {
             MirrorModel::ThreeByThree => mirror::mirror_blocks(),
         },
+        PuzzleSpec::Pocket { model } => match model {
+            PocketModel::FourColour => pocket::pocket_cube(),
+        },
     };
     let puzzle = Rc::new(
         compiler::compile(&definition).map_err(|e| JobError::Invalid(format!("compile: {e}")))?,
@@ -1708,6 +1726,34 @@ mod tests {
         let solved = done(json!({"kind": "solve", "puzzle": spec, "moves": "R U F'"}));
         assert_eq!(solved["method"], "shape");
         assert_eq!(solved["moves"], "F U' R'");
+    }
+
+    #[test]
+    fn the_pocket_cube_goes_through_the_protocol() {
+        let spec = json!({"family": "pocket", "model": "four-colour"});
+        let pocket = done(json!({"kind": "compile", "puzzle": spec}));
+        assert_eq!(pocket["name"], "Pocket Cube");
+        assert_eq!(pocket["stickers"].as_array().unwrap().len(), 54);
+        // Six faces of the solid, and the small corner's three painted faces.
+        assert_eq!(pocket["faces"].as_array().unwrap().len(), 9);
+        assert_eq!(pocket["jamming"]["bareFacesAnywhere"], true);
+        assert_eq!(pocket["jamming"]["bandages"].as_array().unwrap().len(), 6);
+        // At home the thin R layer would split the big cubes beside the small corner.
+        let message = match run_job_json(
+            &json!({"kind": "algorithm", "puzzle": spec, "moves": "R"}).to_string(),
+            |_| ControlFlow::Continue(()),
+        ) {
+            JobEvent::Failed { message } => message,
+            other => panic!("R should be blocked: {other:?}"),
+        };
+        assert!(message.contains("fused"), "{message}");
+        // L would carry the L big cube into the middle layer, under D: B then D is open.
+        let solved = done(json!({"kind": "solve", "puzzle": spec, "moves": "B D"}));
+        assert_eq!(solved["method"], "optimal");
+        assert_eq!(solved["moves"], "D' B'");
+        // The Play page's example.
+        let example = done(json!({"kind": "algorithm", "puzzle": spec, "moves": "L B' U"}));
+        assert_eq!(example["moves"], "L B' U");
     }
 
     #[test]

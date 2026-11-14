@@ -89,6 +89,7 @@ pub fn cube(n: u32) -> Result<PuzzleDefinition, String> {
         regions: Vec::new(),
         bandages: Vec::new(),
         bare_faces: BareFaces::OnSides,
+        paints: Vec::new(),
     })
 }
 
