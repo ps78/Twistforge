@@ -7,7 +7,7 @@
 // recorded the same way, and the solution player's position is read off the history.
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import type { BandagedModel, CompiledPuzzle, CubeShapedModel, JobProgress, NamedMove, PuzzleSpec, SolveResult, Turn } from "@twistforge/engine";
+import type { BandagedModel, CompiledPuzzle, CubeShapedModel, JobProgress, NamedMove, PuzzleSpec, SkewbModel, SolveResult, Turn } from "@twistforge/engine";
 import { PuzzleView, type ViewStats } from "@twistforge/render";
 import { emptyHistory, invertTurn, record, redo, solutionStep, undo, type History } from "@twistforge/runtime";
 import { engine } from "../engine/session";
@@ -43,6 +43,7 @@ const FAMILIES: readonly { family: Family; label: string; sizes: readonly number
   { family: "cuboid", label: "Cuboid · shape-shifting", sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10] },
   { family: "cubeShaped", label: "Cuboid · cube-shaped", sizes: [] },
   { family: "bandaged", label: "Bandaged cube", sizes: [] },
+  { family: "skewb", label: "Skewb", sizes: [] },
 ];
 /** The cube-shaped cuboids: thin layers from U to D in a cube's outline. */
 const CUBE_SHAPED: readonly { model: CubeShapedModel; label: string; title: string }[] = [
@@ -58,6 +59,17 @@ const BANDAGED: readonly { model: BandagedModel; label: string; title: string }[
     title: "The UFR corner free, one edge fused with its two centres, every other piece fused to one neighbour: only U, F and R turn at the start",
   },
 ];
+/** The Skewbs: the Skewb's mechanism in a cube or a dodecahedron. */
+const SKEWBS: readonly { model: SkewbModel; label: string; title: string }[] = [
+  { model: "skewb", label: "Skewb", title: "A cube turned about four of its corners, each turn half the puzzle" },
+  {
+    model: "ultimate",
+    label: "Skewb Ultimate",
+    title: "The Skewb's mechanism in a dodecahedron with twelve colours (Meffert's): its six large pieces show their turn in place",
+  },
+];
+/** The families picked by a model rather than a size. */
+const MODEL_FAMILIES = ["cubeShaped", "bandaged", "skewb"] as const;
 /** The cuboid's three sizes, as the dropdowns name them to a screen reader. */
 const CUBOID_AXES = ["left to right", "bottom to top", "back to front"] as const;
 /** Whether the page offers this family at this size: three sides for a cuboid, else one. */
@@ -69,10 +81,10 @@ const offered = (family: string, size: number | readonly number[]) => {
     : typeof size === "number" && sizes.includes(size);
 };
 /** The families picked by one size. */
-type SizedFamily = Exclude<Family, "cuboid" | "cubeShaped" | "bandaged">;
+type SizedFamily = Exclude<Family, "cuboid" | (typeof MODEL_FAMILIES)[number]>;
 /**
  * A family's puzzle at its first offered size: the cuboid with sides 2, 3, 4, the cube-shaped
- * 3×3×9, the first bandaged cube.
+ * 3×3×9, the first bandaged cube, the Skewb.
  */
 const firstSpec = (family: Family): PuzzleSpec =>
   family === "cuboid"
@@ -81,7 +93,9 @@ const firstSpec = (family: Family): PuzzleSpec =>
       ? { family, model: "3x3x9" }
       : family === "bandaged"
         ? { family, model: BANDAGED[0]!.model }
-        : { family, size: family === "cube" ? 3 : FAMILIES.find((f) => f.family === family)!.sizes[0]! };
+        : family === "skewb"
+          ? { family, model: SKEWBS[0]!.model }
+          : { family, size: family === "cube" ? 3 : FAMILIES.find((f) => f.family === family)!.sizes[0]! };
 const PUZZLE_KEY = "twistforge.play.puzzle";
 /** What an earlier version stored: the cube's size alone. */
 const SIZE_KEY = "twistforge.play.size";
@@ -97,6 +111,7 @@ const EXAMPLES: Record<PuzzleSpec["family"], string> = {
   cuboid: "U R2 U' F2",
   cubeShaped: "U 2D' R F 3Uw",
   bandaged: "F R U",
+  skewb: "R U' L B",
 };
 const SPEED_KEY = "twistforge.play.speed";
 /** What a jammed turn says. */
@@ -123,11 +138,11 @@ function store(key: string, value: number | string) {
 }
 
 /**
- * `cube:3`, `cuboid:2x3x4`, `cubeShaped:3x3x9-ii` or `bandaged:one-free-corner`: what is stored,
+ * `cube:3`, `cuboid:2x3x4`, `cubeShaped:3x3x9-ii`, `bandaged:one-free-corner` or `skewb:ultimate`: what is stored,
  * and how two specs are compared.
  */
 const specKey = (s: PuzzleSpec) =>
-  `${s.family}:${s.family === "cubeShaped" || s.family === "bandaged" ? s.model : Array.isArray(s.size) ? s.size.join("x") : s.size}`;
+  `${s.family}:${"model" in s ? s.model : Array.isArray(s.size) ? s.size.join("x") : s.size}`;
 /** Whether two specs name the same puzzle. */
 const sameSpec = (a: PuzzleSpec, b: PuzzleSpec) => specKey(a) === specKey(b);
 
@@ -141,6 +156,8 @@ function storedSpec(): PuzzleSpec {
     if (family === "cubeShaped" && model) return { family, model };
     const bandaged = BANDAGED.find((m) => m.model === size)?.model;
     if (family === "bandaged" && bandaged) return { family, model: bandaged };
+    const skewb = SKEWBS.find((m) => m.model === size)?.model;
+    if (family === "skewb" && skewb) return { family, model: skewb };
     const n = Number(size);
     if (family !== "cuboid" && offered(family, n)) return { family: family as SizedFamily, size: n };
     const old = Number(localStorage.getItem(SIZE_KEY));
@@ -577,6 +594,22 @@ export function PlayPage({ active }: { active: boolean }) {
                   ))}
                 </div>
               )
+          : spec.family === "skewb"
+            ? (
+                <div className="row" role="group" aria-label="Skewb">
+                  {SKEWBS.map((m) => (
+                    <button
+                      key={m.model}
+                      title={m.title}
+                      className={m.model === spec.model ? "primary" : undefined}
+                      aria-pressed={m.model === spec.model}
+                      onClick={() => choose({ family: "skewb", model: m.model })}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              )
           : spec.family === "cubeShaped"
             ? (
                 <div className="row" role="group" aria-label="Cube-shaped cuboid">
@@ -753,6 +786,13 @@ export function PlayPage({ active }: { active: boolean }) {
             Pieces fused together move as one, so a turn that would split them is blocked. At the start only U, F and R turn; each turn changes which
             others can. The solver finds a shortest solution, counting every turn of one layer or slice as one move; the first solve builds its table, which
             takes a few seconds.
+          </p>
+        )}
+        {spec.family === "skewb" && (
+          <p className="hint">
+            Each turn moves half the puzzle about one corner. R, U, L and B turn the halves round the DRB, ULB, DLF and DLB corners, as WCA
+            writes Skewb turns; together they never move the UFR corner. The solver finds a shortest solution in those turns, from a small
+            table per kind of piece.
           </p>
         )}
         {spec.family === "cubeShaped" && (

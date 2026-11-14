@@ -7,6 +7,8 @@
 //!   always found.
 //! - [`table`]: optimal solutions from a complete distance table, for small puzzles (the 2×2×2,
 //!   and the Pyraminx's edges and axial pieces, searched together with its tips).
+//! - [`skewb`]: optimal solutions for the Skewb mechanism (the Skewb, the Skewb Ultimate, the
+//!   Skewb Diamond), searched with one distance table per orbit as the bound.
 //! - [`twophase`]: Kociemba's two-phase algorithm for the 3×3×3: about twenty moves.
 //! - [`poses`]: optimal solutions for small jamming puzzles (the bandaged cubes, the 2×2×3), from
 //!   a complete distance table over their states, which are no group.
@@ -35,6 +37,7 @@ pub mod free;
 pub mod moves;
 pub mod poses;
 pub mod shapes;
+pub mod skewb;
 pub mod table;
 pub mod twophase;
 pub mod words;
@@ -56,13 +59,14 @@ use table::{DistanceTable, TableOrbit};
 use crate::jam::PoseState;
 use poses::{MAX_POSE_STATES, PoseTable};
 use shapes::ShapeSolver;
+use skewb::{SkewbParts, SkewbShape};
 use twophase::{CubeParts, TwoPhase};
 
 /// The solvers a request may ask for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Method {
-    /// The best this puzzle has: optimal for the 2×2×2, two-phase for the 3×3×3, staged for
-    /// bigger cubes, commutators for anything else.
+    /// The best this puzzle has: optimal for the 2×2×2, the Pyraminx and the Skewbs, two-phase
+    /// for the 3×3×3, staged for bigger cubes, commutators for anything else.
     Auto,
     /// An optimal solution from a distance table, where the puzzle is small enough.
     Optimal,
@@ -230,6 +234,7 @@ pub struct Solvers {
     table: OnceLock<Result<Arc<DistanceTable>, String>>,
     two_phase: OnceLock<Result<Arc<TwoPhase>, String>>,
     pyraminx: OnceLock<Result<Arc<PyraminxParts>, String>>,
+    skewb: OnceLock<Result<Arc<SkewbParts>, String>>,
     poses: OnceLock<Result<Arc<PoseTable>, String>>,
     shapes: OnceLock<Result<Arc<ShapeSolver>, String>>,
 }
@@ -519,6 +524,7 @@ impl Solvers {
                 Some(3) => Method::TwoPhase,
                 Some(_) => Method::Staged,
                 None if PyraminxShape::of(puzzle).is_some() => Method::Optimal,
+                None if SkewbShape::of(puzzle).is_some() => Method::Optimal,
                 None => Method::Commutator,
             },
             m => m,
@@ -549,7 +555,7 @@ impl Solvers {
         };
         let attempt = match chosen {
             Method::Optimal => self
-                .solve_with_table(puzzle, state, on_progress)
+                .solve_with_table(puzzle, appearance, state, on_progress)
                 .and_then(|t| verify(t, Method::Optimal, true)),
             Method::TwoPhase => self
                 .solve_two_phase(puzzle, state, on_progress)
@@ -658,19 +664,34 @@ impl Solvers {
         Ok(self.unframe(puzzle, r, &turns))
     }
 
-    /// The optimal solver: the Pyraminx by its own table, the 2×2×2 by the corner table. Any other
+    /// The optimal solver: the Pyraminx by its own table, the Skewbs by a search over a table per
+    /// orbit, the 2×2×2 by the corner table. Any other
     /// puzzle is [`SolveError::Unavailable`].
     fn solve_with_table(
         &self,
         puzzle: &CompiledPuzzle,
+        appearance: &Appearance,
         state: &State,
         on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
     ) -> Result<Vec<Turn>, SolveError> {
         if PyraminxShape::of(puzzle).is_some() {
             return self.solve_pyraminx(puzzle, state, on_progress);
         }
+        if SkewbShape::of(puzzle).is_some() {
+            let parts = self
+                .skewb
+                .get_or_init(|| SkewbParts::build(puzzle, appearance).map(Arc::new))
+                .clone()
+                .map_err(SolveError::Unavailable)?;
+            let (r, framed) =
+                find_frame(puzzle, self.rotations(puzzle), state, |s| parts.covers(s)).ok_or_else(
+                    || SolveError::Failed("no turn of the whole Skewb holds its pieces".into()),
+                )?;
+            let turns = parts.solve(&framed, on_progress)?;
+            return Ok(self.unframe(puzzle, r, &turns));
+        }
         let shape = CubeShape::of(puzzle).ok_or(SolveError::Unavailable(
-            "optimal solving is for the 2×2×2 and the Pyraminx".into(),
+            "optimal solving is for the 2×2×2, the Pyraminx and the Skewbs".into(),
         ))?;
         if shape.n != 2 {
             return Err(SolveError::Unavailable(

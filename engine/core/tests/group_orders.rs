@@ -447,3 +447,38 @@ fn every_icosahedron_has_the_formula_number_of_states() {
         assert_eq!(c.distinct, Some(vertex_icosahedron_states(n)), "vertex {n}");
     }
 }
+
+/// The Skewb: Jaap Scherphuis's `6!/2 · 3⁸ · (4!/2) / 3²`, 3 149 280. Holding one tetrad of
+/// corners still (the four that are never turned), the six centres make even permutations, the
+/// other four corners even permutations too, and of the eight twists two follow from the rest.
+fn skewb_states() -> BigUint {
+    divide(even(6).mul(&big(3).pow(8)).mul(&even(4)), 3, 2)
+}
+
+/// The Skewb Ultimate: `6! · 2⁵ · 4! · 3⁶ / 4`, 100 776 960 (Jaap Scherphuis). The Skewb's six
+/// centres lie on two faces each, so a half turn of one in place shows: 2⁵, the last fixed.
+fn skewb_ultimate_states() -> BigUint {
+    let all = BigUint::factorial(6)
+        .mul(&big(2).pow(5))
+        .mul(&BigUint::factorial(4))
+        .mul(&big(3).pow(6));
+    divide(all, 4, 1)
+}
+
+#[test]
+fn the_skewb_formulas_match_the_published_figures() {
+    assert_eq!(skewb_states().to_string(), "3149280");
+    assert_eq!(skewb_ultimate_states().to_string(), "100776960");
+}
+
+#[test]
+fn the_skewb_has_the_published_number_of_states() {
+    let c = count_definition(&twistforge_core::skewb::skewb(), Appearance::plain);
+    assert_eq!(c.distinct, Some(skewb_states()));
+}
+
+#[test]
+fn the_skewb_ultimate_has_the_published_number_of_states() {
+    let c = count_definition(&twistforge_core::skewb::skewb_ultimate(), Appearance::plain);
+    assert_eq!(c.distinct, Some(skewb_ultimate_states()));
+}

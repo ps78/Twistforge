@@ -49,6 +49,14 @@ export type PuzzleSpec =
        * other piece fused to one neighbour, so that only U, F and R turn at home (`one-free-corner`).
        */
       model: BandagedModel;
+    }
+  | {
+      family: "skewb";
+      /**
+       * The Skewb mechanism (four corner axes, each cut through the centre): in a cube (`skewb`), or
+       * in a dodecahedron in twelve colours (`ultimate`, Meffert's Skewb Ultimate).
+       */
+      model: SkewbModel;
     };
 
 /** The cube-shaped cuboids on offer. */
@@ -56,6 +64,9 @@ export type CubeShapedModel = "3x3x9" | "3x3x9-ii" | "3x3x5";
 
 /** The bandaged cubes on offer. */
 export type BandagedModel = "one-free-corner";
+
+/** The Skewbs on offer. */
+export type SkewbModel = "skewb" | "ultimate";
 
 /** Compile a puzzle into the contract the renderer and runtime consume. */
 export interface CompileRequest {

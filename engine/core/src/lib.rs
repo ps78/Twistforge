@@ -18,6 +18,8 @@
 //! ([`cuboid`]) are the first jamming puzzles: their turns change the outline, so their
 //! pieces carry their own poses and a turn can be blocked ([`jam`]). Bandaged cubes
 //! ([`bandaged`]) are jamming puzzles too: a turn that would split a fused group is blocked.
+//! The Skewbs ([`skewb`]) are one mechanism, four corner axes cut through the centre, in a cube
+//! and in a dodecahedron.
 //!
 //! The JSON that crosses a bridge is defined in [`protocol`] and nowhere else, so the WASM
 //! exports and the solver service speak exactly the same format.
@@ -43,6 +45,7 @@ pub mod protocol;
 pub mod pyraminx;
 pub mod rng;
 pub mod scramble;
+pub mod skewb;
 pub mod solve;
 pub mod state;
 
