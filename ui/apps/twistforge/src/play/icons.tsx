@@ -194,6 +194,26 @@ function pocketBodies(yaw: number): Body[] {
   return [bottom, ...top.sort((a, b) => near(a) - near(b))];
 }
 
+/**
+ * The Square-2 seen from above: three layers of a cube, the top and bottom cut like a pie into
+ * twelve wedges through the centre, the middle cut once by the slice; the top layer tinted.
+ */
+function squareBodies(): Body[] {
+  // The planes through the vertical axis that the wedges lie between, the slice's first.
+  const radial: Plane[] = Array.from({ length: 6 }, (_, k) => {
+    const a = (15 + 30 * k) * (Math.PI / 180);
+    return { n: [Math.cos(a), 0, Math.sin(a)] as Vec, d: 0 };
+  });
+  // A layer of the cube from height `lo` to `hi`, cut by `cuts`.
+  const layer = (lo: number, hi: number, cuts: readonly Plane[], tinted: boolean): Body => ({
+    vertices: signs([1, 1, 1]).map((p) => [p[0], p[1] < 0 ? lo : hi, p[2]] as Vec),
+    normals: OCTA,
+    cuts,
+    tints: tinted ? [{ n: [0, 1, 0], d: lo }] : [],
+  });
+  return [layer(-1, -1 / 3, radial, false), layer(-1 / 3, 1 / 3, radial.slice(0, 1), false), layer(1 / 3, 1, radial, true)];
+}
+
 /** A puzzle family, by its wire name. */
 type Family = PuzzleSpec["family"];
 /** The three axes of a cube, up first. */
@@ -259,6 +279,8 @@ const DRAWINGS: Record<Family, Drawing> = {
   },
   // The Pocket Cube: a 2×2×2 of big cubes with one top corner made of eight small ones.
   pocket: { bodies: pocketBodies(0.62), yaw: 0.62, pitch: 0.5 },
+  // The Square-2: twelve wedges on top and below, the middle in two halves.
+  square: { bodies: squareBodies(), yaw: 0.62, pitch: 0.6 },
 };
 
 /** The corners of the face of `vertices` facing `n`, in order round it. */

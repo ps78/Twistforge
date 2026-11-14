@@ -1231,3 +1231,60 @@ And, building it:
 - **A family of its own, `pocket`, with a model** (`four-colour`), so the 2-colour edition can
   join it; not a model of `bandaged`, whose models are coloured 3×3×3s.
 - **Solved by the complete table**, as the bandaged cubes are: it holds 41 760 states.
+
+## 2026-11-14 — Pocket Cube: colours turned round, fused squares drawn whole
+
+The owner, looking at the Pocket Cube in the app:
+
+- **The small cubes' colours turned round**: what was green is yellow, yellow is blue and blue
+  is green. Now green looks along `x`, yellow along `y`, blue along `z` (`POCKET_SMALL`).
+- **No holes in the big cubes.** Each big cube fused from four cells showed a small black square
+  in the middle of its face, which the real puzzle does not have. The renderer bridged each two
+  fused neighbours, and the four bridges of a 2×2 square left the point where they meet bare
+  between their stickers' insets. Bridges that face each other are now bridged too
+  (`fusedBridges` in `packages/render/src/mesh.ts`), which fills the middle; a bridge found twice
+  is kept once. Only the drawing changed: what is fused, and the turns, are as before.
+- **A hand turns a layer with what is fused to it.** The owner: after a few turns `R` was
+  refused where the real puzzle turns the plane that holds every small cube. The engine blocked
+  exactly the turns the mechanism blocks (a random walk of 200 000 turns against the bandaged
+  3×3×3 by places agreed everywhere, now a test, `tests/pocket.rs`); what it lacked was the hand.
+  Gripping a face whose big cube reaches into the next layer turns that layer with it, as a
+  bandaged cube does. So `make` (and the runtime's `makeTurn`, which drags and clicks use) now
+  widens a turn refused as fused to the smallest block that takes every group it touches whole
+  (`PoseState::whole_groups`), and refuses it only when that is the whole axis or the wider block
+  is blocked itself. `R` at home is `Rw`; after `L B'`, `F` is `Fw` and `R` stays refused.
+  This replaces the 2026-11-09 rule that a hand never widens past a fused group, for every
+  family: on the owner's bandaged cube `M` at home is now `Lw`, `D` is `Dw`. Scrambles, solvers
+  and tables still turn blocks as they are (`turn`), so nothing they count changed.
+
+## 2026-11-14 — The Square-2: in scope, read as Jaap Scherphuis describes it
+
+The owner asked for the Square-2 ("start with the square-2"), which settles the open question
+in docs/m4-plan.md: Square-1-type puzzles, out of scope in design.md, are in now, the Square-2
+first.
+
+- **The geometry is Jaap Scherphuis's description** (his Square-2 page): a cube of three layers,
+  the top and bottom cut like a pie into twelve wedges of 30° (the cuts through the cube's
+  corners too, so each side of a layer shows an edge between two half corners), the middle cut
+  once, from front left to back right, into two halves. The slice's plane is one of the six
+  wedge planes, so every turn of `U` and `D` by a twelfth keeps the slice open: it never jams,
+  unlike a Square-1's. The middle layer's height is a third of the cube's, *to confirm* on the
+  owner's puzzle (`SQUARE2_MIDDLE`).
+- **A jamming puzzle, nothing new in the model**: an axis of order 12 (`U`, `D`), one of order
+  2 (the slice), the wedges as regions cut by planes that are no axis's. Its poses are the 24
+  rotations of a dodecagonal prism. Its cells are not boxes, so it has no grid: no checks for
+  holding together or bare faces, which no turn of it can break.
+- **Jaap's notation, not the Square-1's** `(x,y)/`: `U` and `D` clockwise by a twelfth seen
+  from their face (`U6` a half turn), `R` the slice (the right half turned over), `y` the whole
+  puzzle. It needed nothing in the parser. `(x,y)/` is not read; whether to read it is open.
+- **Scrambles turn `U`, `D` and `R` only** (`ScrambleBlocks::FaceLetters`, a new choice for any
+  puzzle: the outer layer each face letter names), never the left half, which is the slice with
+  the puzzle turned over and would read `2R`.
+- **Solved by swapping wedges two pairs at a time** (`solve/square.rs`), a solver for this
+  mechanism, recognised by its axes, behind the look check like every other. The slots the
+  wedges lie in are permuted by each turn the same way whatever lies in them, so the puzzle is
+  a permutation group on 24 slots and a flip of the middle; its order is 2 · 24!, Jaap's count,
+  checked by Schreier–Sims in the tests. No sequence `R (a,b) R (c,d) R (e,f) R` cycles three
+  wedges alone, but some swap two pairs, which conjugated by the shortest setup over ordered
+  quadruples of slots solve any even arrangement. Correct first: about 150 turns. Shorter
+  solutions (a two-phase search through the shapes, as for the Square-1) are for later.

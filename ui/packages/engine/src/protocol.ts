@@ -74,6 +74,15 @@ export type PuzzleSpec =
        * ones blue, green and yellow).
        */
       model: PocketModel;
+    }
+  | {
+      family: "square";
+      /**
+       * A Square-1-type puzzle: three layers, `U` and `D` turning by twelfths, a vertical slice
+       * turning the right half by a half (`square-2`: the Square-1 with its corners cut in half,
+       * so the slice always turns).
+       */
+      model: SquareModel;
     };
 
 /** The cube-shaped cuboids on offer. */
@@ -90,6 +99,9 @@ export type MirrorModel = "3x3x3";
 
 /** The Pocket Cubes on offer. */
 export type PocketModel = "four-colour";
+
+/** The Square-1-type puzzles on offer. */
+export type SquareModel = "square-2";
 
 /** Compile a puzzle into the contract the renderer and runtime consume. */
 export interface CompileRequest {

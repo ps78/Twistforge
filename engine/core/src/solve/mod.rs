@@ -16,6 +16,8 @@
 //!   colours solved in the group of turn sequences that keep the shape, by the solvers above on
 //!   the shape-keeping turns where they can, and otherwise by [`words`], word tables over a
 //!   stabiliser chain, which work for any group.
+//! - [`square`]: the Square-2, whose turns never jam: read as a permutation of its 24 wedges
+//!   and solved by 3-cycles.
 //! - [`free`]: how the shape is restored on the bigger ones. The turns nothing ever blocks form
 //!   a group; they are compiled as an ordinary puzzle (a 4×4×6's are a 4×4×4's), the scrambled
 //!   shape is read as one of its states, and the solvers above solve it by look. Where they do
@@ -38,6 +40,7 @@ pub mod moves;
 pub mod poses;
 pub mod shapes;
 pub mod skewb;
+pub mod square;
 pub mod table;
 pub mod twophase;
 pub mod words;
@@ -60,6 +63,7 @@ use crate::jam::PoseState;
 use poses::{MAX_POSE_STATES, PoseTable};
 use shapes::ShapeSolver;
 use skewb::{SkewbParts, SkewbShape};
+use square::SquareParts;
 use twophase::{CubeParts, TwoPhase};
 
 /// The solvers a request may ask for.
@@ -113,6 +117,33 @@ impl From<CommutatorError> for SolveError {
             CommutatorError::OutOfReach(m) => Self::Unavailable(m),
         }
     }
+}
+
+/// A jamming puzzle's solution, made again with the full rules on `state` and checked by look
+/// before it is returned: what every jamming solver's answer goes through.
+fn checked(
+    puzzle: &CompiledPuzzle,
+    state: &PoseState,
+    method: Method,
+    optimal: bool,
+    turns: Vec<Turn>,
+) -> Result<Solution, SolveError> {
+    let mut check = state.clone();
+    for turn in &turns {
+        check
+            .turn(puzzle, turn)
+            .map_err(|b| SolveError::Failed(format!("a turn of the solution is blocked: {b}")))?;
+    }
+    if !check.is_solved(puzzle) {
+        return Err(SolveError::Failed(format!(
+            "the {method:?} solver's answer does not look solved"
+        )));
+    }
+    Ok(Solution {
+        method,
+        optimal,
+        turns,
+    })
 }
 
 /// Two-phase stops searching at a solution this short.
@@ -237,6 +268,7 @@ pub struct Solvers {
     skewb: OnceLock<Result<Arc<SkewbParts>, String>>,
     poses: OnceLock<Result<Arc<PoseTable>, String>>,
     shapes: OnceLock<Result<Arc<ShapeSolver>, String>>,
+    square: OnceLock<Result<Arc<SquareParts>, String>>,
 }
 
 impl Solvers {
@@ -326,6 +358,20 @@ impl Solvers {
         method: Method,
         on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
     ) -> Result<Solution, SolveError> {
+        // The Square-2 is a permutation puzzle in disguise: 3-cycles of its wedges.
+        if let Ok(parts) = self.square(puzzle) {
+            if !matches!(method, Method::Auto | Method::Commutator) {
+                return Err(SolveError::Unavailable(
+                    "the Square-2 is solved by 3-cycles of its wedges".into(),
+                ));
+            }
+            let turns = if state.is_solved(puzzle) {
+                Vec::new()
+            } else {
+                parts.solve(puzzle, state).map_err(SolveError::Failed)?
+            };
+            return checked(puzzle, state, Method::Commutator, false, turns);
+        }
         let chosen = match method {
             Method::Optimal | Method::Shape => method,
             Method::Auto if self.fits_a_table(puzzle, on_progress)? => Method::Optimal,
@@ -352,22 +398,14 @@ impl Solvers {
             let shapes = self.shape_solver(puzzle, on_progress)?;
             (shapes.solve(puzzle, state, on_progress)?, false)
         };
-        let mut check = state.clone();
-        for turn in &turns {
-            check.turn(puzzle, turn).map_err(|b| {
-                SolveError::Failed(format!("a turn of the solution is blocked: {b}"))
-            })?;
-        }
-        if !check.is_solved(puzzle) {
-            return Err(SolveError::Failed(format!(
-                "the {chosen:?} solver's answer does not look solved"
-            )));
-        }
-        Ok(Solution {
-            method: chosen,
-            optimal,
-            turns,
-        })
+        checked(puzzle, state, chosen, optimal, turns)
+    }
+
+    /// The Square-2's solver, built on first use and kept; why not, for any other puzzle.
+    fn square(&self, puzzle: &CompiledPuzzle) -> Result<Arc<SquareParts>, String> {
+        self.square
+            .get_or_init(|| SquareParts::build(puzzle).map(Arc::new))
+            .clone()
     }
 
     /// The puzzle's whole-puzzle rotations, found once.

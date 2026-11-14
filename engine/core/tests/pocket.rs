@@ -17,6 +17,7 @@ use twistforge_core::geometry::{Plane, Vec3};
 use twistforge_core::jam::{self, PoseState, Why};
 use twistforge_core::notation::{self, Turn};
 use twistforge_core::pocket::{POCKET_PURPLE, POCKET_SMALL, POCKET_UNIT, pocket_cube};
+use twistforge_core::rng::Rng;
 use twistforge_core::solve::poses::PoseTable;
 use twistforge_core::solve::{Method, Solvers};
 
@@ -241,6 +242,118 @@ fn a_thick_layer_turns_about_the_mechanisms_centre_and_stands_out() {
         Why::Fused
     );
     assert!(opened.clone().turn(&p, &u).is_ok());
+}
+
+#[test]
+fn a_hand_turns_a_face_with_the_big_cubes_fused_across_its_cut() {
+    let p = pocket();
+    // The names a hand's turns come back as, from solved.
+    let made = |text: &str| {
+        let mut state = PoseState::solved(&p);
+        jam::apply_moves(&p, &mut state, &notation::parse(&p, text).unwrap())
+            .map(|moves| notation::format(&p, &moves))
+            .map_err(|(index, blocked)| (index, blocked.why))
+    };
+    // At home R, U and F turn the half of the cube that holds every small cube, as a 2×2×2's
+    // faces turn; the thick faces turn alone.
+    for (face, half) in [("R", "Rw"), ("U", "Uw"), ("F", "Fw"), ("R'", "Rw'")] {
+        assert_eq!(made(face), Ok(half.to_owned()));
+    }
+    for face in ["L", "D", "B"] {
+        assert_eq!(made(face), Ok(face.to_owned()));
+    }
+    // After L B' the front half, small cubes and all, still turns by F.
+    assert_eq!(made("L B' F"), Ok("L B' Fw".to_owned()));
+    // R would take in big cubes that reach every layer: the mechanism holds it, and so does
+    // the hand.
+    assert_eq!(made("L B' R"), Err((2, Why::Fused)));
+}
+
+/// Each piece's place in the mechanism at home: the side of the two cuts its centre lies on
+/// along each axis, -1, 0 or 1. A turn carries these places as it carries the pieces, whatever
+/// the outline does.
+fn mechanism_places(p: &CompiledPuzzle) -> Vec<[f64; 3]> {
+    let cut = POCKET_UNIT / 2.0;
+    let side = |v: f64| {
+        if v > cut + 1e-6 {
+            1.0
+        } else if v < -cut - 1e-6 {
+            -1.0
+        } else {
+            0.0
+        }
+    };
+    p.pieces
+        .iter()
+        .map(|piece| {
+            let points: Vec<Vec3> = piece
+                .cell
+                .iter()
+                .flat_map(|f| f.polygon.vertices.iter().copied())
+                .collect();
+            let n = points.len() as f64;
+            let sum = points
+                .iter()
+                .fold([0.0; 3], |a, v| [a[0] + v.x, a[1] + v.y, a[2] + v.z]);
+            sum.map(|c| side(c / n))
+        })
+        .collect()
+}
+
+#[test]
+fn a_block_turns_exactly_when_the_mechanism_lets_it() {
+    // The oracle is the bandaged 3×3×3 by places alone: a block of layers turns unless a fused
+    // group has pieces both in it and out of it. Checked on every block, by a quarter, at every
+    // step of a long random walk.
+    let p = pocket();
+    let jam = p.jamming.as_ref().unwrap();
+    let homes = mechanism_places(&p);
+    let blocks: Vec<Turn> = (0..3)
+        .flat_map(|axis| {
+            [(0, 0), (1, 1), (2, 2), (0, 1), (1, 2)].map(|(low, high)| Turn {
+                axis,
+                layers: low..=high,
+                amount: 1,
+            })
+        })
+        .collect();
+    let mut rng = Rng::new(7);
+    let mut state = PoseState::solved(&p);
+    for _ in 0..2_000 {
+        let mut open = Vec::new();
+        for block in &blocks {
+            let direction = p.axes[block.axis].direction;
+            // The layer a piece's place is in now: 0 at the axis's tip.
+            let layer = |piece: usize| {
+                let m = jam.poses[state.poses[piece] as usize];
+                let h = homes[piece];
+                let place = [0, 1, 2].map(|i| m[i][0] * h[0] + m[i][1] * h[1] + m[i][2] * h[2]);
+                let along =
+                    place[0] * direction.x + place[1] * direction.y + place[2] * direction.z;
+                if along > 0.5 {
+                    0
+                } else if along < -0.5 {
+                    2
+                } else {
+                    1
+                }
+            };
+            let splits = jam.bandages.iter().any(|group| {
+                let inside = group
+                    .iter()
+                    .filter(|&&piece| block.layers.contains(&layer(piece)))
+                    .count();
+                inside > 0 && inside < group.len()
+            });
+            let mut next = state.clone();
+            let made = next.turn(&p, block);
+            assert_eq!(made.is_ok(), !splits, "{block:?} from {:?}", state.poses);
+            if made.is_ok() {
+                open.push(next);
+            }
+        }
+        state = open.swap_remove(rng.below(open.len()));
+    }
 }
 
 #[test]

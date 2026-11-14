@@ -35,7 +35,9 @@ first of six puzzles the owner asked for (the plan is at the end of `docs/m4-pla
 Mirror Blocks (`mirror.rs`, the same day), a jamming puzzle that never jams, whose bare faces may
 show anywhere (`BareFaces`), solved by the cuboid solver's free turns, and Meffert's Pocket Cube
 (`pocket.rs`, the same day), a bandaged 3×3×3 off its centre whose small cubes are painted apart
-(`paints`), solved optimally from a complete table. What
+(`paints`), solved optimally from a complete table, and the Square-2 (`square2.rs`, the same day), the first
+Square-1-type puzzle: twelve wedges on top and below, turned by twelfths, a slice that never
+jams, solved by double swaps of wedges (`solve/square.rs`). What
 is left of M3 is **true N×N reduction**. What is left of M4 is the shapes the free turns do not
 reach (a 2×4×6's two kinds of states, a 3×5×7's cap turned by a quarter), the 9×10×10, building any
 cube-shaped cuboid in the app, more bandaged cubes and the even Megaminx sizes

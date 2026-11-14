@@ -149,6 +149,10 @@ describe("the runtime state", () => {
       { family: "bandaged", model: "one-free-corner" },
       // Mirror Blocks: off its centre, never jammed, bare faces showing wherever pieces stand out.
       { family: "mirror", model: "3x3x3" },
+      // The Pocket Cube: faces turned with the big cubes fused across their cuts.
+      { family: "pocket", model: "four-colour" },
+      // The Square-2: an axis of order 12, wedges that are not boxes, so no grid at all.
+      { family: "square", model: "square-2" },
     ];
     for (const [n, spec] of specs.entries()) {
       const p = compileSync(spec);
@@ -198,9 +202,35 @@ describe("the runtime state", () => {
       expect(isBlocked(p, state, { axis, layers: [0, 0], amount: 1 })).toBe(false);
       expect(isBlocked(p, state, { axis, layers: [2, 2], amount: 1 })).toBe(true);
       expect(isBlocked(p, state, { axis, layers: [1, 1], amount: 2 })).toBe(true);
-      // A hand cannot widen its way past a fused group.
-      expect(makeTurn(p, state, { axis, layers: [1, 1], amount: 1 })).toBeNull();
+      // A hand turns the slice with what is fused to it: the slice and one face, as the engine does.
+      const made = makeTurn(p, state, { axis, layers: [1, 1], amount: 1 });
+      expect(made).not.toBeNull();
+      expect(made!.layers[1] - made!.layers[0]).toBe(1);
+      expect(isLayerStuck(p, state, axis, [1, 1])).toBe(false);
     }
+  });
+
+  it("turns a Pocket Cube face with the big cubes fused across its cut, as a hand does", () => {
+    const spec: PuzzleSpec = { family: "pocket", model: "four-colour" };
+    const p = compileSync(spec);
+    const state = solvedState(p);
+    // At home R, U and F each turn the half that holds the small cubes, as the engine names Rw, Uw, Fw.
+    for (let axis = 0; axis < 3; axis++) {
+      expect(isBlocked(p, state, { axis, layers: [0, 0], amount: 1 })).toBe(true);
+      expect(makeTurn(p, state, { axis, layers: [0, 0], amount: 1 })!.layers).toEqual([0, 1]);
+      expect(isLayerStuck(p, state, axis, [0, 0])).toBe(false);
+    }
+    // After L B', R would take in big cubes that reach every layer: refused, by the engine too.
+    const lb: Turn[] = [
+      { axis: 0, layers: [2, 2], amount: 3 },
+      { axis: 2, layers: [2, 2], amount: 1 },
+    ];
+    const engine = resultSync({ kind: "algorithm", puzzle: spec, moves: "L B'" }) as AlgorithmResult;
+    expect(engine.turns.map((t) => t.layers)).toEqual(lb.map((t) => t.layers));
+    for (const t of engine.turns) applyTurn(p, state, t);
+    expect(makeTurn(p, state, { axis: 0, layers: [0, 0], amount: 1 })).toBeNull();
+    expect(isLayerStuck(p, state, 0, [0, 0])).toBe(true);
+    expect(makeTurn(p, state, { axis: 2, layers: [0, 0], amount: 1 })!.layers).toEqual([0, 1]);
   });
 
   it("turns the 3×3×9 II's thin top layer round its white centre, and blocks it after R", () => {

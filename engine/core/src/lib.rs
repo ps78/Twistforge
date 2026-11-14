@@ -22,7 +22,8 @@
 //! and in a dodecahedron. Mirror Blocks ([`mirror`]) are the 3×3×3's mechanism in a cube off its
 //! centre: a jamming puzzle that never jams, told apart by the sizes of its pieces. Meffert's
 //! Pocket Cube ([`pocket`]) is the same mechanism off its centre with its cells fused into big
-//! cubes round a corner of small ones.
+//! cubes round a corner of small ones. The Square-2 ([`square2`]) is the first Square-1-type
+//! puzzle: twelve wedges on top and below that turn by twelfths, and a slice that never jams.
 //!
 //! The JSON that crosses a bridge is defined in [`protocol`] and nowhere else, so the WASM
 //! exports and the solver service speak exactly the same format.
@@ -52,6 +53,7 @@ pub mod rng;
 pub mod scramble;
 pub mod skewb;
 pub mod solve;
+pub mod square2;
 pub mod state;
 
 /// The engine's name and version, as reported by every bridge.

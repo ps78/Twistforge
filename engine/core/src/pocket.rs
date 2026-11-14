@@ -9,15 +9,15 @@
 //! one corner, the `UFR` one here, made of the eight cells of side `s` that the cuts leave there.
 //! The innermost of those is the mechanism's core, never seen.
 //!
-//! At home only the thick layers `L`, `D` and `B` turn, since every other layer would split a
-//! big cube. But a thick layer turns about the mechanism's centre, not its own, so a quarter
+//! At home only the thick layers `L`, `D` and `B` turn alone, since every other layer would split a
+//! big cube (a hand turning `R` turns the half with the small cubes, `Rw`: [`crate::jam`]). But a thick layer turns about the mechanism's centre, not its own, so a quarter
 //! turn stands it out past the cube by `s` on one side, and the cells of the big cubes then lie
 //! where other cuts run: which turns are open depends on where the pieces are. That makes it a
 //! jamming puzzle ([`crate::jam`]) with fused groups (as [`crate::bandaged`]) and an outline off
 //! the centre (as [`crate::mirror`]), whose pieces show their bare sides wherever they stand out.
 //!
 //! Colours are the 4-colour edition's, as the owner chose: the big cubes purple all over, the
-//! small cubes blue on the faces that look along `x`, green along `y` and yellow along `z`. The
+//! small cubes green on the faces that look along `x`, yellow along `y` and blue along `z`. The
 //! three big cubes fused from four cells are told apart from the three fused from two only by
 //! where they can go (each holds a centre of the mechanism, which never leaves its face), so a
 //! solved Pocket Cube may have big cubes of one kind swapped: the "several solved states" that
@@ -33,7 +33,7 @@ use crate::geometry::{Plane, Vec3};
 pub const POCKET_PURPLE: &str = "#7a3fa8";
 
 /// The colours of the small cubes' stickers that look along `x`, `y` and `z`.
-pub const POCKET_SMALL: [&str; 3] = ["#1f6fe0", "#2fa04c", "#f2c40f"];
+pub const POCKET_SMALL: [&str; 3] = ["#2fa04c", "#f2c40f", "#1f6fe0"];
 
 /// The width of the small cubes and of the mechanism's centre layer, in a cube of side 2.
 pub const POCKET_UNIT: f64 = 0.5;

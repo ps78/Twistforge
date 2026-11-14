@@ -49,12 +49,13 @@ project images onto it, and later design whole new mechanisms and print them.
 | Skewbs | The Skewb, Meffert's Skewb Ultimate (the Skewb Diamond is the face-turning octahedron of 2) | **Built 2026-11-14**: four corner axes cut through the centre, in a cube and in a dodecahedron, each matching its published count; solved optimally ([m4-plan.md](m4-plan.md#plan-six-more-puzzles-2026-11-14)). |
 | Mirror Blocks | A 3×3×3 in a cube off its centre, one colour | **Built 2026-11-14** as a jamming puzzle that never jams, bare faces showing anywhere; solved by the free turns (a supercube) in about 20 turns ([m4-plan.md](m4-plan.md#mirror-blocks-built-2026-11-14)). The real offsets are to be measured. |
 | Pocket Cube | Meffert's (Justin Eplett): a 2×2×2 to look at, one corner of eight small cubes, off its centre | **Built 2026-11-14** as a bandaged, jamming 3×3×3 in a cube off its centre (layers s, s, 2s), the small cubes painted apart from the big ones (`paints`); solved optimally from a table of 41 760 states ([m4-plan.md](m4-plan.md#mefferts-pocket-cube-built-2026-11-14)). |
+| Square-1 type | The Square-2 (the Square-1 with its corners cut in half) | **Built 2026-11-14** as a jamming puzzle: `U` and `D` by twelfths, the slice by a half, twelve wedges on top and below; the slice never jams, the outline changes. Solved by swapping wedges two pairs at a time, about 150 turns ([m4-plan.md](m4-plan.md#the-square-2-built-2026-11-14)). Next: the Square-1. |
 | Bandaged cubes | Any of the above with pieces fused together | Read as **bandaged** (fused pieces block some turns), see [open decisions](#open-decisions). **Built 2026-11-09: the owner's 3×3×3 with one free corner**, played and solved optimally; bandages are fused groups of cells on a jamming definition ([jamming puzzles](#jamming-puzzles)). Next: more models, then building one in the app. |
 | Builder variants | Any of the above with a new outer shape or images | Same mechanism, new appearance. |
 | New mechanisms | Optional | User-defined cut planes and axes. |
 
 **Out of scope for now:** jumbling puzzles (turns by non-symmetry angles, Helicopter Cube and
-similar), shape-shifting puzzles other than the cuboids (Square-1), sliding puzzles, and anything
+similar), shape-shifting puzzles other than the cuboids and the Square-2, sliding puzzles, and anything
 that is not a rotation of rigid pieces around fixed axes.
 
 ## Principles

@@ -341,3 +341,29 @@ export function fusedBridge(a: readonly CellFace[], b: readonly CellFace[]): Cel
     return face;
   });
 }
+
+/**
+ * Every bridge a fused group needs ([`fusedBridge`]), given its pieces' cells: one between each
+ * two pieces that share a face, then one between each two of those bridges that face each other.
+ * Four pieces fused in a square (a Pocket Cube's big cube) have four bridges that meet round the
+ * middle, and their stickers' insets would leave a hole there; the second round fills it. Bridges
+ * found twice (the square's middle, from either pair of opposite bridges) are kept once.
+ */
+export function fusedBridges(cells: readonly (readonly CellFace[])[]): CellFace[][] {
+  /** The bridges between each two of `among` that share a face. */
+  const between = (among: readonly (readonly CellFace[])[]) =>
+    among.flatMap((a, i) =>
+      among.slice(i + 1).flatMap((b) => {
+        const bridge = fusedBridge(a, b);
+        return bridge ? [bridge] : [];
+      }),
+    );
+  const first = between(cells);
+  const out = [...first];
+  const centre = (cell: readonly CellFace[]) => mean(cell.flatMap((f) => f.vertices));
+  for (const bridge of between(first)) {
+    const c = centre(bridge);
+    if (!out.some((other) => length(sub(centre(other), c)) < 1e-9)) out.push(bridge);
+  }
+  return out;
+}

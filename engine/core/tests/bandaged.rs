@@ -97,12 +97,13 @@ fn a_turn_that_would_split_a_fused_group_says_so() {
         blocked.to_string(),
         "it would split pieces that are fused together"
     );
-    // A hand cannot widen its way past a fused group either.
+    // A hand turns what is fused to the layer with it: `M` takes `L` along, as `Lw` does.
     let m = notation::parse(&p, "M").unwrap()[0].turn(&p);
-    assert_eq!(
-        PoseState::solved(&p).make(&p, &m).unwrap_err().why,
-        Why::Fused
-    );
+    assert_eq!(PoseState::solved(&p).make(&p, &m).unwrap().layers, 1..=2);
+    // Unless the groups it would take in reach every layer.
+    let mut state = after(&p, "L B'");
+    let r = notation::parse(&p, "R").unwrap()[0].turn(&p);
+    assert_eq!(state.make(&p, &r).unwrap_err().why, Why::Fused);
 }
 
 #[test]
@@ -161,7 +162,7 @@ fn the_protocol_offers_the_owners_cube() {
         12
     );
     let message = failure(serde_json::json!({
-        "kind": "algorithm", "puzzle": puzzle, "moves": "R D"
+        "kind": "algorithm", "puzzle": puzzle, "moves": "L B' R"
     }));
     assert!(message.contains("fused"), "{message}");
     let solved = done(serde_json::json!({"kind": "solve", "puzzle": puzzle, "moves": ""}));

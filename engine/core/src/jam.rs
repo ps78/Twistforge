@@ -919,13 +919,30 @@ impl PoseState {
     /// If exactly one of the two passes every rule, that is the turn made; if neither or both
     /// does, `turn` stays refused for its own reason, since a hand could not say which.
     ///
+    /// A turn refused because it would split a fused group is widened too, the other way: a
+    /// hand that turns a layer turns whatever is fused to it, and with it the layers those pieces
+    /// lie in ([`PoseState::whole_groups`]). On Meffert's Pocket Cube, `R` with a big cube across
+    /// its cut turns the half that holds every small cube.
+    ///
     /// Scrambles use [`PoseState::turn`] instead: a widened block is a turn of its own there.
     pub fn make(&mut self, puzzle: &CompiledPuzzle, turn: &Turn) -> Result<Turn, Blocked> {
         let blocked = match self.turn(puzzle, turn) {
             Ok(()) => return Ok(turn.clone()),
-            // Nothing a hand does widens a turn past a piece across its cut or a fused group
-            // it would split: those block outright.
-            Err(blocked) if matches!(blocked.why, Why::Across | Why::Fused) => return Err(blocked),
+            // Nothing a hand does widens a turn past a piece across its cut.
+            Err(blocked) if blocked.why == Why::Across => return Err(blocked),
+            Err(blocked) if blocked.why == Why::Fused => {
+                let Some(wider) = self.whole_groups(puzzle, turn) else {
+                    return Err(blocked);
+                };
+                let mut next = self.clone();
+                return match next.turn(puzzle, &wider) {
+                    Ok(()) => {
+                        *self = next;
+                        Ok(wider)
+                    }
+                    Err(_) => Err(blocked),
+                };
+            }
             Err(blocked) => blocked,
         };
         let last = puzzle.axes[turn.axis].layer_count() - 1;
@@ -953,6 +970,46 @@ impl PoseState {
         }
     }
 
+    /// The smallest block round `turn`'s that takes every fused group it touches whole, short
+    /// of the whole axis, if that block has no piece across its cuts: the turn a hand makes when
+    /// it turns a layer that a fused group reaches out of. Grown until nothing more joins, since a
+    /// group taken in may bring layers that touch another.
+    fn whole_groups(&self, puzzle: &CompiledPuzzle, turn: &Turn) -> Option<Turn> {
+        let jam = data(puzzle);
+        let axis = &puzzle.axes[turn.axis];
+        let last = axis.layer_count() - 1;
+        let (mut low, mut high) = (*turn.layers.start(), *turn.layers.end());
+        let spans: Vec<(usize, usize)> = (0..puzzle.pieces.len())
+            .map(|piece| layer_span(axis, jam.extent(piece, self.poses[piece], turn.axis)))
+            .collect();
+        loop {
+            let mut grown = (low, high);
+            for group in &jam.bandages {
+                if group
+                    .iter()
+                    .any(|&p| spans[p].0 <= high && spans[p].1 >= low)
+                {
+                    for &p in group {
+                        grown = (grown.0.min(spans[p].0), grown.1.max(spans[p].1));
+                    }
+                }
+            }
+            if grown == (low, high) {
+                break;
+            }
+            (low, high) = grown;
+        }
+        if (low, high) == (*turn.layers.start(), *turn.layers.end()) || (low == 0 && high == last) {
+            return None;
+        }
+        let wider = Turn {
+            axis: turn.axis,
+            layers: low..=high,
+            amount: turn.amount,
+        };
+        self.turn_pieces(puzzle, &wider).ok().map(|_| wider)
+    }
+
     /// Whether the puzzle is still one thing: every piece joined to the rest face to face.
     pub fn holds_together(&self, puzzle: &CompiledPuzzle) -> bool {
         data(puzzle).holds_together(&self.poses)
@@ -962,6 +1019,22 @@ impl PoseState {
     pub fn is_solved(&self, puzzle: &CompiledPuzzle) -> bool {
         data(puzzle).looks_solved(&self.poses)
     }
+}
+
+/// The layers of `axis` a piece reaching from `low` to `high` along it lies in, first and last.
+/// Cuts run from the tip down, so layer `k` lies below `cuts[k - 1]` and above `cuts[k]`.
+fn layer_span(axis: &Axis, (low, high): (f64, f64)) -> (usize, usize) {
+    let first = axis
+        .cuts
+        .iter()
+        .filter(|&&cut| high <= cut + POINT_TOLERANCE)
+        .count();
+    let last = axis
+        .cuts
+        .iter()
+        .position(|&cut| low >= cut - POINT_TOLERANCE)
+        .unwrap_or(axis.cuts.len());
+    (first, last.max(first))
 }
 
 /// Applies moves in order, as a hand would ([`PoseState::make`]), and returns the moves made: a
@@ -988,8 +1061,8 @@ pub fn apply_moves(
     Ok(made)
 }
 
-/// The blocks of layers a scramble turns on an axis of `n` layers ([`ScrambleBlocks`]).
-fn scramble_blocks(puzzle: &CompiledPuzzle, n: usize) -> Vec<RangeInclusive<usize>> {
+/// The blocks of layers a scramble turns on `axis`, of `n` layers ([`ScrambleBlocks`]).
+fn scramble_blocks(puzzle: &CompiledPuzzle, axis: usize, n: usize) -> Vec<RangeInclusive<usize>> {
     let mut blocks = Vec::new();
     match puzzle.scramble_blocks {
         ScrambleBlocks::EitherEnd => {
@@ -1006,16 +1079,24 @@ fn scramble_blocks(puzzle: &CompiledPuzzle, n: usize) -> Vec<RangeInclusive<usiz
             }
         }
         ScrambleBlocks::EveryLayer => blocks.extend((0..n).map(|layer| layer..=layer)),
+        ScrambleBlocks::FaceLetters => {
+            for t in puzzle.notation.faces.iter().filter(|t| t.axis == axis) {
+                let layer = if t.from_tip { 0 } else { n - 1 };
+                if !blocks.contains(&(layer..=layer)) {
+                    blocks.push(layer..=layer);
+                }
+            }
+        }
     }
     blocks
 }
 
-/// The blocks the search for unbroken bonds may turn on an axis of `n` layers: the scramble's
+/// The blocks the search for unbroken bonds may turn on `axis`, of `n` layers: the scramble's
 /// own, and every single layer too. A middle slice is often the only way to carry pieces where
 /// other layers can split them: a 3×3×9 II's top centre reaches the thin middle layers only by
 /// a quarter turn of the slice through it, which no block from an end makes.
-fn search_blocks(puzzle: &CompiledPuzzle, n: usize) -> Vec<RangeInclusive<usize>> {
-    let mut blocks = scramble_blocks(puzzle, n);
+fn search_blocks(puzzle: &CompiledPuzzle, axis: usize, n: usize) -> Vec<RangeInclusive<usize>> {
+    let mut blocks = scramble_blocks(puzzle, axis, n);
     if n > 1 {
         for layer in 0..n {
             if !blocks.contains(&(layer..=layer)) {
@@ -1047,9 +1128,9 @@ fn block_list(puzzle: &CompiledPuzzle, search: bool) -> Vec<(usize, RangeInclusi
         .flat_map(|(axis, info)| {
             let n = info.layer_count();
             let blocks = if search {
-                search_blocks(puzzle, n)
+                search_blocks(puzzle, axis, n)
             } else {
-                scramble_blocks(puzzle, n)
+                scramble_blocks(puzzle, axis, n)
             };
             blocks.into_iter().map(move |layers| (axis, layers))
         })
@@ -1088,7 +1169,7 @@ fn keeps_open(puzzle: &CompiledPuzzle, open: &[bool], after: &PoseState) -> bool
 fn leaves_open(puzzle: &CompiledPuzzle, next: &PoseState, turn: &Turn) -> bool {
     puzzle.axes.iter().enumerate().all(|(axis, info)| {
         axis == turn.axis
-            || scramble_blocks(puzzle, info.layer_count())
+            || scramble_blocks(puzzle, axis, info.layer_count())
                 .into_iter()
                 .any(|layers| {
                     let probe = Turn {
@@ -1128,7 +1209,7 @@ fn draw(
             if previous.is_some_and(|p| (p.axis == axis) != same_axis) {
                 continue;
             }
-            for layers in scramble_blocks(puzzle, info.layer_count()) {
+            for layers in scramble_blocks(puzzle, axis, info.layer_count()) {
                 if previous.is_some_and(|p| p.axis == axis && p.layers == layers) {
                     continue;
                 }

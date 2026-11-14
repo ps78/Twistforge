@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { CompiledPuzzle } from "@twistforge/engine";
 import { compileSync } from "@twistforge/engine/node";
-import { cellWidth, fusedBridge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
+import { cellWidth, fusedBridge, fusedBridges, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
 import { cross, dot, length, mean, sub, type Vec3 } from "./vec";
 
 /** The compiled `size`-cube. */
@@ -193,5 +193,28 @@ describe("fused bridges", () => {
     }
     // Eleven pairs, and the triple's edge with each of its two centres.
     expect(bridges).toBe(13);
+  });
+});
+
+describe("fused groups", () => {
+  it("fill the middle where four fused pieces meet, so their stickers have no hole", () => {
+    const p = compileSync({ family: "pocket", model: "four-colour" });
+    const style = styleFor(0.5, p.pieces.length);
+    const squares = p.jamming!.bandages!.filter((g) => g.length === 4);
+    expect(squares).toHaveLength(3);
+    for (const group of squares) {
+      const cells = group.map((id) => p.pieces[id]!.cell);
+      const bridges = fusedBridges(cells);
+      // Four between neighbours, and one in the middle, found once.
+      expect(bridges).toHaveLength(5);
+      const middle = mean(cells.map((cell) => mean(cell.flatMap((f) => f.vertices))));
+      const fill = bridges.find((b) => length(sub(mean(b.flatMap((f) => f.vertices)), middle)) < 1e-9);
+      expect(fill).toBeDefined();
+      expect(fill!.some((f) => f.sticker !== undefined)).toBe(true);
+      expect(openEdges(roundedCell(fill!, style))).toBe(0);
+    }
+    // A pair has its one bridge and nothing more.
+    const pair = p.jamming!.bandages!.find((g) => g.length === 2)!;
+    expect(fusedBridges(pair.map((id) => p.pieces[id]!.cell))).toHaveLength(1);
   });
 });
