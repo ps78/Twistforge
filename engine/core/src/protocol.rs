@@ -32,6 +32,7 @@ use crate::octahedron;
 use crate::perm::Permutation;
 use crate::pyraminx;
 use crate::scramble;
+use crate::skewb;
 use crate::solve::{self, Solvers};
 use crate::state::{SolvedLooks, State};
 
@@ -122,6 +123,23 @@ pub enum PuzzleSpec {
         /// Which one.
         model: BandagedModelWire,
     },
+    /// The Skewb mechanism (four corner axes, each cut through the centre) in one of the shells
+    /// in [`SkewbModel`].
+    Skewb {
+        /// Which one.
+        model: SkewbModel,
+    },
+}
+
+/// The Skewbs on offer, by the names the wire uses.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum SkewbModel {
+    /// The Skewb: a cube.
+    #[serde(rename = "skewb")]
+    Skewb,
+    /// Meffert's Skewb Ultimate: a dodecahedron in twelve colours.
+    #[serde(rename = "ultimate")]
+    Ultimate,
 }
 
 /// The bandaged cubes on offer, by the names the wire uses.
@@ -980,6 +998,10 @@ fn compile_spec(spec: &PuzzleSpec) -> Result<Rc<CompiledPuzzle>, JobError> {
         }
         PuzzleSpec::CubeShaped { model } => cuboid::cube_shaped((*model).into()),
         PuzzleSpec::Bandaged { model } => bandaged::bandaged((*model).into()),
+        PuzzleSpec::Skewb { model } => match model {
+            SkewbModel::Skewb => skewb::skewb(),
+            SkewbModel::Ultimate => skewb::skewb_ultimate(),
+        },
     };
     let puzzle = Rc::new(
         compiler::compile(&definition).map_err(|e| JobError::Invalid(format!("compile: {e}")))?,
@@ -1612,6 +1634,35 @@ mod tests {
                 matches!(event, JobEvent::Failed { .. }),
                 "{request} gave {event:?}"
             );
+        }
+    }
+
+    #[test]
+    fn the_skewbs_go_through_the_protocol() {
+        let skewb =
+            done(json!({"kind": "compile", "puzzle": {"family": "skewb", "model": "skewb"}}));
+        assert_eq!(skewb["name"], "Skewb");
+        assert_eq!(skewb["faces"].as_array().unwrap().len(), 6);
+        assert_eq!(skewb["stickers"].as_array().unwrap().len(), 30);
+        let ultimate = done(json!({
+            "kind": "compile", "puzzle": {"family": "skewb", "model": "ultimate"}
+        }));
+        assert_eq!(ultimate["name"], "Skewb Ultimate");
+        assert_eq!(ultimate["faces"].as_array().unwrap().len(), 12);
+        assert_eq!(ultimate["axes"].as_array().unwrap().len(), 4);
+        // WCA's four corner turns.
+        let a = done(json!({
+            "kind": "algorithm", "puzzle": {"family": "skewb", "model": "skewb"},
+            "moves": "R U' L B"
+        }));
+        assert_eq!(a["moves"], "R U' L B");
+        for model in ["skewb", "ultimate"] {
+            let solved = done(json!({
+                "kind": "solve", "puzzle": {"family": "skewb", "model": model},
+                "moves": "R U' L B R'"
+            }));
+            assert_eq!(solved["method"], "optimal", "{model}");
+            assert_eq!(solved["moves"], "R B' L' U R'", "{model}");
         }
     }
 

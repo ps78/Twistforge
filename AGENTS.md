@@ -29,7 +29,9 @@ then the colours by the group solvers on the shape-keeping turns compiled as an 
 after a product of loops, with word tables over a stabiliser chain (`solve/words.rs`) where those
 cannot finish; then (2026-11-10) phase 1 by the *free turns* (`solve/free.rs`): the turns nothing
 ever blocks form a group (a 4×4×6's are a 4×4×4's, a 3×3×9's a 3×3×3's), so restoring the shape is
-an ordinary group puzzle, which solved the 4×4×6, the 3×3×9s and every cuboid size but one. What
+an ordinary group puzzle, which solved the 4×4×6, the 3×3×9s and every cuboid size but one; then
+(2026-11-14) the Skewb and Meffert's Skewb Ultimate, solved optimally (`solve/skewb.rs`), the
+first of six puzzles the owner asked for (the plan is at the end of `docs/m4-plan.md`). What
 is left of M3 is **true N×N reduction**. What is left of M4 is the shapes the free turns do not
 reach (a 2×4×6's two kinds of states, a 3×5×7's cap turned by a quarter), the 9×10×10, building any
 cube-shaped cuboid in the app, more bandaged cubes and the even Megaminx sizes

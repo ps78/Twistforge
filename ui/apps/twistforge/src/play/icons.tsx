@@ -216,6 +216,8 @@ const DRAWINGS: Record<Family, Drawing> = {
   },
   // A 3×3×3 whose top layer is fused into blocks of two round one free corner.
   bandaged: { bodies: bandagedBodies(0.62), yaw: 0.62, pitch: 0.5 },
+  // The Skewb: a cube cut through its centre across four of its corner axes, one half tinted.
+  skewb: { bodies: [cutBody("cube", CUBE.slice(0, 4), [0.5])], yaw: 0.62, pitch: 0.5 },
 };
 
 /** The corners of the face of `vertices` facing `n`, in order round it. */

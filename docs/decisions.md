@@ -1153,3 +1153,25 @@ kept the notation and named the two real problems:
   move alone, its layers as a translucent band, and plays it when clicked. The names and turns
   come from the engine, so the page works no notation out itself and every family gets it.
   Slices and the deeper moves are left out of the overview: drawn together they were unreadable.
+
+## 2026-11-14 — Six more puzzles; the Skewbs first, one family with two models
+
+The owner asked for Meffert's Pocket Cube (Justin Eplett's), QiYi's Mirror Blocks, the Skewb,
+Meffert's Ghost Hedgehog, the Square-2 and Meffert's Skewb Ultimate. They were sorted by what the
+engine already has (the plan and its open questions are at the end of docs/m4-plan.md), and the
+owner chose to start with the Skewbs.
+
+- **One family, `skewb`, with a model** (`skewb`, `ultimate`), as the bandaged and cube-shaped
+  families have: the two are the same mechanism in two shells, and neither has sizes.
+- **WCA notation and scrambles.** The axes point at the corners WCA turns (`R` `DRB`, `U` `ULB`,
+  `L` `DLF`, `B` `DLB`) and scrambles turn only those, so `UFR` stays and solutions read in the
+  same four letters. The Skewb Ultimate uses the same letters, since it is the same mechanism.
+- **Solved optimally by its own search** (`solve/skewb.rs`), recognised by structure like the
+  Pyraminx's, because the commutator solver cannot solve the mechanism (an orbit without pure
+  3-cycles, too big to search). Iterative deepening bounded by a table per orbit rather than one
+  table of the whole Skewb: the whole one would be 38 million entries and seconds to build in a
+  browser; the per-orbit tables build in milliseconds and the search still takes about 2 ms (10 ms
+  for the Ultimate). The Skewb Diamond is solved by it too, optimally now instead of by
+  commutators.
+- **Orientation that does not show is not solved.** The tables ignore a one-sticker piece's
+  spin unless the appearance shows it, as "solved by look" requires.

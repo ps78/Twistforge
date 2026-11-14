@@ -1196,3 +1196,73 @@ played to its end and shown as solved, no console errors.
   turn is refused when made, and the search takes over), but nothing proves the sample saw
   every refusal.
 - **Not verified**: a real phone, the Compose smoke test, CI.
+
+## Plan: six more puzzles (2026-11-14)
+
+**Status: the Skewbs built (2026-11-14), the rest planned.** The owner asked for six more puzzles. They fall into four
+kinds by what the engine already has, and that sets the order. Facts below come from the shops'
+pages, Jaap Scherphuis's pages, the Twisty Puzzles museum and Jim Storer's collection; where none
+of them says, it is marked *to confirm*.
+
+| Puzzle | Mechanism | Model | New in the engine |
+| --- | --- | --- | --- |
+| **Skewb** | Cube, 4 vertex axes of order 3, one cut through the centre each | Ordinary group puzzle | Nothing expected: the Skewb Diamond (face-turning octahedron 2) is the same mechanism on the dual solid |
+| **Skewb Ultimate** (Meffert's) | Dodecahedron cut by the Skewb's 4 planes (4 of its 10 vertex axes, the ones of an inscribed cube); 6 large two-part pieces whose orientation shows, 8 corners | Ordinary group puzzle | Nothing expected; a generator choosing the inscribed cube's axes |
+| **QiYi Mirror Blocks** 3×3×3 | A 3×3×3 mechanism in a box offset from it per axis; one colour, pieces told apart by size | Jamming (poses), outline off centre, never blocked | An outline off the centre; "solved" by size alone is already how `looks_solved` compares extents |
+| **Meffert's Pocket Cube** (Justin Eplett, 2013) | A 2×2×2 look with off-centre axes and two sizes of cube; shape-shifts | Jamming + bandages, outline off centre | As Mirror Blocks, plus fused cells; *to confirm*: the layer sizes (the guess: a 3×3×3 mechanism with layers s, s, 2s, the big cubes fused from cells, one corner made of eight small cubes) and the 2- or 4-colour scheme |
+| **Meffert's Ghost Hedgehog** (Ghost Barrel 2, Benjy Oliver, 2015, after Adam Cowan's Ghost Cube) | A 3×3×3 mechanism in a barrel (59 mm across, 60 mm high), the cuts tilted against the outline ghost-cube style; one colour | Ordinary 3×3×3 group with a new shell | A curved, tilted shell cut by the mechanism: the builder studio's "outer surface remodelling" (design.md §6), brought forward. *To confirm*: the exact tilt and offsets, which no page gives |
+| **Square-2** (ShengShou Mr. M) | Square-1 with its corners cut in half: top and bottom each 12 wedges of 30°, a middle layer of two halves; U and D turn by 30°, the slice by 180° | Jamming (poses in the dihedral group of order 24) | Turns by 30°, radial cuts (regions), cells that are not boxes, the slice's own notation `(x,y)/`, a bare-face rule for the middle layer's top. Square-1-type puzzles are out of scope in design.md; this reopens that |
+
+### Order
+
+1. **Skewb, Skewb Ultimate.** Two generators, the group-order oracle (3 149 280 and
+   100 776 960, Scherphuis), renderer and Play page as they are, and solvers: an optimal table
+   for the Skewb (3.1 million states, like the 2×2×2's), commutators for the Ultimate.
+2. **Mirror Blocks.** The cuboid model with the outline moved off the centre. Its oracle is the
+   3×3×3 it is: every scramble of the 3×3×3's moves made on both, the Mirror solved exactly when
+   the 3×3×3 with every piece and centre told apart is. Solved by the free turns (all of them
+   are), as a supercube.
+3. **Meffert's Pocket Cube.** The same plus fused cells, once its layers are confirmed; solved
+   by the shape search then the colours, as the cuboids are.
+4. **Square-2.** The first jamming puzzle whose cells are not boxes and whose turns are not a
+   cube's: the grid that `shows_inside` and `bonds` rely on generalised to cells as polyhedra,
+   or a rule of its own for which faces may show. Solved shape first (the cube shape), then the
+   colours by the free turns.
+5. **Ghost Hedgehog.** Needs shells: each mechanism piece intersected with an outer solid that
+   need not be the one the cuts were made in, curved faces meshed for the renderer. Then the
+   puzzle is a 3×3×3 whose every piece and centre is told apart (88 580 102 706 155 225 088 000
+   states, as the Ghost Cube), solved by two-phase with centre orientation or by commutators.
+
+### The Skewbs, built (2026-11-14)
+
+`skewb.rs` describes the mechanism once and puts it in two shells: the cube `[-1, 1]³`, and a
+dodecahedron with normals `(0, ±φ, ±1)` and their cyclic shifts, the one round that cube, at the
+Megaminx's inradius. The axes point at `DRB`, `ULB`, `DLF` and `DLB` and are named `R`, `U`, `L`,
+`B`, so the four turns of WCA's notation are the tip layers and never move `UFR`. Scrambles turn
+only those (`ScrambleBlocks::FromTip`), as WCA's do. Nothing else in the engine, the bridges or
+the renderer needed changing: both counts were right on the first compile (3 149 280 and
+100 776 960), and the Play page draws both as they are. The Ultimate's six large pieces come out
+with four stickers each, most of two faces and a sliver of two more, which is the geometry of
+the four cuts; their half turn in place shows.
+
+**The solver** (`solve/skewb.rs`) recognises the mechanism by its axes (four of order 3, two
+layers each), so the Skewb Diamond gets it too. It holds a piece that lies in no named layer
+(`UFR` on the Skewb), turns the other half of each axis, and searches by iterative deepening,
+bounded by the largest of one distance table per orbit; the tables are a few thousand to a
+few hundred thousand entries and build in milliseconds. Orientations are tracked only where
+they show: the Skewb's centres come back turned by a half, which no one sees, and solving that
+made one scramble 12 moves where God's number is 11. Checked against a breadth-first search: every
+state up to four turns from home is solved in exactly its distance.
+
+| Puzzle | Mean | Max | 20 solves (release) |
+| --- | --- | --- | --- |
+| Skewb | 8.6 | 10 | 47 ms |
+| Skewb Ultimate | 10.2 | 11 | 203 ms |
+| Skewb Diamond | 7.2 | 8 | 18 ms |
+
+### Open
+
+- Whether the Square-2 is in scope now (design.md lists Square-1 puzzles as out of scope).
+- Whether shells come forward from M7 for the Ghost Hedgehog, or it waits for the studio.
+- The Pocket Cube's and the Ghost Hedgehog's exact geometry, best measured from the owner's
+  puzzles.

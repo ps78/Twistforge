@@ -327,8 +327,9 @@ fn solve_all(p: &CompiledPuzzle, count: u64) -> Vec<usize> {
 }
 
 #[test]
-fn the_skewb_diamond_fto_and_trajbers_octahedron_are_solved() {
-    for d in [face_octahedron(2), face_octahedron(3), vertex_octahedron(3)] {
+fn the_fto_and_trajbers_octahedron_are_solved() {
+    // The Skewb Diamond is the Skewb's mechanism, solved optimally (tests/skewb.rs).
+    for d in [face_octahedron(3), vertex_octahedron(3)] {
         solve_all(&compile(&d.unwrap()).unwrap(), 3);
     }
 }
