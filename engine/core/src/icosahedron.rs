@@ -21,8 +21,8 @@
 //! (tests/group_orders.rs).
 
 use crate::definition::{
-    AxisDefinition, FaceDefinition, NamedTurn, NotationStyle, NotationTable, PuzzleDefinition,
-    ScrambleBlocks,
+    AxisDefinition, BareFaces, FaceDefinition, NamedTurn, NotationStyle, NotationTable,
+    PuzzleDefinition, ScrambleBlocks,
 };
 use crate::geometry::{Plane, Vec3};
 use crate::megaminx;
@@ -310,6 +310,7 @@ pub fn face_icosahedron(n: u32) -> Result<PuzzleDefinition, String> {
         jamming: false,
         regions: Vec::new(),
         bandages: Vec::new(),
+        bare_faces: BareFaces::OnSides,
     })
 }
 
@@ -347,5 +348,6 @@ pub fn vertex_icosahedron(n: u32) -> Result<PuzzleDefinition, String> {
         jamming: false,
         regions: Vec::new(),
         bandages: Vec::new(),
+        bare_faces: BareFaces::OnSides,
     })
 }

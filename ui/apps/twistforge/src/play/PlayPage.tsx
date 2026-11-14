@@ -7,7 +7,18 @@
 // recorded the same way, and the solution player's position is read off the history.
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import type { BandagedModel, CompiledPuzzle, CubeShapedModel, JobProgress, NamedMove, PuzzleSpec, SkewbModel, SolveResult, Turn } from "@twistforge/engine";
+import type {
+  BandagedModel,
+  CompiledPuzzle,
+  CubeShapedModel,
+  JobProgress,
+  MirrorModel,
+  NamedMove,
+  PuzzleSpec,
+  SkewbModel,
+  SolveResult,
+  Turn,
+} from "@twistforge/engine";
 import { PuzzleView, type ViewStats } from "@twistforge/render";
 import { emptyHistory, invertTurn, record, redo, solutionStep, undo, type History } from "@twistforge/runtime";
 import { engine } from "../engine/session";
@@ -44,6 +55,7 @@ const FAMILIES: readonly { family: Family; label: string; sizes: readonly number
   { family: "cubeShaped", label: "Cuboid · cube-shaped", sizes: [] },
   { family: "bandaged", label: "Bandaged cube", sizes: [] },
   { family: "skewb", label: "Skewb", sizes: [] },
+  { family: "mirror", label: "Mirror Blocks", sizes: [] },
 ];
 /** The cube-shaped cuboids: thin layers from U to D in a cube's outline. */
 const CUBE_SHAPED: readonly { model: CubeShapedModel; label: string; title: string }[] = [
@@ -68,8 +80,16 @@ const SKEWBS: readonly { model: SkewbModel; label: string; title: string }[] = [
     title: "The Skewb's mechanism in a dodecahedron with twelve colours (Meffert's): its six large pieces show their turn in place",
   },
 ];
+/** The Mirror Blocks: one colour, the pieces told apart by size. */
+const MIRRORS: readonly { model: MirrorModel; label: string; title: string }[] = [
+  {
+    model: "3x3x3",
+    label: "3×3×3",
+    title: "A 3×3×3 in a cube off its centre, every face one silver: its layers are of different thicknesses, so turning changes the shape",
+  },
+];
 /** The families picked by a model rather than a size. */
-const MODEL_FAMILIES = ["cubeShaped", "bandaged", "skewb"] as const;
+const MODEL_FAMILIES = ["cubeShaped", "bandaged", "skewb", "mirror"] as const;
 /** The cuboid's three sizes, as the dropdowns name them to a screen reader. */
 const CUBOID_AXES = ["left to right", "bottom to top", "back to front"] as const;
 /** Whether the page offers this family at this size: three sides for a cuboid, else one. */
@@ -95,7 +115,9 @@ const firstSpec = (family: Family): PuzzleSpec =>
         ? { family, model: BANDAGED[0]!.model }
         : family === "skewb"
           ? { family, model: SKEWBS[0]!.model }
-          : { family, size: family === "cube" ? 3 : FAMILIES.find((f) => f.family === family)!.sizes[0]! };
+          : family === "mirror"
+            ? { family, model: MIRRORS[0]!.model }
+            : { family, size: family === "cube" ? 3 : FAMILIES.find((f) => f.family === family)!.sizes[0]! };
 const PUZZLE_KEY = "twistforge.play.puzzle";
 /** What an earlier version stored: the cube's size alone. */
 const SIZE_KEY = "twistforge.play.size";
@@ -112,6 +134,7 @@ const EXAMPLES: Record<PuzzleSpec["family"], string> = {
   cubeShaped: "U 2D' R F 3Uw",
   bandaged: "F R U",
   skewb: "R U' L B",
+  mirror: "R U R' U'",
 };
 const SPEED_KEY = "twistforge.play.speed";
 /** What a jammed turn says. */
@@ -138,8 +161,8 @@ function store(key: string, value: number | string) {
 }
 
 /**
- * `cube:3`, `cuboid:2x3x4`, `cubeShaped:3x3x9-ii`, `bandaged:one-free-corner` or `skewb:ultimate`: what is stored,
- * and how two specs are compared.
+ * `cube:3`, `cuboid:2x3x4`, `cubeShaped:3x3x9-ii`, `bandaged:one-free-corner`, `skewb:ultimate` or
+ * `mirror:3x3x3`: what is stored, and how two specs are compared.
  */
 const specKey = (s: PuzzleSpec) =>
   `${s.family}:${"model" in s ? s.model : Array.isArray(s.size) ? s.size.join("x") : s.size}`;
@@ -158,6 +181,8 @@ function storedSpec(): PuzzleSpec {
     if (family === "bandaged" && bandaged) return { family, model: bandaged };
     const skewb = SKEWBS.find((m) => m.model === size)?.model;
     if (family === "skewb" && skewb) return { family, model: skewb };
+    const mirror = MIRRORS.find((m) => m.model === size)?.model;
+    if (family === "mirror" && mirror) return { family, model: mirror };
     const n = Number(size);
     if (family !== "cuboid" && offered(family, n)) return { family: family as SizedFamily, size: n };
     const old = Number(localStorage.getItem(SIZE_KEY));
@@ -610,6 +635,22 @@ export function PlayPage({ active }: { active: boolean }) {
                   ))}
                 </div>
               )
+          : spec.family === "mirror"
+            ? (
+                <div className="row" role="group" aria-label="Mirror Blocks">
+                  {MIRRORS.map((m) => (
+                    <button
+                      key={m.model}
+                      title={m.title}
+                      className={m.model === spec.model ? "primary" : undefined}
+                      aria-pressed={m.model === spec.model}
+                      onClick={() => choose({ family: "mirror", model: m.model })}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              )
           : spec.family === "cubeShaped"
             ? (
                 <div className="row" role="group" aria-label="Cube-shaped cuboid">
@@ -793,6 +834,13 @@ export function PlayPage({ active }: { active: boolean }) {
             Each turn moves half the puzzle about one corner. R, U, L and B turn the halves round the DRB, ULB, DLF and DLB corners, as WCA
             writes Skewb turns; together they never move the UFR corner. The solver finds a shortest solution in those turns, from a small
             table per kind of piece.
+          </p>
+        )}
+        {spec.family === "mirror" && (
+          <p className="hint">
+            A 3×3×3 whose layers are of different thicknesses, every face the same silver. Nothing ever blocks a turn, but the outline changes as
+            pieces stand out: it is solved when it is a cube again. The solver brings it home with the turns of a 3×3×3 whose centres are told
+            apart; the first solve builds its tables in a second or two.
           </p>
         )}
         {spec.family === "cubeShaped" && (

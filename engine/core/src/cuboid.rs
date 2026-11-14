@@ -14,7 +14,9 @@
 //! which the tests use as an oracle.
 
 use crate::cube::{FACES, notation};
-use crate::definition::{AxisDefinition, FaceDefinition, PuzzleDefinition, Region, ScrambleBlocks};
+use crate::definition::{
+    AxisDefinition, BareFaces, FaceDefinition, PuzzleDefinition, Region, ScrambleBlocks,
+};
 use crate::geometry::{Plane, Vec3};
 
 /// The fewest cubes along an axis. One would leave a face without a layer to turn.
@@ -87,6 +89,7 @@ pub fn cuboid(x: u32, y: u32, z: u32) -> Result<PuzzleDefinition, String> {
         jamming: true,
         regions: Vec::new(),
         bandages: Vec::new(),
+        bare_faces: BareFaces::OnSides,
     })
 }
 
@@ -170,5 +173,6 @@ pub fn cube_shaped(model: CubeShaped) -> PuzzleDefinition {
         jamming: true,
         regions,
         bandages: Vec::new(),
+        bare_faces: BareFaces::OnSides,
     }
 }

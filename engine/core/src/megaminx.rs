@@ -14,8 +14,8 @@
 //! corners whole has to fall between the outer two rings of its side, so every cut below does.
 
 use crate::definition::{
-    AxisDefinition, FaceDefinition, NamedTurn, NotationStyle, NotationTable, PuzzleDefinition,
-    ScrambleBlocks,
+    AxisDefinition, BareFaces, FaceDefinition, NamedTurn, NotationStyle, NotationTable,
+    PuzzleDefinition, ScrambleBlocks,
 };
 use crate::geometry::{Plane, Vec3};
 
@@ -164,6 +164,7 @@ pub fn megaminx(n: u32) -> Result<PuzzleDefinition, String> {
         jamming: false,
         regions: Vec::new(),
         bandages: Vec::new(),
+        bare_faces: BareFaces::OnSides,
     })
 }
 

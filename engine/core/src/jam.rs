@@ -65,7 +65,7 @@ use std::fmt;
 use std::ops::{Range, RangeInclusive};
 
 use crate::compile::{Axis, CompileError, CompiledPuzzle, Face, Piece, Sticker};
-use crate::definition::ScrambleBlocks;
+use crate::definition::{BareFaces, ScrambleBlocks};
 use crate::geometry::{POINT_TOLERANCE, Rotation, Vec3};
 use crate::notation::{Move, Turn, name_turn};
 use crate::rng::Rng;
@@ -317,6 +317,9 @@ pub struct Jamming {
     home: HashMap<[i64; 3], usize>,
     /// Groups of pieces fused together, by piece id (a bandaged puzzle); usually none.
     pub bandages: Vec<Vec<usize>>,
+    /// Where a face without a sticker may show ([`BareFaces`]): checked after every turn only
+    /// for [`BareFaces::OnSides`].
+    pub bare_faces: BareFaces,
 }
 
 impl Jamming {
@@ -328,6 +331,7 @@ impl Jamming {
         stickers: &[Sticker],
         faces: &[Face],
         bandages: Vec<Vec<usize>>,
+        bare_faces: BareFaces,
     ) -> Result<Self, CompileError> {
         let step_matrices: Vec<Matrix> = axes
             .iter()
@@ -469,6 +473,7 @@ impl Jamming {
             looks,
             home,
             bandages,
+            bare_faces,
         })
     }
 
@@ -606,7 +611,11 @@ impl Jamming {
     /// pose stays in), and only facing across the axes along which it reaches it: the side of a
     /// piece that sticks out from a face. A bare face lying on the edge of the grid, a piece's
     /// face back towards the middle, and any bare face of a piece inside never show.
+    /// Never one on a puzzle whose bare faces may show anywhere ([`BareFaces::Anywhere`]).
     pub fn shows_inside(&self, poses: &[u8]) -> Option<usize> {
+        if self.bare_faces == BareFaces::Anywhere {
+            return None;
+        }
         let grid = self.grid.as_ref()?;
         let [_, sy, sz] = grid.size;
         let cells = self.fill(grid, poses);

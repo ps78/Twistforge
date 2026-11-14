@@ -57,6 +57,14 @@ export type PuzzleSpec =
        * in a dodecahedron in twelve colours (`ultimate`, Meffert's Skewb Ultimate).
        */
       model: SkewbModel;
+    }
+  | {
+      family: "mirror";
+      /**
+       * Mirror Blocks: a 3×3×3's mechanism in a cube off its centre, a different amount along each
+       * axis, all one colour, so the pieces are told apart by size (`3x3x3`).
+       */
+      model: MirrorModel;
     };
 
 /** The cube-shaped cuboids on offer. */
@@ -67,6 +75,9 @@ export type BandagedModel = "one-free-corner";
 
 /** The Skewbs on offer. */
 export type SkewbModel = "skewb" | "ultimate";
+
+/** The Mirror Blocks on offer. */
+export type MirrorModel = "3x3x3";
 
 /** Compile a puzzle into the contract the renderer and runtime consume. */
 export interface CompileRequest {
@@ -244,6 +255,11 @@ export interface Jamming {
    * of a group is blocked. Absent when there are none.
    */
   bandages?: number[][];
+  /**
+   * True when a face without a sticker may show anywhere (Mirror Blocks), so no turn is refused for
+   * showing one. Absent where it may show only on the side of a piece that sticks out (the cuboids).
+   */
+  bareFacesAnywhere?: boolean;
 }
 
 /** One face of a piece's cell: the plane `normal · p = offset` and its outline in it. */

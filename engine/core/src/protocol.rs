@@ -21,12 +21,13 @@ use crate::compile::{self as compiler, CompiledPuzzle};
 use crate::count;
 use crate::cube;
 use crate::cuboid;
-use crate::definition::NamedTurn;
+use crate::definition::{BareFaces, NamedTurn};
 use crate::enumerate::{self, EnumerateError, Progress};
 use crate::group::DEFAULT_SEED;
 use crate::icosahedron;
 use crate::jam::{self, PoseState};
 use crate::megaminx;
+use crate::mirror;
 use crate::notation::{self, Move, Turn};
 use crate::octahedron;
 use crate::perm::Permutation;
@@ -129,6 +130,20 @@ pub enum PuzzleSpec {
         /// Which one.
         model: SkewbModel,
     },
+    /// Mirror Blocks: a twisty puzzle's mechanism in a cube off its centre, one colour, the
+    /// pieces told apart by size ([`MirrorModel`]).
+    Mirror {
+        /// Which one.
+        model: MirrorModel,
+    },
+}
+
+/// The Mirror Blocks on offer, by the names the wire uses.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum MirrorModel {
+    /// The 3×3×3 Mirror Blocks.
+    #[serde(rename = "3x3x3")]
+    ThreeByThree,
 }
 
 /// The Skewbs on offer, by the names the wire uses.
@@ -593,6 +608,11 @@ pub struct JammingWire {
     /// part of a group is blocked. Absent when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bandages: Vec<Vec<usize>>,
+    /// Whether a face without a sticker may show anywhere (Mirror Blocks), so no turn is refused
+    /// for showing one; absent (false) where it may show only on the side of a piece that sticks
+    /// out ([`BareFaces`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bare_faces_anywhere: bool,
 }
 
 /// A face of the outer solid.
@@ -841,6 +861,7 @@ impl CompiledPuzzleWire {
                 compose: s.compose.clone(),
                 steps: s.steps.clone(),
                 bandages: s.bandages.clone(),
+                bare_faces_anywhere: s.bare_faces == BareFaces::Anywhere,
             }),
         }
     }
@@ -1001,6 +1022,9 @@ fn compile_spec(spec: &PuzzleSpec) -> Result<Rc<CompiledPuzzle>, JobError> {
         PuzzleSpec::Skewb { model } => match model {
             SkewbModel::Skewb => skewb::skewb(),
             SkewbModel::Ultimate => skewb::skewb_ultimate(),
+        },
+        PuzzleSpec::Mirror { model } => match model {
+            MirrorModel::ThreeByThree => mirror::mirror_blocks(),
         },
     };
     let puzzle = Rc::new(
@@ -1664,6 +1688,26 @@ mod tests {
             assert_eq!(solved["method"], "optimal", "{model}");
             assert_eq!(solved["moves"], "R B' L' U R'", "{model}");
         }
+    }
+
+    #[test]
+    fn mirror_blocks_go_through_the_protocol() {
+        let spec = json!({"family": "mirror", "model": "3x3x3"});
+        let mirror = done(json!({"kind": "compile", "puzzle": spec}));
+        assert_eq!(mirror["name"], "Mirror Blocks");
+        assert_eq!(mirror["stickers"].as_array().unwrap().len(), 54);
+        assert_eq!(mirror["jamming"]["bareFacesAnywhere"], true);
+        // The cuboids keep the rule for bare faces, and say nothing about it.
+        let cuboid = done(json!({
+            "kind": "compile", "puzzle": {"family": "cuboid", "size": [2, 2, 4]}
+        }));
+        assert!(cuboid["jamming"].get("bareFacesAnywhere").is_none());
+        // Every turn is possible, slices too, so a sequence goes through as written.
+        let a = done(json!({"kind": "algorithm", "puzzle": spec, "moves": "R U F' M E S"}));
+        assert_eq!(a["moves"], "R U F' M E S");
+        let solved = done(json!({"kind": "solve", "puzzle": spec, "moves": "R U F'"}));
+        assert_eq!(solved["method"], "shape");
+        assert_eq!(solved["moves"], "F U' R'");
     }
 
     #[test]

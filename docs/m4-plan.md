@@ -1199,7 +1199,7 @@ played to its end and shown as solved, no console errors.
 
 ## Plan: six more puzzles (2026-11-14)
 
-**Status: the Skewbs built (2026-11-14), the rest planned.** The owner asked for six more puzzles. They fall into four
+**Status: the Skewbs and Mirror Blocks built (2026-11-14), the rest planned.** The owner asked for six more puzzles. They fall into four
 kinds by what the engine already has, and that sets the order. Facts below come from the shops'
 pages, Jaap Scherphuis's pages, the Twisty Puzzles museum and Jim Storer's collection; where none
 of them says, it is marked *to confirm*.
@@ -1259,6 +1259,49 @@ state up to four turns from home is solved in exactly its distance.
 | Skewb | 8.6 | 10 | 47 ms |
 | Skewb Ultimate | 10.2 | 11 | 203 ms |
 | Skewb Diamond | 7.2 | 8 | 18 ms |
+
+### Mirror Blocks, built (2026-11-14)
+
+`mirror.rs` is the 3×3×3's mechanism (cuts at ±⅓, a centre layer ⅔ wide) in a cube of side 2
+moved off the centre by a sixth, a third and a half of the centre layer along `x`, `y` and `z`,
+so the `R`, `U` and `F` layers are the thick ones and the thinnest layer (`B`) is half the
+centre's. Every face is one silver; the pieces are told apart by size alone, which is how
+`looks_solved` already compared them. *To confirm*: the real offsets and which faces are thick,
+best measured on the owner's puzzle; they are three constants (`MIRROR_OFFSETS`).
+
+What the engine needed:
+
+- **Nothing for the outline off the centre.** A definition's faces could always sit at any
+  distance; the jamming compile path, the poses, the grid and the solved check took it as it
+  is. The grid's step is a ninth of the cube's half side (every reach is a multiple of it).
+- **Bare faces anywhere** (`BareFaces` in `definition.rs`). The cuboids' rule that an inside
+  face may show only on the side of a piece that sticks out refused most quarter turns here: a
+  thick layer turned by a quarter leaves a neighbour standing above it, its bare side facing out
+  from the middle of the puzzle. On real Mirror Blocks that is what a scrambled one looks like.
+  So whether the rule holds is the definition's to say: `OnSides` (the cuboids, the default) or
+  `Anywhere` (Mirror Blocks). The wire carries it as `jamming.bareFacesAnywhere`, and the
+  runtime skips its `showsInside` check on it.
+- **Phase 2 that has nothing to do.** The shape solver's colour phase refused with "no
+  generators" when the shape was all there is: the loops at home are whole-puzzle turns only.
+  It now returns no turns when the state already looks solved.
+
+**The solver** is the cuboids' (`solve/shapes.rs`) with nothing added: every turn is free, so
+the free puzzle is the 3×3×3 with every centre's turn told apart, and restoring the shape is
+restoring that, by two-phase. Mean 20.5 turns (max 22) over 20 scrambles, 2.7 s in all,
+of which 1.5 s builds the solver once (native, release).
+
+**The oracle**: the same mechanism in a centred cube (the jamming 3×3×3 cuboid), turned alike:
+after random turns of any block by any amount every piece has the same pose on both, and over
+every sequence of three single-layer turns (19 683) the Mirror looks solved exactly when the
+3×3×3 does. A centre spun in place looks solved on both, a corner turned about its own diagonal
+does not. The free group's order is the supercube's times 24, 2 125 922 464 947 725 402 112 000.
+Nothing jams over 2 000 random turns (`tests/mirror.rs`); the runtime agrees with the engine
+on random turns and never refuses one.
+
+In the browser: the Play page draws the uneven layers, a scramble shows the black sides of
+pieces that stand out, and a solve of 20 turns plays back to a cube. One silver colour is drawn
+flat, not as a mirror finish: a metal material for single-colour puzzles is left to the
+renderer's later work.
 
 ### Open
 

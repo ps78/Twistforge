@@ -147,6 +147,8 @@ describe("the runtime state", () => {
       { family: "cubeShaped", model: "3x3x5" },
       // The owner's bandaged cube: turns that would split a fused group are refused on both sides.
       { family: "bandaged", model: "one-free-corner" },
+      // Mirror Blocks: off its centre, never jammed, bare faces showing wherever pieces stand out.
+      { family: "mirror", model: "3x3x3" },
     ];
     for (const [n, spec] of specs.entries()) {
       const p = compileSync(spec);
@@ -236,6 +238,16 @@ describe("the runtime state", () => {
     expect(isBlocked(tower, solved, { axis: 0, layers: [0, 0], amount: 1 })).toBe(true);
     expect(isBlocked(tower, solved, { axis: 0, layers: [0, 0], amount: 2 })).toBe(false);
     expect(isBlocked(tower, solved, { axis: 2, layers: [0, 0], amount: 1 })).toBe(false);
+  });
+
+  it("never refuses a turn of Mirror Blocks, though its bare faces show", () => {
+    const p = compileSync({ family: "mirror", model: "3x3x3" });
+    expect(p.jamming?.bareFacesAnywhere).toBe(true);
+    const state = solvedState(p);
+    for (const t of randomTurns(p, 200, 5)) {
+      expect(isBlocked(p, state, t)).toBe(false);
+      applyTurn(p, state, t);
+    }
   });
 
   it("carries the cube left in F along with the plane behind it, as the engine does", () => {

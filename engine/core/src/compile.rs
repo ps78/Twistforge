@@ -601,7 +601,14 @@ fn compile_jamming(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, Comp
     }
 
     let bandages = fused_pieces(&definition.bandages, &pieces)?;
-    let jamming = Jamming::new(&axes, &pieces, &stickers, &faces, bandages)?;
+    let jamming = Jamming::new(
+        &axes,
+        &pieces,
+        &stickers,
+        &faces,
+        bandages,
+        definition.bare_faces,
+    )?;
     Ok(CompiledPuzzle {
         name: definition.name.clone(),
         rotations: vec![Permutation::identity(stickers.len())],

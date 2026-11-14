@@ -13,8 +13,8 @@
 //! against a closed formula, orbit by orbit, for every size offered (tests/group_orders.rs).
 
 use crate::definition::{
-    AxisDefinition, FaceDefinition, NamedTurn, NotationStyle, NotationTable, PuzzleDefinition,
-    ScrambleBlocks,
+    AxisDefinition, BareFaces, FaceDefinition, NamedTurn, NotationStyle, NotationTable,
+    PuzzleDefinition, ScrambleBlocks,
 };
 use crate::geometry::{Plane, Vec3};
 
@@ -150,6 +150,7 @@ pub fn face_octahedron(n: u32) -> Result<PuzzleDefinition, String> {
         jamming: false,
         regions: Vec::new(),
         bandages: Vec::new(),
+        bare_faces: BareFaces::OnSides,
     })
 }
 
@@ -243,6 +244,7 @@ pub fn vertex_octahedron(n: u32) -> Result<PuzzleDefinition, String> {
         jamming: false,
         regions: Vec::new(),
         bandages: Vec::new(),
+        bare_faces: BareFaces::OnSides,
     })
 }
 
