@@ -1263,11 +1263,11 @@ state up to four turns from home is solved in exactly its distance.
 ### Mirror Blocks, built (2026-11-14)
 
 `mirror.rs` is the 3×3×3's mechanism (cuts at ±⅓, a centre layer ⅔ wide) in a cube of side 2
-moved off the centre by a sixth, a third and a half of the centre layer along `x`, `y` and `z`,
-so the `R`, `U` and `F` layers are the thick ones and the thinnest layer (`B`) is half the
-centre's. Every face is one silver; the pieces are told apart by size alone, which is how
-`looks_solved` already compared them. *To confirm*: the real offsets and which faces are thick,
-best measured on the owner's puzzle; they are three constants (`MIRROR_OFFSETS`).
+moved off the centre so that its layers are the owner's puzzle's (`MIRROR_LAYERS`, measured
+2026-11-15, decisions.md): 57 mm each way round a 19 mm centre, 12 / 19 / 26 from `L` to `R`,
+9 / 19 / 29 from `D` to `U`, 17 / 19 / 21 from `B` to `F`. Every face is one gold; the pieces
+are told apart by size alone, which is how `looks_solved` already compared them. (The first
+build guessed a sixth, a third and a half of the centre layer, in silver.)
 
 What the engine needed:
 
@@ -1299,7 +1299,7 @@ Nothing jams over 2 000 random turns (`tests/mirror.rs`); the runtime agrees wit
 on random turns and never refuses one.
 
 In the browser: the Play page draws the uneven layers, a scramble shows the black sides of
-pieces that stand out, and a solve of 20 turns plays back to a cube. One silver colour is drawn
+pieces that stand out, and a solve of 20 turns plays back to a cube. One gold colour is drawn
 flat, not as a mirror finish: a metal material for single-colour puzzles is left to the
 renderer's later work.
 

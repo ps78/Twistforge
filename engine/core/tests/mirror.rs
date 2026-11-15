@@ -12,7 +12,7 @@ use std::ops::ControlFlow;
 use twistforge_core::compile::{CompiledPuzzle, compile};
 use twistforge_core::cuboid::cuboid;
 use twistforge_core::jam::{self, PoseState};
-use twistforge_core::mirror::{MIRROR_OFFSETS, mirror_blocks};
+use twistforge_core::mirror::{MIRROR_GOLD, MIRROR_LAYERS, mirror_blocks, mirror_offsets};
 use twistforge_core::notation::{self, Turn};
 use twistforge_core::rng::Rng;
 use twistforge_core::solve::shapes::ShapeSolver;
@@ -63,19 +63,37 @@ fn the_shape_is_a_three_by_three_by_three_off_its_centre() {
     assert_eq!(p.pieces.len(), 27);
     assert_eq!(p.stickers.len(), 54);
     assert_eq!(p.pieces.iter().filter(|q| q.stickers.is_empty()).count(), 1);
-    // One colour.
-    assert!(p.faces.iter().all(|f| f.colour == p.faces[0].colour));
-    // Each axis's three layers: thin, a centre layer, thick; no two axes alike.
-    let unit = 2.0 / 3.0;
-    let thickness: Vec<[f64; 2]> = MIRROR_OFFSETS
-        .iter()
-        .map(|o| [(1.0 - o) * unit, (1.0 + o) * unit])
-        .collect();
-    for (k, [thin, thick]) in thickness.iter().enumerate() {
-        assert!(*thin > 0.0 && thick > thin, "axis {k}");
-        for other in &thickness[k + 1..] {
-            assert!((other[0] - thin).abs() > 1e-9, "axis {k}");
+    // One colour: gold.
+    assert!(p.faces.iter().all(|f| f.colour == MIRROR_GOLD));
+    // The owner's puzzle: 57 mm each way round a 19 mm centre, the layers at the positive ends
+    // (`R`, `U`, `F`) the thick ones, no two outer layers alike.
+    assert_eq!(MIRROR_LAYERS[0], [12.0, 19.0, 26.0]);
+    assert_eq!(MIRROR_LAYERS[1], [9.0, 19.0, 29.0]);
+    assert_eq!(MIRROR_LAYERS[2], [17.0, 19.0, 21.0]);
+    for (k, layers) in MIRROR_LAYERS.iter().enumerate() {
+        assert_eq!(layers.iter().sum::<f64>(), 57.0, "axis {k}");
+        assert!(layers[0] > 0.0 && layers[2] > layers[0], "axis {k}");
+    }
+    let outer: Vec<f64> = MIRROR_LAYERS.iter().flat_map(|l| [l[0], l[2]]).collect();
+    for (i, a) in outer.iter().enumerate() {
+        assert!(outer[i + 1..].iter().all(|b| (a - b).abs() > 1e-9));
+    }
+    // The compiled faces stand where those layers put them: the centre layer is two thirds of
+    // a unit (19 mm), so a face is half a centre and one outer layer from the middle.
+    let mm = (2.0 / 3.0) / 19.0;
+    for (k, [low, centre, high]) in MIRROR_LAYERS.iter().enumerate() {
+        for (sign, layer) in [(1.0, high), (-1.0, low)] {
+            let face = mirror_blocks()
+                .faces
+                .into_iter()
+                .find(|f| {
+                    let n = f.plane.normal;
+                    ([n.x, n.y, n.z][k] - sign).abs() < 1e-9
+                })
+                .expect("a face at each end of each axis");
+            assert!((face.plane.offset - (centre / 2.0 + layer) * mm).abs() < 1e-9);
         }
+        assert!((mirror_offsets()[k] - (high - low) / 2.0 / centre).abs() < 1e-12);
     }
     let solved = PoseState::solved(&p);
     assert!(solved.is_solved(&p));

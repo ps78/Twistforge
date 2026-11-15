@@ -294,17 +294,18 @@ const DRAWINGS: Record<Family, Drawing> = {
   // The Skewb: a cube cut through its centre across four of its corner axes, one half tinted.
   skewb: { bodies: [cutBody("cube", CUBE.slice(0, 4), [0.5])], yaw: 0.62, pitch: 0.5 },
   // Mirror Blocks: a 3×3×3's cuts moved off the middle by a different amount along each axis,
-  // as the engine's offsets put them (the thick U layer tinted).
+  // as the engine's layers put them (the thick U layer tinted).
   mirror: {
     bodies: [
       {
         ...SOLIDS.cube,
         cuts: [
-          ...planes(CUBE, AXES.slice(0, 1), [4 / 9, 7 / 9]),
-          ...planes(CUBE, AXES.slice(1, 2), [7 / 18, 13 / 18]),
-          ...planes(CUBE, AXES.slice(2, 3), [1 / 2, 5 / 6]),
+          // Of 57 mm, from the thick end: U 29 then the 19 mm centre, R 26, F 21.
+          ...planes(CUBE, AXES.slice(0, 1), [29 / 57, 48 / 57]),
+          ...planes(CUBE, AXES.slice(1, 2), [26 / 57, 45 / 57]),
+          ...planes(CUBE, AXES.slice(2, 3), [21 / 57, 40 / 57]),
         ],
-        tints: planes(CUBE, AXES.slice(0, 1), [4 / 9]),
+        tints: planes(CUBE, AXES.slice(0, 1), [29 / 57]),
       },
     ],
     yaw: 0.62,

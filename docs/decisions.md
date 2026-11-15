@@ -1434,3 +1434,18 @@ the library had no fix.
 - **`solve/spins.rs` is removed**, with the prefixes and `finish_spins`: nothing reaches them.
   The answer goes through the check by look as before, and a failure there still falls back to
   the commutator solver.
+
+## 2026-11-15 — Mirror Blocks: the owner's puzzle's layers, in gold
+
+The owner gave the puzzle's measurements, which the first build (2026-11-14) had left *to
+confirm* with guessed offsets of a sixth, a third and a half of the centre layer, in silver.
+
+- **Gold** (`MIRROR_GOLD`, `#d4af37`), drawn flat as the silver was.
+- **The layers in millimetres** (`MIRROR_LAYERS` in `mirror.rs`): 57 each way round a 19 mm
+  centre. Seen from the front: bottom, middle, top 9 / 19 / 29; left, middle, right 12 / 19 / 26;
+  front, middle, back 21 / 19 / 17. So `U`, `R` and `F` are the thick layers as before, by
+  different amounts: the outline sits off the centre by 7/19, 10/19 and 2/19 of the centre
+  layer along `x`, `y` and `z` (`mirror_offsets`, half the difference of the two outer layers).
+  The six outer layers are all different, so every piece still has its own size.
+- The definition states the layers, not the offsets, so the numbers in the code are the ones
+  read off the puzzle. The icon's cuts follow them.

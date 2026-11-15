@@ -91,7 +91,7 @@ const MIRRORS: readonly { model: MirrorModel; label: string; title: string }[] =
   {
     model: "3x3x3",
     label: "3×3×3",
-    title: "A 3×3×3 in a cube off its centre, every face one silver: its layers are of different thicknesses, so turning changes the shape",
+    title: "A 3×3×3 in a cube off its centre, every face one gold: its layers are of different thicknesses, so turning changes the shape",
   },
 ];
 /** Meffert's Pocket Cubes: big cubes round a corner of small ones. */
@@ -932,7 +932,7 @@ export function PlayPage({ active }: { active: boolean }) {
         )}
         {spec.family === "mirror" && (
           <p className="hint">
-            A 3×3×3 whose layers are of different thicknesses, every face the same silver. Nothing ever blocks a turn, but the outline changes as
+            A 3×3×3 whose layers are of different thicknesses, every face the same gold. Nothing ever blocks a turn, but the outline changes as
             pieces stand out: it is solved when it is a cube again. The solver brings it home with the turns of a 3×3×3 whose centres are told
             apart; the first solve builds its tables in a second or two.
           </p>
