@@ -38,6 +38,7 @@ pub mod cuboid;
 pub mod definition;
 pub mod enumerate;
 pub mod geometry;
+pub mod ghost;
 pub mod group;
 pub mod icosahedron;
 pub mod jam;

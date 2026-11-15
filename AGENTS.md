@@ -37,7 +37,10 @@ show anywhere (`BareFaces`), solved by the cuboid solver's free turns, and Meffe
 (`pocket.rs`, the same day), a bandaged 3×3×3 off its centre whose small cubes are painted apart
 (`paints`), solved optimally from a complete table, and the Square-2 (`square2.rs`, the same day), the first
 Square-1-type puzzle: twelve wedges on top and below, turned by twelfths, a slice that never
-jams, solved by double swaps of wedges (`solve/square.rs`). What
+jams, solved by double swaps of wedges (`solve/square.rs`), and Meffert's Ghost Hedgehog
+(`ghost.rs`, the same day), a 3×3×3 in a cylinder solved with two layers turned off the grid
+(`offsets`), whose free axis turns by tenths of a quarter (a *fine* axis, `jam::pose_list`), solved
+through the grid state by two-phase with the centres' spins in its search (`solve/twophase.rs`). What
 is left of M3 is **true N×N reduction**. What is left of M4 is the shapes the free turns do not
 reach (a 2×4×6's two kinds of states, a 3×5×7's cap turned by a quarter), the 9×10×10, building any
 cube-shaped cuboid in the app, more bandaged cubes and the even Megaminx sizes

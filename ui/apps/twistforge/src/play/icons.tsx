@@ -214,6 +214,39 @@ function squareBodies(): Body[] {
   return [layer(-1, -1 / 3, radial, false), layer(-1 / 3, 1 / 3, radial.slice(0, 1), false), layer(1 / 3, 1, radial, true)];
 }
 
+/**
+ * The Ghost Hedgehog: a cylinder as high as it is across, cut by a 3×3×3's planes, tilted and
+ * rolled in it as the engine has them; the top layer of the free axis tinted.
+ */
+function ghostBodies(): Body[] {
+  // The two end rings, sixteen corners each.
+  const vertices: Vec[] = [-1, 1].flatMap((y) =>
+    Array.from({ length: 16 }, (_, k) => {
+      const a = (2 * Math.PI * k) / 16;
+      return [Math.cos(a), y, Math.sin(a)] as Vec;
+    }),
+  );
+  // The engine's axes: z dips to the front by GHOST_TILT (25°), then y and x are rolled about it
+  // by GHOST_ROLL (48°), y to the top left and x to the top right. The free axis y first.
+  const [t, r] = [(25 * Math.PI) / 180, (48 * Math.PI) / 180];
+  const level: Vec = [1, 0, 0];
+  const steep: Vec = [0, Math.cos(t), Math.sin(t)];
+  const mix = (a: number, b: number): Vec => [
+    a * level[0] + b * steep[0],
+    a * level[1] + b * steep[1],
+    a * level[2] + b * steep[2],
+  ];
+  const axes = [mix(-Math.sin(r), Math.cos(r)), mix(Math.cos(r), Math.sin(r)), [0, -Math.sin(t), Math.cos(t)] as Vec];
+  return [
+    {
+      vertices,
+      normals: faceNormals(vertices),
+      cuts: axes.flatMap((n) => [-1 / 3, 1 / 3].map((d) => ({ n, d }))),
+      tints: [{ n: axes[0]!, d: 1 / 3 }],
+    },
+  ];
+}
+
 /** A puzzle family, by its wire name. */
 type Family = PuzzleSpec["family"];
 /** The three axes of a cube, up first. */
@@ -281,6 +314,8 @@ const DRAWINGS: Record<Family, Drawing> = {
   pocket: { bodies: pocketBodies(0.62), yaw: 0.62, pitch: 0.5 },
   // The Square-2: twelve wedges on top and below, the middle in two halves.
   square: { bodies: squareBodies(), yaw: 0.62, pitch: 0.6 },
+  // The Ghost Hedgehog: a cylinder cut by a tilted 3×3×3.
+  ghost: { bodies: ghostBodies(), yaw: 0.62, pitch: 0.45 },
 };
 
 /** The corners of the face of `vertices` facing `n`, in order round it. */

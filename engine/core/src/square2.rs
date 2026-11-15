@@ -125,6 +125,7 @@ pub fn square_two() -> PuzzleDefinition {
         bandages: Vec::new(),
         bare_faces: BareFaces::Anywhere,
         paints: Vec::new(),
+        offsets: Vec::new(),
     }
 }
 

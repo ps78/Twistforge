@@ -185,10 +185,15 @@ fn free_axes(
         if scramble.is_empty() {
             return Ok(None);
         }
+        // From solved, as the scramble was made: on a puzzle solved off the grid it turns its
+        // layers onto the grid first, and the free turns are measured on the grid alone.
         let mut now = PoseState::solved(puzzle);
         for m in &scramble {
             if now.make(puzzle, &m.turn(puzzle)).is_err() {
                 break;
+            }
+            if !now.onto_grid(puzzle).is_empty() {
+                continue;
             }
             for (axis, a) in puzzle.axes.iter().enumerate() {
                 for (cut, by_amount) in alive[axis].iter_mut().enumerate() {
@@ -224,8 +229,10 @@ fn free_axes(
         .iter()
         .enumerate()
         .map(|(axis, a)| {
+            // A fine axis's steps that leave the grid are no free turns: they close the others.
+            let coarse = jam_fine_coarse(puzzle, axis);
             (1..a.order)
-                .filter(|s| a.order % s == 0)
+                .filter(|s| a.order % s == 0 && s % coarse == 0)
                 .map(|step| {
                     // A step is free at a cut only if every multiple of it is.
                     let cuts: Vec<usize> = (0..a.cuts.len())
@@ -244,10 +251,22 @@ fn free_axes(
     Ok(axes)
 }
 
+/// The step a fine axis must turn by to stay on the grid ([`crate::jam::Fine`]); 1 for every
+/// other axis.
+fn jam_fine_coarse(puzzle: &CompiledPuzzle, axis: usize) -> u32 {
+    puzzle
+        .jamming
+        .as_ref()
+        .and_then(|j| j.fine)
+        .filter(|f| f.axis == axis)
+        .map_or(1, |f| f.coarse)
+}
+
 /// The definition of the free puzzle: the free cuts and steps, on the solid the free turns
 /// sweep the puzzle through. Each face keeps its direction, name and colour and moves out to the
 /// farthest any face reaches along that direction under the rotations the free turns make.
-/// `None` if a rotated face has a direction no face of the puzzle has.
+/// Where a rotated face has a direction no face of the puzzle has, the solid is a cube square to
+/// the axes instead ([`mechanism_box`]); `None` if there is none.
 fn swept(puzzle: &CompiledPuzzle, jam: &Jamming, axes: &[FreeAxis]) -> Option<PuzzleDefinition> {
     // The rotations the free steps generate.
     let mut rotations: Vec<u8> = vec![0];
@@ -274,18 +293,19 @@ fn swept(puzzle: &CompiledPuzzle, jam: &Jamming, axes: &[FreeAxis]) -> Option<Pu
             *far = far.max(offset);
         }
     }
-    if reach.len() != puzzle.faces.len() {
-        return None;
-    }
-    let faces = puzzle
-        .faces
-        .iter()
-        .map(|face| FaceDefinition {
-            name: face.name.clone(),
-            plane: Plane::new(face.normal, reach[&direction(face.normal, 0)]),
-            colour: face.colour.clone(),
-        })
-        .collect();
+    let faces = if reach.len() == puzzle.faces.len() {
+        puzzle
+            .faces
+            .iter()
+            .map(|face| FaceDefinition {
+                name: face.name.clone(),
+                plane: Plane::new(face.normal, reach[&direction(face.normal, 0)]),
+                colour: face.colour.clone(),
+            })
+            .collect()
+    } else {
+        mechanism_box(puzzle, jam)?
+    };
     Some(PuzzleDefinition {
         name: format!("{} (free turns)", puzzle.name),
         faces,
@@ -308,7 +328,60 @@ fn swept(puzzle: &CompiledPuzzle, jam: &Jamming, axes: &[FreeAxis]) -> Option<Pu
         bandages: Vec::new(),
         bare_faces: BareFaces::OnSides,
         paints: Vec::new(),
+        offsets: Vec::new(),
     })
+}
+
+/// The solid for F when the free turns carry the puzzle's faces onto directions it has no face
+/// in (a ghost puzzle: a cylinder round a tilted 3×3×3 core): a cube square to the puzzle's
+/// three axes, round everything any piece reaches in any pose. The cuts are what F is about;
+/// its faces only have to enclose every piece and be carried onto one another by the turns,
+/// and a cube square to the axes is. Its colours are placeholders, since F is coloured by what
+/// its clusters look like. `None` unless the puzzle has exactly three axes square to each other.
+fn mechanism_box(puzzle: &CompiledPuzzle, jam: &Jamming) -> Option<Vec<FaceDefinition>> {
+    let axes = &puzzle.axes;
+    let square = |a: usize, b: usize| axes[a].direction.dot(axes[b].direction).abs() < 1e-9;
+    if axes.len() != 3 || !(square(0, 1) && square(0, 2) && square(1, 2)) {
+        return None;
+    }
+    let mut far: f64 = 0.0;
+    for piece in 0..puzzle.pieces.len() {
+        for pose in 0..jam.poses.len() as u8 {
+            for axis in 0..3 {
+                let (low, high) = jam.extent(piece, pose, axis);
+                far = far.max(-low).max(high);
+            }
+        }
+    }
+    // A little beyond, so that no piece's face lies on the box's.
+    let far = far * 1.25;
+    const COLOURS: [&str; 6] = [
+        "#ff0000", "#00ff00", "#0000ff", "#ffff00", "#ff00ff", "#00ffff",
+    ];
+    // Listed as the cube lists them, `U D F B R L` (axes y, z, x, the tip first): a piece's
+    // reference sticker is the one on its lowest-numbered face, and two-phase relies on the
+    // cube's convention for which that is.
+    let mut faces = Vec::with_capacity(6);
+    for k in [1, 2, 0] {
+        for tip in [true, false] {
+            let name = puzzle
+                .notation
+                .faces
+                .iter()
+                .find(|t| t.axis == k && t.from_tip == tip)
+                .map_or_else(
+                    || format!("{}{}", if tip { '+' } else { '-' }, axes[k].name),
+                    |t| t.letter.to_string(),
+                );
+            let sign = if tip { 1.0 } else { -1.0 };
+            faces.push(FaceDefinition {
+                name,
+                plane: Plane::new(axes[k].direction * sign, far),
+                colour: COLOURS[faces.len()].to_owned(),
+            });
+        }
+    }
+    Some(faces)
 }
 
 /// A point inside a piece's cell: the mean of its faces' centroids.
@@ -610,7 +683,7 @@ impl FreeGroup {
         for m in &group.puzzle.moves {
             let mut expected = State::solved(&group.puzzle);
             expected.apply_layer(&group.puzzle, m);
-            let mut made = PoseState::solved(puzzle);
+            let mut made = PoseState::grid(puzzle);
             let turn = group.real_turn(&Turn {
                 axis: m.axis,
                 layers: m.layer..=m.layer,

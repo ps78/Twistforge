@@ -144,6 +144,7 @@ pub fn pocket_cube() -> PuzzleDefinition {
         bandages: big_cubes(),
         bare_faces: BareFaces::Anywhere,
         paints,
+        offsets: Vec::new(),
     }
 }
 

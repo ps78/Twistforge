@@ -4,7 +4,18 @@
 import { describe, expect, it } from "vitest";
 import type { CompiledPuzzle } from "@twistforge/engine";
 import { compileSync } from "@twistforge/engine/node";
-import { cellWidth, fusedBridge, fusedBridges, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
+import {
+  cellWidth,
+  curvedTile,
+  fusedBridge,
+  fusedBridges,
+  roundedCell,
+  stickerTile,
+  styleFor,
+  styleSize,
+  surfaces,
+  type MeshData,
+} from "./mesh";
 import { cross, dot, length, mean, sub, type Vec3 } from "./vec";
 
 /** The compiled `size`-cube. */
@@ -155,6 +166,94 @@ describe("sticker tiles", () => {
     expect(highest).toBeCloseTo(-style.gap + style.thickness, 9);
     // The inset clears the body's rounded edge, so the tile lies on the flat part.
     expect(style.inset).toBeGreaterThan(style.gap + style.radius);
+  });
+});
+
+describe("facets of one surface", () => {
+  /** A puzzle's sticker colours, by sticker. */
+  const colour = (p: CompiledPuzzle) => (s: number) => p.faces[p.stickers[s]!.face]!.colour;
+
+  it("are one sticker on a curved surface, and nowhere on a cube or on Mirror Blocks", () => {
+    // A cube's stickers on one piece differ in colour; Mirror Blocks' have one colour but meet
+    // square. Each is a surface of its own.
+    for (const p of [cube(3), compileSync({ family: "mirror", model: "3x3x3" })]) {
+      for (const piece of p.pieces) {
+        const all = surfaces(piece.cell, colour(p));
+        expect(all.every((s) => s.length === 1)).toBe(true);
+        expect(all).toHaveLength(piece.cell.filter((f) => f.sticker !== undefined).length);
+      }
+    }
+    // The Ghost Hedgehog's side is facets of one colour: several to a piece, and the flat end
+    // stays apart from them across the rim.
+    const g = compileSync({ family: "ghost", model: "hedgehog" });
+    let curved = 0;
+    for (const piece of g.pieces) {
+      const all = surfaces(piece.cell, colour(g));
+      expect(all.flat().sort((x, y) => x - y)).toEqual(piece.cell.flatMap((f, i) => (f.sticker === undefined ? [] : [i])));
+      for (const s of all) {
+        if (s.length === 1) continue;
+        curved++;
+        // The two ends are flat stickers of their own.
+        for (const f of s) expect(["U", "D"]).not.toContain(g.faces[g.stickers[piece.cell[f]!.sticker!]!.face]!.name);
+      }
+    }
+    expect(curved).toBeGreaterThan(20);
+  });
+
+  it("make a tile that stays an inset inside the cuts, stands as high as a flat one and is lit smoothly", () => {
+    const g = compileSync({ family: "ghost", model: "hedgehog" });
+    const style = styleFor(styleSize(g), g.pieces.length);
+    let tiles = 0;
+    for (const piece of g.pieces) {
+      for (const s of surfaces(piece.cell, colour(g))) {
+        if (s.length === 1) continue;
+        const tile = curvedTile(piece.cell, s, style);
+        if (tile.indices.length === 0) continue;
+        tiles++;
+        const count = tile.positions.length / 3;
+        const points = Array.from({ length: count }, (_, i) => point(tile, i));
+        piece.cell.forEach((face, f) => {
+          const reach = Math.max(...points.map((p) => dot(face.normal, p) / length(face.normal))) - face.offset / length(face.normal);
+          // Up to the sticker's top over its own facets, an inset short of every other face
+          // (but the skirt, which runs down a cut into the piece and may near another there).
+          if (s.includes(f)) expect(reach).toBeLessThanOrEqual(style.thickness - style.gap + 1e-6);
+          else expect(reach).toBeLessThanOrEqual(-style.inset + style.thickness);
+        });
+        const top = Math.max(...s.map((f) => Math.max(...points.map((p) => dot(piece.cell[f]!.normal, p))) - piece.cell[f]!.offset));
+        expect(top).toBeCloseTo(style.thickness - style.gap, 5);
+        // Unit normals, and none of them facing into the piece.
+        const inside = mean(piece.cell.flatMap((f) => f.vertices));
+        for (let i = 0; i < count; i++) {
+          expect(length(normal(tile, i))).toBeCloseTo(1, 6);
+        }
+        expect(volume({ ...tile, positions: tile.positions.map((x, i) => x - inside[i % 3]!) })).toBeGreaterThan(0);
+        // Smooth: across the surface the normals take many more directions than it has facets.
+        const directions = new Set(Array.from({ length: count }, (_, i) => normal(tile, i).map((x) => x.toFixed(3)).join()));
+        expect(directions.size).toBeGreaterThan(2 * s.length);
+      }
+    }
+    expect(tiles).toBeGreaterThan(20);
+  });
+});
+
+describe("the style's size", () => {
+  it("is the smallest cell's width, but the layer's where the outline leaves slivers", () => {
+    expect(styleSize(cube(3))).toBeCloseTo(2 / 3, 5);
+    for (const spec of [
+      { family: "megaminx", size: 3 },
+      { family: "skewb", model: "skewb" },
+      { family: "square", model: "square-2" },
+      { family: "mirror", model: "3x3x3" },
+      { family: "vertexIcosahedron", size: 4 },
+    ] as const) {
+      const p = compileSync(spec);
+      expect(styleSize(p)).toBe(Math.min(...p.pieces.map((q) => cellWidth(q.cell))));
+    }
+    // The Ghost Hedgehog is a 3×3×3 in a cylinder: styled as one, though its smallest piece is a
+    // sliver.
+    const g = compileSync({ family: "ghost", model: "hedgehog" });
+    expect(Math.min(...g.pieces.map((q) => cellWidth(q.cell)))).toBeLessThan(0.2);
+    expect(styleSize(g)).toBeCloseTo(2 / 3, 5);
   });
 });
 

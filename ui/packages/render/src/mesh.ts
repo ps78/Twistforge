@@ -8,8 +8,12 @@
 //
 // A sticker is its polygon inset by a margin and rounded by the same shrink-and-grow trick in its
 // plane, then extruded into a thin tile with a small bevel, standing proud of the body.
+//
+// A curved surface arrives as many flat facets of one colour (the Ghost Hedgehog's cylinder). Those
+// are one sticker: a second rounded body, the cell pulled in from its cuts and with the corners of
+// its outline rounded, of which only the skin over the facets is drawn, lit as one smooth surface.
 
-import type { CellFace } from "@twistforge/engine";
+import type { CellFace, CompiledPuzzle } from "@twistforge/engine";
 import {
   add,
   areaVector,
@@ -17,6 +21,7 @@ import {
   cross,
   dot,
   length,
+  lerp,
   mean,
   normalize,
   polytope,
@@ -73,6 +78,41 @@ export function styleFor(size: number, pieceCount: number): PieceStyle {
   };
 }
 
+/** A cell narrower than this part of the thinnest layer is a sliver ([`styleSize`]). */
+const SLIVER = 1 / 3;
+
+/**
+ * The size a puzzle's style is scaled to ([`styleFor`]): the width of its smallest cell. That
+ * fails where the outline cuts some pieces to slivers: the Ghost Hedgehog is a 3×3×3 in a
+ * cylinder, and its smallest piece is under a quarter as wide as its layers, which would shrink
+ * every gap and edge to a hairline. Where the axes are three and square to each other, so that a
+ * piece is a box of its layers cut by the outline, and the smallest cell is such a sliver
+ * ([`SLIVER`]), the size is the thinnest layer instead. A sliver too thin for that style's
+ * rounding gets a sharp-edged body ([`roundedCell`]), and no sticker where none fits.
+ */
+export function styleSize(puzzle: Pick<CompiledPuzzle, "pieces" | "axes">): number {
+  const thin = Math.min(...puzzle.pieces.map((p) => cellWidth(p.cell)));
+  const directions = puzzle.axes.map((a) => normalize(a.direction));
+  const square = directions.length === 3 && directions.every((d, i) => Math.abs(dot(d, directions[(i + 1) % 3]!)) < 1e-6);
+  if (!square) return thin;
+  let layer = Infinity;
+  puzzle.axes.forEach((axis, a) => {
+    for (let l = 0; l <= axis.cuts.length; l++) {
+      const [above, below] = [axis.cuts[l - 1], axis.cuts[l]];
+      if (above !== undefined && below !== undefined) {
+        layer = Math.min(layer, above - below);
+        continue;
+      }
+      // An outer layer is as thick as its pieces reach along the axis.
+      const reach = puzzle.pieces
+        .filter((p) => p.layers[a] === l)
+        .flatMap((p) => p.cell.flatMap((f) => f.vertices.map((v) => dot(v, directions[a]!))));
+      if (reach.length > 0) layer = Math.min(layer, Math.max(...reach) - Math.min(...reach));
+    }
+  });
+  return thin < SLIVER * layer ? layer : thin;
+}
+
 /** The width of a cell: twice the distance from its centre to its nearest face. */
 export function cellWidth(cell: readonly CellFace[]): number {
   const centre = mean(cell.flatMap((f) => f.vertices));
@@ -101,14 +141,19 @@ class Builder {
     else this.data.indices.push(a, b, c);
   }
 
-  /** A spherical triangle of directions around `centre`, subdivided `s` times per side. */
-  sphericalTriangle(centre: Vec3, radius: number, a: Vec3, b: Vec3, c: Vec3, s: number): void {
+  /**
+   * A spherical triangle of directions around `centre`, subdivided `s` times per side. `lit`
+   * gives the three corners other normals to light by (a smooth surface's), blended the same way.
+   */
+  sphericalTriangle(centre: Vec3, radius: number, a: Vec3, b: Vec3, c: Vec3, s: number, lit?: readonly [Vec3, Vec3, Vec3]): void {
     const index: number[][] = [];
     for (let i = 0; i <= s; i++) {
       index.push([]);
       for (let j = 0; j <= s - i; j++) {
-        const d = normalize(add(add(scale(a, s - i - j), scale(b, i)), scale(c, j)));
-        index[i]!.push(this.vertex(add(centre, scale(d, radius)), d));
+        // The blend of three directions for this point of the triangle.
+        const blend = (x: Vec3, y: Vec3, z: Vec3) => normalize(add(add(scale(x, s - i - j), scale(y, i)), scale(z, j)));
+        const d = blend(a, b, c);
+        index[i]!.push(this.vertex(add(centre, scale(d, radius)), lit ? blend(...lit) : d));
       }
     }
     for (let i = 0; i < s; i++) {
@@ -140,13 +185,19 @@ export function roundedCell(cell: readonly CellFace[], style: PieceStyle): MeshD
     radius = 0;
     faces = polytope(planes.map((f) => ({ normal: f.normal, offset: f.offset - style.gap })));
   }
-  const s = radius > 0 ? style.segments : 0;
-  const out = new Builder();
+  return rounded(faces, radius, radius > 0 ? style.segments : 0);
+}
 
-  // Corners shared by faces, so edges and vertices can be found. Where four or more faces meet
-  // (a Pyraminx's octahedra), planes rounded on the wire no longer meet in one point but in a
-  // few, a fraction of a micron apart: they are welded into one corner, and the face rings lose
-  // the repeats and slivers that leaves.
+/** A face of a polytope as [`polytope`] gives it. */
+type PolytopeFace = { plane: Plane; polygon: Vec3[] };
+
+/**
+ * A polytope's faces as rings over shared corners, so edges and vertices can be found. Where four
+ * or more faces meet (a Pyraminx's octahedra), planes rounded on the wire no longer meet in one
+ * point but in a few, a fraction of a micron apart: they are welded into one corner, and the face
+ * rings lose the repeats and slivers that leaves.
+ */
+function welded(faces: readonly PolytopeFace[]): { corners: Vec3[]; rings: number[][]; planes: Plane[] } {
   const corners: Vec3[] = [];
   // The index of the welded corner at `p`, added if it is new.
   const cornerOf = (p: Vec3) => {
@@ -156,18 +207,47 @@ export function roundedCell(cell: readonly CellFace[], style: PieceStyle): MeshD
     return corners.length - 1;
   };
   const rings: number[][] = [];
-  const normals: Vec3[] = [];
+  const planes: Plane[] = [];
   for (const f of faces) {
     const ring = f.polygon.map(cornerOf).filter((c, k, all) => c !== all[(k + 1) % all.length]);
     if (new Set(ring).size < 3) continue;
     rings.push(ring);
-    normals.push(f.plane.normal);
+    planes.push(f.plane);
   }
+  return { corners, rings, planes };
+}
+
+/**
+ * Which part of a rounded polytope is drawn, and how it is lit: a curved sticker is the skin over
+ * some faces of a body whose other faces lie hidden inside the piece.
+ */
+interface Skin {
+  /** Whether a face is drawn. An edge or a corner is drawn where a drawn face meets it. */
+  shown(plane: Plane): boolean;
+  /** The normal to light a drawn face by at a point on it. */
+  shade(plane: Plane, at: Vec3): Vec3;
+  /** How far an undrawn face is drawn all the same, below the rounded edge of a drawn one. */
+  skirt: number;
+}
+
+/**
+ * A convex polytope grown by a ball of `radius`: its faces pushed out, a strip of `s` segments
+ * along each edge, a spherical patch at each corner. With a `skin`, only that part of it.
+ */
+function rounded(faces: readonly PolytopeFace[], radius: number, s: number, skin?: Skin): MeshData {
+  const out = new Builder();
+  const { corners, rings, planes } = welded(faces);
+  const normals = planes.map((p) => p.normal);
+  const shown = planes.map((p) => !skin || skin.shown(p));
+  // The normal that lights face `f` at corner `c`: its own, or the skin's smooth one.
+  const lit = (f: number, c: number): Vec3 =>
+    skin && shown[f] ? skin.shade(planes[f]!, add(corners[c]!, scale(normals[f]!, radius))) : normals[f]!;
 
   // Flat faces, pushed out by the radius, on the welded corners so the strips meet them exactly.
   rings.forEach((ring, i) => {
+    if (!shown[i]) return;
     const n = normals[i]!;
-    const ids = ring.map((c) => out.vertex(add(corners[c]!, scale(n, radius)), n));
+    const ids = ring.map((c) => out.vertex(add(corners[c]!, scale(n, radius)), lit(i, c)));
     for (let k = 1; k + 1 < ids.length; k++) out.triangle(ids[0]!, ids[k]!, ids[k + 1]!);
   });
   if (s === 0) return out.data;
@@ -181,18 +261,31 @@ export function roundedCell(cell: readonly CellFace[], style: PieceStyle): MeshD
     ring.forEach((a, k) => {
       const b = ring[(k + 1) % ring.length]!;
       const g = faceOfEdge.get(`${b},${a}`);
-      if (g === undefined || g < f) return;
-      const pa = corners[a]!;
-      const pb = corners[b]!;
-      let previous: [number, number] | undefined;
+      if (g === undefined || g < f || (!shown[f] && !shown[g])) return;
+      const ends = [a, b] as const;
+      const rows: [number, number][] = [];
+      // A row of the skirt: the undrawn face `wall`, a little way down from the drawn face `top`.
+      const skirt = (wall: number, top: number) => {
+        const [nw, nt] = [normals[wall]!, normals[top]!];
+        const down = normalize(sub(scale(nw, dot(nt, nw)), nt));
+        // The skirt's point below corner `c`.
+        const at = (c: number) => add(add(corners[c]!, scale(nw, radius)), scale(down, skin!.skirt));
+        rows.push([out.vertex(at(a), nw), out.vertex(at(b), nw)]);
+      };
+      if (!shown[f]) skirt(f, g);
       for (let t = 0; t <= s; t++) {
         const d = normalize(add(scale(normals[f]!, s - t), scale(normals[g]!, t)));
-        const pair: [number, number] = [out.vertex(add(pa, scale(d, radius)), d), out.vertex(add(pb, scale(d, radius)), d)];
-        if (previous) {
-          out.triangle(previous[0], previous[1], pair[1]);
-          out.triangle(previous[0], pair[1], pair[0]);
-        }
-        previous = pair;
+        const row = ends.map((c) => {
+          const n = skin ? normalize(add(scale(lit(f, c), s - t), scale(lit(g, c), t))) : d;
+          return out.vertex(add(corners[c]!, scale(d, radius)), n);
+        });
+        rows.push([row[0]!, row[1]!]);
+      }
+      if (!shown[g]) skirt(g, f);
+      for (let r = 1; r < rows.length; r++) {
+        const [previous, pair] = [rows[r - 1]!, rows[r]!];
+        out.triangle(previous[0], previous[1], pair[1]);
+        out.triangle(previous[0], pair[1], pair[0]);
       }
     }),
   );
@@ -207,22 +300,181 @@ export function roundedCell(cell: readonly CellFace[], style: PieceStyle): MeshD
       const next = ring[(ring.indexOf(v) + 1) % ring.length]!;
       f = faceOfEdge.get(`${next},${v}`) ?? -1;
     }
+    if (!around.some((g) => shown[g])) return;
     const dirs = around.map((g) => normals[g]!);
+    const lights = around.map((g) => lit(g, v));
     if (dirs.length === 3) {
-      out.sphericalTriangle(corner, radius, dirs[0]!, dirs[1]!, dirs[2]!, s);
+      out.sphericalTriangle(corner, radius, dirs[0]!, dirs[1]!, dirs[2]!, s, skin && [lights[0]!, lights[1]!, lights[2]!]);
     } else if (dirs.length > 3) {
-      const centre = normalize(dirs.reduce<Vec3>((acc, d) => add(acc, d), [0, 0, 0]));
-      dirs.forEach((d, k) => out.sphericalTriangle(corner, radius, centre, d, dirs[(k + 1) % dirs.length]!, s));
+      // The middle of some directions.
+      const middle = (all: Vec3[]) => normalize(all.reduce<Vec3>((acc, d) => add(acc, d), [0, 0, 0]));
+      const [centre, light] = [middle(dirs), middle(lights)];
+      dirs.forEach((d, k) => {
+        const j = (k + 1) % dirs.length;
+        out.sphericalTriangle(corner, radius, centre, d, dirs[j]!, s, skin && [light, lights[k]!, lights[j]!]);
+      });
     }
   });
   return out.data;
 }
 
 /**
+ * Two stickers of a cell are facets of one curved surface when they have one colour, share an
+ * edge and their normals are closer than this (their dot product; about 25°). A cube's stickers
+ * of one colour on one piece (Mirror Blocks) meet square, and stay apart.
+ */
+const SMOOTH = 0.9;
+
+/**
+ * A cell's stickers as surfaces: each a list of its faces' indices, one face for a flat sticker,
+ * several for the facets of one curved surface ([`SMOOTH`]), which [`curvedTile`] draws as one
+ * sticker.
+ */
+export function surfaces(cell: readonly CellFace[], colourOf: (sticker: number) => unknown): number[][] {
+  /** Whether two points are one, at a micron. */
+  const same = (a: Vec3, b: Vec3) => length(sub(a, b)) < 1e-6;
+  /** Whether faces `f` and `g` are facets of one surface. */
+  const joined = (f: number, g: number) => {
+    const [a, b] = [cell[f]!, cell[g]!];
+    if (colourOf(a.sticker!) !== colourOf(b.sticker!)) return false;
+    if (dot(normalize(a.normal), normalize(b.normal)) < SMOOTH) return false;
+    return a.vertices.some((p, i) => {
+      const q = a.vertices[(i + 1) % a.vertices.length]!;
+      return b.vertices.some((c, j) => same(c, q) && same(b.vertices[(j + 1) % b.vertices.length]!, p));
+    });
+  };
+  const out: number[][] = [];
+  const seen = new Set<number>();
+  cell.forEach((face, start) => {
+    if (face.sticker === undefined || seen.has(start)) return;
+    const group = [start];
+    seen.add(start);
+    for (let k = 0; k < group.length; k++) {
+      cell.forEach((other, g) => {
+        if (other.sticker === undefined || seen.has(g) || !joined(group[k]!, g)) return;
+        seen.add(g);
+        group.push(g);
+      });
+    }
+    out.push(group.sort((x, y) => x - y));
+  });
+  return out;
+}
+
+/**
+ * One sticker over the facets `group` of a cell ([`surfaces`]): a curved surface. Where a flat
+ * sticker is a polygon inset and rounded in its plane, this is a body: the cell with the facets
+ * raised to the sticker's top and every other face pulled in by the inset, the corners of that
+ * outline rounded by planes laid round them, then all of it rounded by the bevel. Only the skin
+ * over the facets is drawn, with a skirt down into the piece, and it is lit as one smooth
+ * surface ([`smoothShade`]). Empty when the insets swallow the surface.
+ */
+export function curvedTile(cell: readonly CellFace[], group: readonly number[], style: PieceStyle): MeshData {
+  const planes = cell.map(unitPlane);
+  const bevel = style.bevel;
+  const tops = group.map((f): Plane => ({ normal: planes[f]!.normal, offset: planes[f]!.offset - style.gap + style.thickness }));
+  const walls = planes
+    .filter((_, f) => !group.includes(f))
+    .map((p): Plane => ({ normal: p.normal, offset: p.offset - style.inset }));
+  const isTop = new Set<Plane>(tops);
+
+  // The corners of the outline: two walls that meet in an edge reaching the surface.
+  const plain = welded(polytope([...tops, ...walls]));
+  const onTop = new Set(plain.rings.flatMap((ring, f) => (isTop.has(plain.planes[f]!) ? ring : [])));
+  const faceOfEdge = new Map<string, number>();
+  plain.rings.forEach((ring, f) => ring.forEach((a, k) => faceOfEdge.set(`${a},${ring[(k + 1) % ring.length]}`, f)));
+  const pairs: [Plane, Plane][] = [];
+  plain.rings.forEach((ring, f) =>
+    ring.forEach((a, k) => {
+      const b = ring[(k + 1) % ring.length]!;
+      const g = faceOfEdge.get(`${b},${a}`);
+      if (g === undefined || g < f || isTop.has(plain.planes[f]!) || isTop.has(plain.planes[g]!)) return;
+      if (onTop.has(a) || onTop.has(b)) pairs.push([plain.planes[f]!, plain.planes[g]!]);
+    }),
+  );
+
+  // Rounded by `corner`: planes between the two walls, touching the cylinder of that radius that
+  // touches both. A corner too large for a small surface is halved until some of it is left.
+  const k = style.cornerSegments;
+  // A plane moved in by the bevel, which the rounding grows back.
+  const shrunk = (p: Plane): Plane => ({ normal: p.normal, offset: p.offset - bevel });
+  for (const corner of [style.corner, style.corner / 2, style.corner / 4, 0]) {
+    const round = pairs.flatMap(([p, q]) =>
+      Array.from({ length: corner > 0 ? k - 1 : 0 }, (_, i): Plane => {
+        const t = (i + 1) / k;
+        const n = add(scale(p.normal, 1 - t), scale(q.normal, t));
+        const offset = ((1 - t) * (p.offset - corner) + t * (q.offset - corner)) / length(n) + corner;
+        return { normal: normalize(n), offset };
+      }),
+    );
+    const top = tops.map(shrunk);
+    const faces = polytope([...top, ...walls.map(shrunk), ...round.map(shrunk)]);
+    const drawn = new Set<Plane>(top);
+    if (faces.some((f) => drawn.has(f.plane))) {
+      return rounded(faces, bevel, 2, { shown: (p) => drawn.has(p), shade: smoothShade(top), skirt: 2 * style.thickness });
+    }
+  }
+  return { positions: [], normals: [], indices: [] };
+}
+
+/**
+ * The normals to light the facets `tops` of one curved surface by, so that it reads as smooth
+ * ([`Skin.shade`]). Two facets that meet in a fold share the mean of their normals there. Across
+ * a facet between two folds the normal runs from one mean to the other; across a facet with one
+ * fold (the surface ends inside it, at a cut) it runs on at the same rate, taking the facet to be
+ * as wide as the others.
+ */
+function smoothShade(tops: readonly Plane[]): (plane: Plane, at: Vec3) => Vec3 {
+  /** A fold of a facet: the mean normal there, and how far inside the facet a point is from it. */
+  type Fold = { mean: Vec3; depth: (p: Vec3) => number };
+  const folds = new Map<Plane, Fold[]>();
+  const drawn = polytope([...tops]).filter((f) => tops.includes(f.plane));
+  for (const { plane, polygon } of drawn) {
+    const list: Fold[] = [];
+    for (const other of tops) {
+      if (other === plane || dot(other.normal, plane.normal) < SMOOTH) continue;
+      // Along the fold both planes hold; a corner of the facet on the other's plane lies on it.
+      const on = polygon.find((p) => Math.abs(dot(other.normal, p) - other.offset) < 1e-6);
+      if (!on) continue;
+      // In the facet's plane, square to the fold, pointing out across it.
+      const out = normalize(sub(other.normal, scale(plane.normal, dot(other.normal, plane.normal))));
+      list.push({ mean: normalize(add(plane.normal, other.normal)), depth: (p) => dot(sub(on, p), out) });
+    }
+    folds.set(plane, list);
+  }
+  // The width of a facet: the distance between the two folds of one that has two.
+  let width = 0;
+  for (const { plane, polygon } of drawn) {
+    const list = folds.get(plane)!;
+    if (list.length >= 2) width = Math.max(width, ...polygon.map((p) => list[0]!.depth(p) + list[1]!.depth(p)));
+  }
+  return (plane, at) => {
+    const list = folds.get(plane) ?? [];
+    if (list.length === 0) return plane.normal;
+    if (list.length === 1) {
+      const half = width > 0 ? width / 2 : Infinity;
+      return normalize(lerp(list[0]!.mean, plane.normal, list[0]!.depth(at) / half));
+    }
+    const [a, b] = [Math.max(list[0]!.depth(at), 0), Math.max(list[1]!.depth(at), 0)];
+    return normalize(lerp(list[0]!.mean, list[1]!.mean, a + b > 0 ? a / (a + b) : 0.5));
+  };
+}
+
+/**
  * A sticker tile on a cell face that is a sticker. `face.offset` is the solid's surface; the
- * body's face lies `gap` below it, and the tile stands `thickness` above that.
+ * body's face lies `gap` below it, and the tile stands `thickness` above that. On a face too
+ * small for the style's corners they are halved, twice at most, before the sticker is left out.
  */
 export function stickerTile(face: CellFace, style: PieceStyle): MeshData {
+  for (const corner of [style.corner, style.corner / 2, style.corner / 4]) {
+    const tile = flatTile(face, { ...style, corner, bevel: Math.min(style.bevel, corner) });
+    if (tile.indices.length > 0) return tile;
+  }
+  return { positions: [], normals: [], indices: [] };
+}
+
+/** [`stickerTile`] with the style's corner as it is: empty when the insets swallow the face. */
+function flatTile(face: CellFace, style: PieceStyle): MeshData {
   const out = new Builder();
   const n = normalize(face.normal);
   const origin = mean(face.vertices);

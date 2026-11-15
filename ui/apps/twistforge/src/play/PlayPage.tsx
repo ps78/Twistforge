@@ -11,6 +11,7 @@ import type {
   BandagedModel,
   CompiledPuzzle,
   CubeShapedModel,
+  GhostModel,
   JobProgress,
   MirrorModel,
   NamedMove,
@@ -60,6 +61,7 @@ const FAMILIES: readonly { family: Family; label: string; sizes: readonly number
   { family: "mirror", label: "Mirror Blocks", sizes: [] },
   { family: "pocket", label: "Pocket Cube", sizes: [] },
   { family: "square", label: "Square-2", sizes: [] },
+  { family: "ghost", label: "Ghost Hedgehog", sizes: [] },
 ];
 /** The cube-shaped cuboids: thin layers from U to D in a cube's outline. */
 const CUBE_SHAPED: readonly { model: CubeShapedModel; label: string; title: string }[] = [
@@ -109,8 +111,16 @@ const SQUARES: readonly { model: SquareModel; label: string; title: string }[] =
     title: "A Square-1 with its corners cut in half: twelve wedges on top and below, so the slice always turns, but the outline changes",
   },
 ];
+/** The ghost puzzles: a mechanism in a shell its cuts are tilted against. */
+const GHOSTS: readonly { model: GhostModel; label: string; title: string }[] = [
+  {
+    model: "hedgehog",
+    label: "Ghost Hedgehog",
+    title: "A 3×3×3 in a cylinder, all one colour (Meffert's, Adam G. Cowan and Benjy Oliver): solved, two layers sit off the grid, so only one axis turns until they are turned back",
+  },
+];
 /** The families picked by a model rather than a size. */
-const MODEL_FAMILIES = ["cubeShaped", "bandaged", "skewb", "mirror", "pocket", "square"] as const;
+const MODEL_FAMILIES = ["cubeShaped", "bandaged", "skewb", "mirror", "pocket", "square", "ghost"] as const;
 /** The cuboid's three sizes, as the dropdowns name them to a screen reader. */
 const CUBOID_AXES = ["left to right", "bottom to top", "back to front"] as const;
 /** Whether the page offers this family at this size: three sides for a cuboid, else one. */
@@ -142,7 +152,9 @@ const firstSpec = (family: Family): PuzzleSpec =>
               ? { family, model: POCKETS[0]!.model }
               : family === "square"
                 ? { family, model: SQUARES[0]!.model }
-                : { family, size: family === "cube" ? 3 : FAMILIES.find((f) => f.family === family)!.sizes[0]! };
+                : family === "ghost"
+                  ? { family, model: GHOSTS[0]!.model }
+                  : { family, size: family === "cube" ? 3 : FAMILIES.find((f) => f.family === family)!.sizes[0]! };
 const PUZZLE_KEY = "twistforge.play.puzzle";
 /** What an earlier version stored: the cube's size alone. */
 const SIZE_KEY = "twistforge.play.size";
@@ -162,6 +174,7 @@ const EXAMPLES: Record<PuzzleSpec["family"], string> = {
   mirror: "R U R' U'",
   pocket: "L B' U",
   square: "U2 D' R U6 R",
+  ghost: "U D3' R U9 R'",
 };
 const SPEED_KEY = "twistforge.play.speed";
 /** What a jammed turn says. */
@@ -189,7 +202,7 @@ function store(key: string, value: number | string) {
 
 /**
  * `cube:3`, `cuboid:2x3x4`, `cubeShaped:3x3x9-ii`, `bandaged:one-free-corner`, `skewb:ultimate`,
- * `mirror:3x3x3`, `pocket:four-colour` or `square:square-2`: what is stored, and how two specs are compared.
+ * `mirror:3x3x3`, `pocket:four-colour`, `square:square-2` or `ghost:hedgehog`: what is stored, and how two specs are compared.
  */
 const specKey = (s: PuzzleSpec) =>
   `${s.family}:${"model" in s ? s.model : Array.isArray(s.size) ? s.size.join("x") : s.size}`;
@@ -214,6 +227,8 @@ function storedSpec(): PuzzleSpec {
     if (family === "pocket" && pocket) return { family, model: pocket };
     const square = SQUARES.find((m) => m.model === size)?.model;
     if (family === "square" && square) return { family, model: square };
+    const ghost = GHOSTS.find((m) => m.model === size)?.model;
+    if (family === "ghost" && ghost) return { family, model: ghost };
     const n = Number(size);
     if (family !== "cuboid" && offered(family, n)) return { family: family as SizedFamily, size: n };
     const old = Number(localStorage.getItem(SIZE_KEY));
@@ -714,6 +729,22 @@ export function PlayPage({ active }: { active: boolean }) {
                   ))}
                 </div>
               )
+          : spec.family === "ghost"
+            ? (
+                <div className="row" role="group" aria-label="Ghost puzzle">
+                  {GHOSTS.map((m) => (
+                    <button
+                      key={m.model}
+                      title={m.title}
+                      className={m.model === spec.model ? "primary" : undefined}
+                      aria-pressed={m.model === spec.model}
+                      onClick={() => choose({ family: "ghost", model: m.model })}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              )
           : spec.family === "cubeShaped"
             ? (
                 <div className="row" role="group" aria-label="Cube-shaped cuboid">
@@ -919,6 +950,14 @@ export function PlayPage({ active }: { active: boolean }) {
             half of the puzzle over, swapping six wedges between top and bottom. Every wedge boundary lines up with the slice, so R always
             turns; but edges are narrower than half corners, so the outline changes. The solver swaps wedges two pairs at a time: its
             solutions are long, a hundred turns or more.
+          </p>
+        )}
+        {spec.family === "ghost" && (
+          <p className="hint">
+            A plain 3×3×3 in a cylinder, every face the same colour. Solved, the U and D layers sit off the grid by about 10° and 30°, so only
+            U, E and D turn, by tenths of a quarter (U9 is a quarter turn). U D3' brings them onto the grid, where all nine layers turn like a
+            3×3×3's; every piece has its own shape, the centres too, so the outline changes and a centre turned in place shows. The solver
+            goes through that grid state and turns the two layers out at the end; the first solve builds its tables, which takes a few seconds.
           </p>
         )}
         {spec.family === "cubeShaped" && (

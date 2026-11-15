@@ -19,6 +19,7 @@ const FAMILIES: PuzzleSpec["family"][] = [
   "skewb",
   "mirror",
   "pocket",
+  "ghost",
 ];
 
 /** Every number in a set of paths. */
