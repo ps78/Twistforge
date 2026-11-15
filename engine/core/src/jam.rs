@@ -70,9 +70,21 @@ use crate::geometry::{POINT_TOLERANCE, Rotation, Vec3};
 use crate::notation::{Move, Turn, name_turn};
 use crate::rng::Rng;
 
-/// The most poses the axes may generate: the 60 rotations of an icosahedron. Axes that generate
-/// more (an infinite group, in practice) describe no puzzle a hand can hold.
+/// The most poses the axes may generate as a group: the 60 rotations of an icosahedron. Axes
+/// that generate more (an infinite group, in practice) need a fine axis ([`MAX_FINE_POSES`]).
 pub const MAX_POSES: usize = 60;
+
+/// The most poses a puzzle with a *fine* axis may have. A ghost puzzle's free axis turns by a
+/// tenth of a quarter, which with the other axes' quarter turns generates no finite group. But
+/// the other axes can only turn while that axis's layers sit on the grid, so the poses a piece
+/// can reach are a turn of the fine axis after a rotation of the group the rest generate: 9 · 24
+/// for the Ghost Hedgehog. Below [`NO_POSE`], so that every index fits a byte.
+pub const MAX_FINE_POSES: usize = 254;
+
+/// No pose: what `compose` holds where a product of two poses is not one of them (a quarter turn
+/// of an axis applied to a piece turned off the grid by the fine one). A turn that would give a
+/// piece no pose is blocked: that piece lies across the turn's cuts.
+pub const NO_POSE: u8 = u8::MAX;
 
 /// A rotation matrix, by rows.
 pub type Matrix = [[f64; 3]; 3];
@@ -187,6 +199,95 @@ fn same_region(a: &[Outline], b: &[Outline]) -> bool {
             covers(a, u, v) == covers(b, u, v)
         })
     })
+}
+
+/// The group the given rotations generate, the identity first, or `None` past `limit`.
+fn closure(generators: &[Matrix], limit: usize) -> Option<Vec<Matrix>> {
+    let find = |list: &[Matrix], m: &Matrix| list.iter().any(|p| close(p, m));
+    let mut poses = vec![IDENTITY];
+    let mut next = 0;
+    while next < poses.len() {
+        let pose = poses[next];
+        next += 1;
+        for g in generators {
+            let child = product(g, &pose);
+            if !find(&poses, &child) {
+                if poses.len() == limit {
+                    return None;
+                }
+                poses.push(child);
+            }
+        }
+    }
+    Some(poses)
+}
+
+/// Every pose a piece can have, the identity first.
+///
+/// Usually the group the axes' steps generate. Where that is infinite, one axis may be *fine*:
+/// its step is a fraction of what the others need to stay a finite group (a ghost puzzle's free
+/// axis, turned by a tenth of a quarter to bring its layers onto the grid). The others turn only
+/// while it is on the grid, so the poses are its turns after the group the rest generate with
+/// its coarse step: `F^j · g`. The product of two of them may then be none ([`NO_POSE`]).
+fn pose_list(
+    step_matrices: &[Matrix],
+    axes: &[Axis],
+) -> Result<(Vec<Matrix>, Option<Fine>), CompileError> {
+    if let Some(poses) = closure(step_matrices, MAX_POSES) {
+        return Ok((poses, None));
+    }
+    for (fine, axis) in axes.iter().enumerate() {
+        // The smallest power of its step with which the axes still generate a finite group.
+        let coarse = (2..axis.order)
+            .filter(|m| axis.order % m == 0)
+            .find_map(|m| {
+                let rotation =
+                    Rotation::about(axis.direction, -TAU * f64::from(m) / f64::from(axis.order));
+                let mut generators = step_matrices.to_vec();
+                generators[fine] = matrix_of(&rotation);
+                closure(&generators, MAX_POSES).map(|group| (m, group))
+            });
+        let Some((m, group)) = coarse else {
+            continue;
+        };
+        let mut poses: Vec<Matrix> = Vec::new();
+        let mut turn = IDENTITY;
+        for _ in 0..m {
+            for g in &group {
+                let pose = product(&turn, g);
+                if !poses.iter().any(|p| close(p, &pose)) {
+                    poses.push(pose);
+                }
+            }
+            turn = product(&step_matrices[fine], &turn);
+        }
+        if poses.len() > MAX_FINE_POSES || poses.len() != m as usize * group.len() {
+            break;
+        }
+        let fine = Fine {
+            axis: fine,
+            coarse: m,
+            group: group.len(),
+        };
+        return Ok((poses, Some(fine)));
+    }
+    Err(CompileError(format!(
+        "the axes turn pieces into more than {MAX_POSES} orientations, and no one axis is a fine \
+         turn of the rest"
+    )))
+}
+
+/// A fine axis ([`pose_list`]): the poses are `F^j · g`, listed `j` first, so pose `p` is
+/// turned `p / group` steps off the grid.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Fine {
+    /// The fine axis.
+    pub axis: usize,
+    /// The steps of it that make a turn the other axes can follow: a quarter, for a ghost
+    /// puzzle whose fine axis turns by tenths of a quarter.
+    pub coarse: u32,
+    /// How many poses lie on the grid: the group the axes generate with the coarse step.
+    pub group: usize,
 }
 
 /// Why a turn cannot be made now.
@@ -313,8 +414,21 @@ pub struct Jamming {
     /// Each piece's stickers at home: outward normal and colour (an index into the distinct
     /// face colours, so faces of one colour look alike).
     looks: Vec<Vec<(Vec3, usize)>>,
-    /// The piece whose home centre is at each place.
+    /// The piece whose centre is at each place when the puzzle is solved.
     home: HashMap<[i64; 3], usize>,
+    /// Each piece's pose when the puzzle is solved: the identity, but on a puzzle whose solved
+    /// state has layers turned off the grid (a ghost puzzle's, where the compiled cells are the
+    /// grid's), the turn of its layer. What "solved" is compared against, and where a fresh
+    /// state starts.
+    pub solved: Vec<u8>,
+    /// The piece whose centre is at each place in the grid state, every pose zero: the same as
+    /// `home` but on a puzzle solved off the grid.
+    grid_home: HashMap<[i64; 3], usize>,
+    /// The layers turned off the grid when solved, as `(axis, layer, steps)`: the turns that
+    /// take the grid state to the solved one. Usually none.
+    pub offsets: Vec<(usize, usize, u32)>,
+    /// The fine axis, if the axes' steps generate no finite group ([`pose_list`]).
+    pub fine: Option<Fine>,
     /// Groups of pieces fused together, by piece id (a bandaged puzzle); usually none.
     pub bandages: Vec<Vec<usize>>,
     /// Where a face without a sticker may show ([`BareFaces`]): checked after every turn only
@@ -332,51 +446,31 @@ impl Jamming {
         faces: &[Face],
         bandages: Vec<Vec<usize>>,
         bare_faces: BareFaces,
+        offsets: &[(usize, usize, u32)],
     ) -> Result<Self, CompileError> {
         let step_matrices: Vec<Matrix> = axes
             .iter()
             .map(|a| matrix_of(&Rotation::about(a.direction, -TAU / f64::from(a.order))))
             .collect();
+        let (poses, fine) = pose_list(&step_matrices, axes)?;
         let find = |list: &[Matrix], m: &Matrix| list.iter().position(|p| close(p, m));
-        let mut poses = vec![IDENTITY];
-        let mut next = 0;
-        while next < poses.len() {
-            let pose = poses[next];
-            next += 1;
-            for step in &step_matrices {
-                let child = product(step, &pose);
-                if find(&poses, &child).is_none() {
-                    if poses.len() == MAX_POSES {
-                        return Err(CompileError(format!(
-                            "the axes turn pieces into more than {MAX_POSES} orientations"
-                        )));
-                    }
-                    poses.push(child);
-                }
-            }
-        }
-        let index = |m: &Matrix| -> Result<u8, CompileError> {
-            find(&poses, m)
-                .map(|i| i as u8)
-                .ok_or_else(|| CompileError("the poses are not closed under turns".into()))
-        };
-        let mut compose = Vec::with_capacity(poses.len());
-        for a in &poses {
-            compose.push(
-                poses
-                    .iter()
-                    .map(|b| index(&product(a, b)))
-                    .collect::<Result<Vec<_>, _>>()?,
-            );
-        }
+        let index = |m: &Matrix| find(&poses, m).map_or(NO_POSE, |i| i as u8);
+        let compose: Vec<Vec<u8>> = poses
+            .iter()
+            .map(|a| poses.iter().map(|b| index(&product(a, b))).collect())
+            .collect();
         let inverse: Vec<u8> = (0..poses.len())
             .map(|a| {
                 (0..poses.len())
                     .find(|&b| compose[a][b] == 0)
-                    .map(|b| b as u8)
-                    .ok_or_else(|| CompileError("a pose has no inverse".into()))
+                    .map_or(NO_POSE, |b| b as u8)
             })
-            .collect::<Result<_, _>>()?;
+            .collect();
+        let index = |m: &Matrix| -> Result<u8, CompileError> {
+            find(&poses, m)
+                .map(|i| i as u8)
+                .ok_or_else(|| CompileError("a step is not a pose".into()))
+        };
         let steps = step_matrices
             .iter()
             .map(&index)
@@ -400,13 +494,10 @@ impl Jamming {
         let mut centres = Vec::with_capacity(pieces.len());
         let mut looks = Vec::with_capacity(pieces.len());
         let mut home = HashMap::with_capacity(pieces.len());
-        for (id, piece) in pieces.iter().enumerate() {
+        for piece in pieces {
             let vertices = unique_vertices(piece);
             let sum = vertices.iter().fold(Vec3::default(), |acc, &v| acc + v);
             let centre = sum * (1.0 / vertices.len() as f64);
-            if home.insert(key(centre), id).is_some() {
-                return Err(CompileError("two pieces share a centre".into()));
-            }
             centres.push(centre);
             looks.push(
                 piece
@@ -425,6 +516,40 @@ impl Jamming {
                     }
                     extents.push((low, high));
                 }
+            }
+        }
+        // Each piece's solved pose: its layer's turn off the grid, if any.
+        let solved: Vec<u8> = pieces
+            .iter()
+            .map(|piece| {
+                offsets
+                    .iter()
+                    .find(|&&(axis, layer, _)| piece.layers[axis] == layer)
+                    .map_or(Ok(0), |&(axis, _, amount)| {
+                        let pose = (0..amount).fold(0u8, |p, _| {
+                            if p == NO_POSE {
+                                p
+                            } else {
+                                compose[steps[axis] as usize][p as usize]
+                            }
+                        });
+                        if pose == NO_POSE {
+                            Err(CompileError("a layer's solved turn is not a pose".into()))
+                        } else {
+                            Ok(pose)
+                        }
+                    })
+            })
+            .collect::<Result<_, _>>()?;
+        let grid_home: HashMap<[i64; 3], usize> = centres
+            .iter()
+            .enumerate()
+            .map(|(id, &c)| (key(c), id))
+            .collect();
+        for (id, &centre) in centres.iter().enumerate() {
+            let at = apply(&poses[solved[id] as usize], centre);
+            if home.insert(key(at), id).is_some() {
+                return Err(CompileError("two pieces share a centre".into()));
             }
         }
         let grid = Grid::new(axes, &extents, pieces.len(), poses.len());
@@ -472,6 +597,10 @@ impl Jamming {
             centres,
             looks,
             home,
+            solved,
+            grid_home,
+            offsets: offsets.to_vec(),
+            fine,
             bandages,
             bare_faces,
         })
@@ -535,6 +664,18 @@ impl Jamming {
             return Err(Blocked {
                 piece,
                 why: Why::Fused,
+            });
+        }
+        // A piece turned off the grid by a fine axis cannot take a quarter turn of another: in
+        // the hand it lies across that turn's cuts.
+        let rotation = self.turn_pose(axis_id, amount) as usize;
+        if let Some(&piece) = moved
+            .iter()
+            .find(|&&piece| self.compose[rotation][poses[piece] as usize] == NO_POSE)
+        {
+            return Err(Blocked {
+                piece,
+                why: Why::Across,
             });
         }
         Ok(moved)
@@ -767,6 +908,12 @@ impl Jamming {
         let outline =
             |piece: usize, pose: u8| (self.extent(piece, pose, p), self.extent(piece, pose, q));
         let now: Vec<Outline> = crossing.iter().map(|&i| outline(i, poses[i])).collect();
+        if crossing
+            .iter()
+            .any(|&i| self.compose[rotation][poses[i] as usize] == NO_POSE)
+        {
+            return false;
+        }
         let turned: Vec<Outline> = crossing
             .iter()
             .map(|&i| outline(i, self.compose[rotation][poses[i] as usize]))
@@ -783,8 +930,22 @@ impl Jamming {
     /// far along each axis, with the same colours facing the same ways. Pieces without one are
     /// left out: no one sees them.
     pub fn looks_solved(&self, poses: &[u8]) -> bool {
+        self.looks_like(poses, &self.home, &self.solved)
+    }
+
+    /// Whether the pieces in these poses look like the grid state (every pose zero), turned as a
+    /// whole in some way: the same as [`Self::looks_solved`] but on a puzzle solved with layers
+    /// off the grid, where the solvers bring the puzzle to the grid state first.
+    pub fn looks_like_grid(&self, poses: &[u8]) -> bool {
+        self.looks_like(poses, &self.grid_home, &vec![0; poses.len()])
+    }
+
+    /// Whether the pieces in these poses look like the reference state, turned as a whole: the
+    /// piece whose centre is at each place there (`home`) and every piece's pose there.
+    fn looks_like(&self, poses: &[u8], home: &HashMap<[i64; 3], usize>, reference: &[u8]) -> bool {
         'whole: for whole in 0..self.poses.len() {
-            let back = self.inverse[whole] as usize;
+            // The whole turn taken off: its inverse is its transpose.
+            let back = transpose(&self.poses[whole]);
             for (piece, &pose) in poses.iter().enumerate() {
                 // A piece wholly inside, with no sticker, is never seen: a 3×3×9's core may lie
                 // across the thin layers once a slice has turned it, and the puzzle still
@@ -792,29 +953,33 @@ impl Jamming {
                 if self.looks[piece].is_empty() {
                     continue;
                 }
-                let at = apply(&self.poses[pose as usize], self.centres[piece]);
-                let Some(&there) = self.home.get(&key(apply(&self.poses[back], at))) else {
+                let turned = product(&back, &self.poses[pose as usize]);
+                let Some(&there) = home.get(&key(apply(&turned, self.centres[piece]))) else {
                     continue 'whole;
                 };
                 let (mine, theirs) = (&self.looks[piece], &self.looks[there]);
                 if mine.len() != theirs.len() {
                     continue 'whole;
                 }
-                // The piece's turn relative to the one at home there, the whole turn taken off.
-                let relative = &self.poses[self.compose[back][pose as usize] as usize];
+                // Where the piece there faces when solved.
+                let solved = &self.poses[reference[there] as usize];
                 let same_sticker = |&(normal, colour): &(Vec3, usize)| {
-                    let normal = apply(relative, normal);
+                    let normal = apply(&turned, normal);
                     theirs
                         .iter()
-                        .any(|&(n, c)| c == colour && n.close_to(normal))
+                        .any(|&(n, c)| c == colour && apply(solved, n).close_to(normal))
                 };
                 if !mine.iter().all(same_sticker) {
+                    continue 'whole;
+                }
+                let theirs_pose = self.compose[whole][reference[there] as usize];
+                if theirs_pose == NO_POSE {
                     continue 'whole;
                 }
                 for axis in 0..self.axis_count {
                     let (a, b) = (
                         self.extent(piece, pose, axis),
-                        self.extent(there, whole as u8, axis),
+                        self.extent(there, theirs_pose, axis),
                     );
                     if (a.0 - b.0).abs() > POINT_TOLERANCE || (a.1 - b.1).abs() > POINT_TOLERANCE {
                         continue 'whole;
@@ -825,6 +990,17 @@ impl Jamming {
         }
         false
     }
+}
+
+/// The transpose of a matrix: for a rotation, its inverse.
+fn transpose(m: &Matrix) -> Matrix {
+    let mut t = [[0.0; 3]; 3];
+    for (r, row) in m.iter().enumerate() {
+        for (c, &entry) in row.iter().enumerate() {
+            t[c][r] = entry;
+        }
+    }
+    t
 }
 
 /// The pose data of a jamming puzzle.
@@ -845,8 +1021,17 @@ pub struct PoseState {
 }
 
 impl PoseState {
-    /// Every piece at home.
+    /// Every piece at home: the solved state, whose poses are the identity but on a puzzle
+    /// with layers turned off the grid when solved ([`Jamming::solved`]).
     pub fn solved(puzzle: &CompiledPuzzle) -> Self {
+        Self {
+            poses: data(puzzle).solved.clone(),
+        }
+    }
+
+    /// Every piece in the compiled frame, pose zero: the solved state too, except on a puzzle
+    /// solved with layers off the grid (a ghost puzzle), where this is the state on the grid.
+    pub fn grid(puzzle: &CompiledPuzzle) -> Self {
         Self {
             poses: vec![0; puzzle.pieces.len()],
         }
@@ -1019,6 +1204,58 @@ impl PoseState {
     pub fn is_solved(&self, puzzle: &CompiledPuzzle) -> bool {
         data(puzzle).looks_solved(&self.poses)
     }
+
+    /// Whether the puzzle looks like its grid state ([`PoseState::grid`]): solved, but on a
+    /// puzzle solved with layers off the grid, where the solvers aim for the grid state.
+    pub fn looks_like_grid(&self, puzzle: &CompiledPuzzle) -> bool {
+        data(puzzle).looks_like_grid(&self.poses)
+    }
+
+    /// The turns of the fine axis's layers that bring every piece onto the grid, where every
+    /// axis can turn: each layer turned on by what it lacks of a whole coarse step. None on a
+    /// puzzle without a fine axis, or with every layer on the grid already.
+    pub fn onto_grid(&self, puzzle: &CompiledPuzzle) -> Vec<Turn> {
+        let jam = data(puzzle);
+        let Some(fine) = jam.fine else {
+            return Vec::new();
+        };
+        let axis = &puzzle.axes[fine.axis];
+        (0..axis.layer_count())
+            .filter_map(|layer| {
+                let turn = Turn {
+                    axis: fine.axis,
+                    layers: layer..=layer,
+                    amount: fine.coarse,
+                };
+                let pieces = self.turn_pieces(puzzle, &turn).ok()?;
+                let off = pieces
+                    .iter()
+                    .map(|&p| (self.poses[p] as usize / fine.group) as u32)
+                    .find(|&j| j != 0)?;
+                // Back, or on to the next step of the grid, whichever is shorter.
+                let amount = if 2 * off <= fine.coarse {
+                    axis.order - off
+                } else {
+                    fine.coarse - off
+                };
+                Some(Turn { amount, ..turn })
+            })
+            .collect()
+    }
+
+    /// The turns that take the grid state to the solved one: each layer off the grid turned out
+    /// by its steps. None on almost every puzzle.
+    pub fn grid_to_solved(puzzle: &CompiledPuzzle) -> Vec<Turn> {
+        data(puzzle)
+            .offsets
+            .iter()
+            .map(|&(axis, layer, steps)| Turn {
+                axis,
+                layers: layer..=layer,
+                amount: steps,
+            })
+            .collect()
+    }
 }
 
 /// The layers of `axis` a piece reaching from `low` to `high` along it lies in, first and last.
@@ -1137,6 +1374,17 @@ fn block_list(puzzle: &CompiledPuzzle, search: bool) -> Vec<(usize, RangeInclusi
         .collect()
 }
 
+/// The amounts a scramble turns `axis` by: every one, but a fine axis only by whole coarse steps
+/// (a ghost puzzle's free axis by quarters), so that its layers stay on the grid and every axis
+/// keeps turning.
+fn scramble_amounts(puzzle: &CompiledPuzzle, axis: usize) -> impl Iterator<Item = u32> {
+    let coarse = data(puzzle)
+        .fine
+        .filter(|f| f.axis == axis)
+        .map_or(1, |f| f.coarse);
+    (1..puzzle.axes[axis].order).filter(move |a| a % coarse == 0)
+}
+
 /// Whether some amount of the block can turn in `state` ([`open_blocks`]).
 fn is_open(
     puzzle: &CompiledPuzzle,
@@ -1213,7 +1461,7 @@ fn draw(
                 if previous.is_some_and(|p| p.axis == axis && p.layers == layers) {
                     continue;
                 }
-                for amount in 1..info.order {
+                for amount in scramble_amounts(puzzle, axis) {
                     let turn = Turn {
                         axis,
                         layers: layers.clone(),
@@ -1307,9 +1555,10 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    /// A walk from solved.
+    /// A walk from solved. On a puzzle solved with layers off the grid (a ghost puzzle, where
+    /// nothing else turns until they are back), it starts by turning them onto the grid.
     fn new(puzzle: &'a CompiledPuzzle, seed: u64) -> Self {
-        Self {
+        let mut walk = Self {
             puzzle,
             state: PoseState::solved(puzzle),
             moves: Vec::new(),
@@ -1317,7 +1566,11 @@ impl<'a> Walk<'a> {
             dead: vec![Vec::new()],
             backtracks: 0,
             rng: Rng::new(seed),
+        };
+        for turn in walk.state.onto_grid(puzzle) {
+            walk.push(turn);
         }
+        walk
     }
 
     /// Makes `turn`, known to be possible, and records it; `false` (and nothing made) if the

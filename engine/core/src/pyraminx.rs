@@ -129,5 +129,6 @@ pub fn pyraminx(n: u32) -> Result<PuzzleDefinition, String> {
         bandages: Vec::new(),
         bare_faces: BareFaces::OnSides,
         paints: Vec::new(),
+        offsets: Vec::new(),
     })
 }

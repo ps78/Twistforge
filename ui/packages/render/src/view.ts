@@ -12,7 +12,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { CellFace, CompiledPuzzle, Turn } from "@twistforge/engine";
 import { applyTurn, cloneState, isBlocked, isLayerStuck, layersOf, makeTurn, piecesInLayers, solvedState, type PuzzleState } from "@twistforge/runtime";
 import { addGrain, type GrainScale } from "./grain";
-import { cellWidth, fusedBridges, merge, roundedCell, stickerTile, styleFor, type MeshData } from "./mesh";
+import { curvedTile, fusedBridges, merge, roundedCell, stickerTile, styleFor, styleSize, surfaces, type MeshData } from "./mesh";
 import {
   chooseCandidate,
   clickTurn,
@@ -249,7 +249,7 @@ export class PuzzleView {
     this.clearMeshes();
     this.puzzle = puzzle;
     this.axes = puzzle.axes.map((a) => new THREE.Vector3(...a.direction));
-    const size = Math.min(...puzzle.pieces.map((p) => cellWidth(p.cell)));
+    const size = styleSize(puzzle);
     const style = styleFor(size, puzzle.pieces.length);
     // About sixty grains across the smallest piece, whatever the puzzle's size.
     this.grainScale.value = 60 / size;
@@ -269,12 +269,15 @@ export class PuzzleView {
       bodies.push(geometryOf(cells.map((cell) => roundedCell(cell, style)).reduce(merge)));
       let tile: MeshData = { positions: [], normals: [], indices: [] };
       const colour: number[] = [];
-      for (const face of cells.flat()) {
-        if (face.sticker === undefined) continue;
-        const one = stickerTile(face, style);
-        const c = colours[puzzle.stickers[face.sticker]!.face]!;
-        for (let i = 0; i < one.positions.length / 3; i++) colour.push(c.r, c.g, c.b);
-        tile = merge(tile, one);
+      for (const cell of cells) {
+        // A flat sticker is a tile on its face; the facets of a curved surface are one sticker.
+        for (const surface of surfaces(cell, (s) => puzzle.faces[puzzle.stickers[s]!.face]!.colour)) {
+          const first = cell[surface[0]!]!;
+          const one = surface.length === 1 ? stickerTile(first, style) : curvedTile(cell, surface, style);
+          const c = colours[puzzle.stickers[first.sticker!]!.face]!;
+          for (let i = 0; i < one.positions.length / 3; i++) colour.push(c.r, c.g, c.b);
+          tile = merge(tile, one);
+        }
       }
       tiles.push(tile.indices.length > 0 ? geometryOf(tile, colour) : null);
       this.resting.push(new THREE.Quaternion());
@@ -312,6 +315,7 @@ export class PuzzleView {
       this.pieceOf.push(pieceOf);
     }
     this.state = solvedState(puzzle);
+    this.restSolved();
 
     // Light and shadow sized to the puzzle; the ground just below its lowest reach.
     this.ground.position.y = -radius * 1.2;
@@ -353,8 +357,26 @@ export class PuzzleView {
     this.endDrag();
     if (!this.puzzle) return;
     this.state = solvedState(this.puzzle);
-    this.resting.forEach((q, piece) => this.place(piece, q.identity()));
+    this.restSolved();
     this.dirty = true;
+  }
+
+  /**
+   * Rests every piece in its solved pose and draws it there: home, but on a ghost puzzle solved
+   * with layers off the grid, the pieces of those layers turned out of the compiled grid state.
+   */
+  private restSolved(): void {
+    const jam = this.puzzle?.jamming;
+    this.resting.forEach((q, piece) => {
+      const pose = jam?.solved?.[piece] ?? 0;
+      if (pose === 0) {
+        q.identity();
+      } else {
+        const [a, b, c, d, e, f, g, h, i] = jam!.poses[pose]!;
+        q.setFromRotationMatrix(new THREE.Matrix4().set(a!, b!, c!, 0, d!, e!, f!, 0, g!, h!, i!, 0, 0, 0, 0, 1));
+      }
+      this.place(piece, q);
+    });
   }
 
   /** Queues an animated turn. `duration` overrides the speed setting for this one. */

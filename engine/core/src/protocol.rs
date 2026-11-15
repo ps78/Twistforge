@@ -23,6 +23,7 @@ use crate::cube;
 use crate::cuboid;
 use crate::definition::{BareFaces, NamedTurn};
 use crate::enumerate::{self, EnumerateError, Progress};
+use crate::ghost;
 use crate::group::DEFAULT_SEED;
 use crate::icosahedron;
 use crate::jam::{self, PoseState};
@@ -150,6 +151,20 @@ pub enum PuzzleSpec {
         /// Which one.
         model: SquareModel,
     },
+    /// A ghost puzzle: a twisty puzzle's mechanism in a shell its cuts are tilted against, one
+    /// colour, every piece told apart by shape ([`GhostModel`]).
+    Ghost {
+        /// Which one.
+        model: GhostModel,
+    },
+}
+
+/// The ghost puzzles on offer, by the names the wire uses.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum GhostModel {
+    /// Meffert's Ghost Hedgehog: a 3×3×3 core in a cylinder, solved with two layers off the grid.
+    #[serde(rename = "hedgehog")]
+    Hedgehog,
 }
 
 /// The Square-1-type puzzles on offer, by the names the wire uses.
@@ -630,10 +645,16 @@ pub struct CompiledPuzzleWire {
 pub struct JammingWire {
     /// Every pose as a rotation matrix, row by row (nine numbers); the identity first.
     pub poses: Vec<[f64; 9]>,
-    /// `compose[a][b]`: the pose of rotation `b` followed by rotation `a`.
+    /// `compose[a][b]`: the pose of rotation `b` followed by rotation `a`; 255 where that is
+    /// no pose ([`crate::jam::NO_POSE`]: a quarter turn of a piece a fine axis has turned off the
+    /// grid), and a turn that would give a piece no pose is blocked.
     pub compose: Vec<Vec<u8>>,
     /// Per axis, the pose of one step clockwise seen from its tip.
     pub steps: Vec<u8>,
+    /// Each piece's pose when solved, where a state starts: absent when every one is the
+    /// identity, as on every puzzle but one solved with layers off the grid (a ghost puzzle).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solved: Option<Vec<u8>>,
     /// Groups of pieces fused together, by piece id (a bandaged puzzle): a turn that would move
     /// part of a group is blocked. Absent when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -889,6 +910,7 @@ impl CompiledPuzzleWire {
                     })
                     .collect(),
                 compose: s.compose.clone(),
+                solved: s.solved.iter().any(|&p| p != 0).then(|| s.solved.clone()),
                 steps: s.steps.clone(),
                 bandages: s.bandages.clone(),
                 bare_faces_anywhere: s.bare_faces == BareFaces::Anywhere,
@@ -1061,6 +1083,9 @@ fn compile_spec(spec: &PuzzleSpec) -> Result<Rc<CompiledPuzzle>, JobError> {
         },
         PuzzleSpec::Square { model } => match model {
             SquareModel::SquareTwo => square2::square_two(),
+        },
+        PuzzleSpec::Ghost { model } => match model {
+            GhostModel::Hedgehog => ghost::ghost_hedgehog(),
         },
     };
     let puzzle = Rc::new(
@@ -1724,6 +1749,36 @@ mod tests {
             assert_eq!(solved["method"], "optimal", "{model}");
             assert_eq!(solved["moves"], "R B' L' U R'", "{model}");
         }
+    }
+
+    #[test]
+    fn the_ghost_hedgehog_goes_through_the_protocol() {
+        let spec = json!({"family": "ghost", "model": "hedgehog"});
+        let ghost = done(json!({"kind": "compile", "puzzle": spec}));
+        assert_eq!(ghost["name"], "Ghost Hedgehog");
+        assert_eq!(ghost["jamming"]["bareFacesAnywhere"], true);
+        // Solved off the grid: the outer `y` layers' poses are on the wire, the middle one's not.
+        let solved: Vec<u64> = ghost["jamming"]["solved"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap())
+            .collect();
+        assert_eq!(solved.len(), 27);
+        assert!(solved.iter().any(|&p| p != 0));
+        // Only `y` turns when solved; `U'` and `D2` (tenths) bring it onto the grid, where every
+        // layer turns, slices too.
+        let refused = run_job_json(
+            &json!({"kind": "algorithm", "puzzle": spec, "moves": "R"}).to_string(),
+            keep_going,
+        );
+        assert!(matches!(refused, JobEvent::Failed { .. }), "{refused:?}");
+        let a = done(json!({
+            "kind": "algorithm", "puzzle": spec, "moves": "U D3' R U9 F' M E9 S"
+        }));
+        assert_eq!(a["moves"], "U D3' R U9 F' M E9 S");
+        let solved = done(json!({"kind": "solve", "puzzle": spec, "moves": "U D3' R U9 F'"}));
+        assert_eq!(solved["method"], "shape");
     }
 
     #[test]

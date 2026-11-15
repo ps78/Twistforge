@@ -83,6 +83,14 @@ export type PuzzleSpec =
        * so the slice always turns).
        */
       model: SquareModel;
+    }
+  | {
+      family: "ghost";
+      /**
+       * A ghost puzzle: a mechanism in a shell its cuts are tilted against, one colour, every piece
+       * told apart by shape (`hedgehog`: Meffert's Ghost Hedgehog, a 3×3×3 in a cylinder).
+       */
+      model: GhostModel;
     };
 
 /** The cube-shaped cuboids on offer. */
@@ -102,6 +110,9 @@ export type PocketModel = "four-colour";
 
 /** The Square-1-type puzzles on offer. */
 export type SquareModel = "square-2";
+
+/** The ghost puzzles on offer. */
+export type GhostModel = "hedgehog";
 
 /** Compile a puzzle into the contract the renderer and runtime consume. */
 export interface CompileRequest {
@@ -270,10 +281,19 @@ export interface CompiledPuzzle {
 export interface Jamming {
   /** Every pose as a rotation matrix, row by row (nine numbers); the identity first. */
   poses: number[][];
-  /** `compose[a][b]`: the pose of rotation `b` followed by rotation `a`. */
+  /**
+   * `compose[a][b]`: the pose of rotation `b` followed by rotation `a`; `NO_POSE` (255) where that
+   * is no pose (a quarter turn of a piece a fine axis has turned off the grid, on a ghost puzzle):
+   * a turn that would give a piece no pose is blocked.
+   */
   compose: number[][];
   /** Per axis, the pose of one step clockwise seen from its tip. */
   steps: number[];
+  /**
+   * Each piece's pose when solved, where a state starts. Absent when every one is the identity, as
+   * on every puzzle but one solved with layers off the grid (a ghost puzzle).
+   */
+  solved?: number[];
   /**
    * Groups of pieces fused together, by piece id (a bandaged puzzle): a turn that would move part
    * of a group is blocked. Absent when there are none.

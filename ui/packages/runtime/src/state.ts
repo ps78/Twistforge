@@ -29,9 +29,15 @@ export interface PuzzleState {
   poses?: number[];
 }
 
-/** The solved state: every piece at home, orientation zero. */
+/** What `jamming.compose` holds where a product of two poses is no pose: such a turn is blocked. */
+export const NO_POSE = 255;
+
+/**
+ * The solved state: every piece at home, orientation zero; on a jamming puzzle, every piece in its
+ * solved pose (the identity, but on a ghost puzzle solved with layers off the grid).
+ */
 export function solvedState(puzzle: CompiledPuzzle): PuzzleState {
-  if (puzzle.jamming) return { orbits: [], poses: puzzle.pieces.map(() => 0) };
+  if (puzzle.jamming) return { orbits: [], poses: puzzle.jamming.solved ? [...puzzle.jamming.solved] : puzzle.pieces.map(() => 0) };
   return {
     orbits: puzzle.orbits.map((o) => ({
       pieces: o.pieces.map((_, i) => i),
@@ -155,6 +161,7 @@ function aColumn(puzzle: CompiledPuzzle, state: PuzzleState, axis: number, amoun
   const compose = puzzle.jamming!.compose;
   // A piece's outline in a pose, seen along the axis.
   const outline = (piece: number, pose: number): Outline => [reachIn(puzzle, piece, pose, p), reachIn(puzzle, piece, pose, q)];
+  if (crossing.some((i) => compose[rotation]![state.poses![i]!] === NO_POSE)) return false;
   const now = crossing.map((i) => outline(i, state.poses![i]!));
   const turned = crossing.map((i) => outline(i, compose[rotation]![state.poses![i]!]!));
   // Every edge of the outlines along one of the two axes across, sorted, near ones merged.
@@ -203,7 +210,12 @@ function jammingPieces(puzzle: CompiledPuzzle, state: PuzzleState, axis: number,
     else if (high <= top + CUT_TOLERANCE && low >= bottom - CUT_TOLERANCE) moved.push(piece);
   }
   if (crossing.length > 0 && !aColumn(puzzle, state, axis, amount, crossing, moved)) return null;
-  return fused && splitsGroup(puzzle, moved) ? null : moved;
+  if (fused && splitsGroup(puzzle, moved)) return null;
+  // A piece a fine axis has turned off the grid cannot take a quarter turn of another axis: it
+  // lies across that turn's cuts (the engine's `NO_POSE`).
+  const rotation = turnPose(puzzle, axis, amount);
+  const compose = puzzle.jamming!.compose;
+  return moved.some((piece) => compose[rotation]![state.poses![piece]!] === NO_POSE) ? null : moved;
 }
 
 /**

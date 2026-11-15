@@ -153,10 +153,14 @@ describe("the runtime state", () => {
       { family: "pocket", model: "four-colour" },
       // The Square-2: an axis of order 12, wedges that are not boxes, so no grid at all.
       { family: "square", model: "square-2" },
+      // The Ghost Hedgehog: a cylinder round a tilted 3×3×3, solved with two layers off the grid.
+      { family: "ghost", model: "hedgehog" },
     ];
     for (const [n, spec] of specs.entries()) {
       const p = compileSync(spec);
-      expect(p.jamming?.poses).toHaveLength(24);
+      // A cube's 24 rotations; the Ghost Hedgehog's free axis turns by tenths of a quarter, and
+      // its poses are those turns after the 24 (9 · 24).
+      expect(p.jamming?.poses).toHaveLength(spec.family === "ghost" ? 216 : 24);
       for (const seed of [1, 2, 3]) {
         // Random turns, each made as a hand would (`makeTurn`) and kept as made, unless the
         // runtime says none can be; the engine must refuse those, make the same wider turn where

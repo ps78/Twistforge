@@ -51,6 +51,25 @@ pub struct PuzzleDefinition {
     /// its face reads these too. Only for a jamming puzzle, whose pieces carry their own
     /// stickers; usually empty.
     pub paints: Vec<Paint>,
+    /// Layers turned off the grid when the puzzle is solved: a ghost puzzle's, whose solved
+    /// state has two layers of one axis turned by a fraction of a quarter, so that the other
+    /// axes' cuts do not line up across them and only that axis turns until they are turned
+    /// back. The faces describe the solved solid; the compiler cuts each such layer's cells from
+    /// the solid turned back onto the grid, so the compiled cells all lie on the grid, and the
+    /// solved state is those layers turned out again ([`crate::jam::Jamming::solved`]). At
+    /// most one axis. Only for a jamming puzzle; usually empty.
+    pub offsets: Vec<LayerOffset>,
+}
+
+/// A layer turned off the grid when the puzzle is solved ([`PuzzleDefinition::offsets`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LayerOffset {
+    /// The axis, by index.
+    pub axis: usize,
+    /// The layer, counted from the axis's tip.
+    pub layer: usize,
+    /// How far it is turned from the grid, in the axis's steps (clockwise seen from the tip).
+    pub steps: u32,
 }
 
 /// A part of a face painted its own colour ([`PuzzleDefinition::paints`]): every sticker on

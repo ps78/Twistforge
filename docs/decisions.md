@@ -1288,3 +1288,164 @@ first.
   wedges alone, but some swap two pairs, which conjugated by the shortest setup over ordered
   quadruples of slots solve any even arrangement. Correct first: about 150 turns. Shorter
   solutions (a two-phase search through the shapes, as for the Square-1) are for later.
+
+## 2026-11-14 — The Ghost Hedgehog: a cylinder solved off the grid, and a fine axis
+
+The owner asked for Meffert's Ghost Hedgehog ("implement the barrel ghost cube now"), the shop's
+"Ghost Hedgehog Cylinder" (Adam G. Cowan and Benjy Oliver). This settles both open questions in
+docs/m4-plan.md about it.
+
+- **The shell comes forward from M7, as facets.** The outline is a cylinder as high as it is
+  across (68.5 mm each way, as the shop gives it; the plan's 59 × 60 mm barrel was wrong, and a
+  first build with a bulging barrel was replaced at the owner's word). A definition's outline
+  stays a convex polyhedron: the side is 24 planes. No curved surfaces in the model. The
+  renderer joins a piece's facets of one colour into one sticker (`joinedEdges` in
+  `packages/render/src/mesh.ts`), so the side reads as round and only real cuts show as lines.
+- **The geometry is the owner's description.** A plain 3×3×3 core. `x` is square to the
+  cylinder's axis and to the straight cuts on its end; `y` and `z` are square to it and tilted
+  against the cylinder's axis (25°, *to confirm*). In the solved state the planes do not line up:
+  `y`'s outer layers are turned off the grid by about 10° and 20°, so only `y`'s three layers
+  turn. Turning those two back gives the 3×3×3 state where all nine layers turn. Which way each
+  outer layer is turned, and the tilt, are *to confirm* on the owner's puzzle (`GHOST_TILT`,
+  `GHOST_OFFSETS` in `ghost.rs`).
+- **Layers off the grid when solved** (`PuzzleDefinition::offsets`). The compiler cuts those
+  layers' cells from the solid turned back onto the grid, so every compiled cell lies on the
+  grid; pose zero is the *grid state*, and the solved state is those layers turned out again
+  (`Jamming::solved`, `PoseState::solved`; `PoseState::grid` is pose zero). "Solved" is compared
+  against the solved poses. The wire carries them as `jamming.solved` (absent when all zero), and
+  the runtime and renderer start from them.
+- **A fine axis.** `y` turns by tenths of a quarter (order 36). Jamming axes may now have any
+  order (only permutation puzzles need it to divide `SPIN_UNITS`). With quarter turns of the
+  others that generates no finite group, so where the axes' steps do not, one axis may be
+  *fine*: the poses are its turns after the group the others generate with its coarse step (a
+  quarter), `F^j · g`, 9 · 24 = 216 for the Ghost Hedgehog (`jam::pose_list`, `jam::Fine`). The
+  product of two of them may be no pose (`NO_POSE`, 255 on the wire): a quarter turn of `x` or `z`
+  on a piece `y` has turned off the grid. Such a turn is blocked, which is the physical rule
+  (that piece lies across the turn's cuts). The limit: a whole-puzzle turn about `x` or `z` is
+  blocked off the grid too, though a hand could make it; the camera turns the view instead.
+- **Scrambles and the free turns stay on the grid.** A scramble starts with the turns that bring
+  the layers onto the grid (`U' D2` in tenths) and then turns the fine axis by quarters only, so
+  it is a 3×3×3 scramble (`jam::scramble_amounts`). The free-turn sampler measures turns on the
+  grid alone, and a fine axis's free step is a whole coarse step.
+- **Solved through the grid state** (`Solvers::solve_off_grid`): its layers turned onto the grid,
+  the shape solver (whose home is now the grid state, the same as solved on every other puzzle)
+  to the grid state, any whole turn taken back, and the layers turned out. The free puzzle F is
+  a 3×3×3 whose every piece and centre's spin shows. F's solid, where the puzzle's faces are not
+  carried onto faces by the turns, is a cube square to the axes (`free::mechanism_box`, listed
+  `U D F B R L` so two-phase's orientation convention holds). Two-phase does not track centre
+  spins, so what it leaves is finished by a library of identity words (`solve/spins.rs`: on a
+  3×3×3 a word's centre spins are its per-face turn sums, so pairs of short words that do the same
+  to corners and edges give spin fixes, combined by a shortest-path search over the 4⁶ spin
+  patterns). Words up to ten turns only reach half-turn spins, so where the quarter part is wrong,
+  two-phase runs again after short prefixes until what is left is a half-turn pattern. About 36
+  turns, every answer checked by look.
+
+## 2026-11-15 — The Ghost Hedgehog's geometry, measured on the owner's photos
+
+The owner tested the first build against the real puzzle: the geometry was wrong. Eleven photos
+(`photos/ghost_hedgehog`: ten of the solved state, one of the grid state) and the owner's
+description of the axes replace the guesses of 2026-11-14 (`x` level, 25° tilt, 10° and 20°
+clockwise).
+
+- **The axes.** `z` runs from back to front and dips to the front by `GHOST_TILT` (25°). `y` (the
+  free axis) and `x` are square to it and rolled about it by `GHOST_ROLL` (48°): seen from the
+  front, `y` runs from the top left to the bottom right, `x` from the top right to the bottom
+  left. No axis is level; the first build had `x` level and only one slanted pair.
+- **The layers' turns.** Solved, `y`'s top-left layer is 10° and its bottom-right layer 30°
+  anticlockwise of the middle one, seen from the top left: `GHOST_OFFSETS` is one and three steps
+  short of a whole turn, and `U D3'` (tenths) brings them onto the grid. Both the same way, as the
+  owner says (the top-left layer clockwise by 5–10°, the bottom-right one by 20–30° the same way).
+- **How it was measured.** The cut lines on the two end photos (`top.jpg`, `bottom.jpg`), read
+  off by eye as angles and distances from the middle of the disc, ten lines in all, fitted by
+  least squares to a centred mechanism with cuts at a third: tilt, roll and the two turns. Free,
+  the fit gives tilt 28°, roll 46°, turns 16° and 36°, every line within 0.06 of the radius; so
+  the mechanism is centred and plain, as the owner says. The turns must be whole tenths of a
+  quarter (the pose table holds at most 254 poses, so no finer step), and with 10° and 30°,
+  the nearest pair inside the owner's ranges, the fit gives tilt 25° and roll 48°, lines within
+  0.11 of the radius. 20° and 40° fits the photos slightly better but is outside the owner's
+  ranges; the constants are two lines in `ghost.rs` if the puzzle says otherwise.
+- **Nothing else changed**: the fine axis, the layers off the grid, the scrambles and the solver
+  take the definition as it is. The tests name the new turns onto the grid.
+
+## 2026-11-15 — Curved stickers: the facets of a surface are one inset, bevelled tile
+
+The owner: the Ghost Hedgehog's rendering had ugly artifacts along its straight edges, and should
+look as slick as a 3×3×3, with inset stickers and tapered edges, and more facets round the curve.
+
+- **What was wrong.** Each facet of the cylinder was a sticker tile of its own that reached its
+  neighbours (`joinedEdges`, 2026-11-14): every tile rounded its own corners, which left a notch
+  at every facet along a cut, and nothing was inset. The style was scaled to the smallest cell, a
+  sliver 0.15 wide, so gaps and edge radii were hairlines. The join also took any two stickers of
+  one colour that share an edge, so it had joined Mirror Blocks' stickers round their edges.
+- **A curved sticker is a body, not a polygon** (`curvedTile` in `packages/render/src/mesh.ts`).
+  The facets of one surface (`surfaces`: one colour, a shared edge, normals within about 25°, so
+  the cylinder's flat end and Mirror Blocks' square faces stay apart) are raised to the sticker's
+  top; every other face of the cell is pulled in by the inset; the corners of that outline are
+  rounded by planes laid between the two cuts that meet there; the whole is rounded by the bevel,
+  with the code that rounds piece bodies (`rounded`, split out of `roundedCell`). Only the skin
+  over the facets is drawn. It is convex throughout, so the facets meet exactly and no outline
+  has to be unrolled or offset. The inset is measured in space, as the body's rounding is, so
+  where a cut meets the surface at a slant the black rim is wider, on the body and the sticker
+  alike.
+- **Lit as one surface** (`smoothShade`): two facets share the mean of their normals where they
+  meet and the normal runs steadily across each, so the side shades as a cylinder. The body
+  under it keeps flat facets; only its black rim shows.
+- **72 facets** (`CYLINDER_SIDES`, from 24): one every 5°, for the silhouette. The engine's tests
+  take as long as before.
+- **The style's size** (`styleSize`): still the smallest cell's width, but where the axes are
+  three and square to each other and the smallest cell is under a third of the thinnest layer (a
+  sliver the outline left), the thinnest layer: the Ghost Hedgehog is styled as the 3×3×3 it is
+  (2/3). Measured on every family: no other puzzle's size changes (a test holds five of them to
+  that). No rule on widths alone separates the Ghost Hedgehog from, say, a vertex-turning
+  icosahedron, whose cells differ nineteenfold; hence the condition on the axes. A sliver too
+  thin for the style gets a sharp-edged body and no sticker, and a flat sticker too small for
+  its corners gets them halved (`stickerTile`).
+
+## 2026-11-15 — Two-phase brings a 3×3×3's centres' spins home in its own search
+
+The owner asked why the Ghost Hedgehog, mechanically a 3×3×3, solved so much slower and longer
+than one (measured, native: first solve 8.6 s against 0.2 s, later ones 0.5–0.7 s against
+0.02–0.1 s, 36–44 turns against 20–21). The centres' spins were fixed after two-phase, from a
+library of identity words (`solve/spins.rs`, 2026-11-14): a dozen turns or more on top of the
+solve, a library that took seconds to build, and two-phase run again after short prefixes where
+the library had no fix.
+
+- **The spins are coordinates of the search now** (`solve/twophase.rs`, `CubeParts::centres`,
+  `SpinTables`). A face turn of a 3×3×3 never moves a centre and spins its own, so the spins add
+  along a word. Phase 1 must also leave each side centre turned by a half or not at all (`G1`
+  turns the side faces by halves only): four parities, pruned against the twist and the flip.
+  Phase 2 must also bring every spin home: U's and D's quarters and the side centres' halves
+  (256), pruned against the corner permutation (40 320 · 256, 10 MB) and the slice permutation.
+  Every table is made from the compiled turns, as the others are.
+- **Not every `G1` position with even side centres can be finished in `G1`.** The first build
+  never returned: phase 2 deepened without end. `G1`'s moves generate
+  `{(c, e, s) ∈ S8 × S8 × S4 : sign c = sign e · sign s}` on corners, U/D edges and slice edges,
+  whose abelianisation is `Z2 × Z2`; the spins a word leaves when it brings every piece home
+  are the kernel of the map onto it, so two conditions and no more: U's and D's quarters match
+  the corners' parity (always true on entering `G1`), and the side centres' halves match the
+  slice edges' parity (a side half turn swaps two slice edges), which is not implied. Half the
+  phase-1 solutions end where phase 2 cannot finish; the slice table has no distance for those
+  and turns them away at once.
+- **Measured** on six scrambles of the Ghost Hedgehog (native, release): 26–29 turns with the
+  two that turn its layers out, the first solve 2 s, later ones 0.03–0.2 s. On the cube itself
+  with every centre's spin showing, ten random states average under 27 turns
+  (`brings_the_centres_spins_home_too_in_a_few_moves_more`). A plain 3×3×3 uses the tables it
+  always did and is unchanged.
+- **`solve/spins.rs` is removed**, with the prefixes and `finish_spins`: nothing reaches them.
+  The answer goes through the check by look as before, and a failure there still falls back to
+  the commutator solver.
+
+## 2026-11-15 — Mirror Blocks: the owner's puzzle's layers, in gold
+
+The owner gave the puzzle's measurements, which the first build (2026-11-14) had left *to
+confirm* with guessed offsets of a sixth, a third and a half of the centre layer, in silver.
+
+- **Gold** (`MIRROR_GOLD`, `#d4af37`), drawn flat as the silver was.
+- **The layers in millimetres** (`MIRROR_LAYERS` in `mirror.rs`): 57 each way round a 19 mm
+  centre. Seen from the front: bottom, middle, top 9 / 19 / 29; left, middle, right 12 / 19 / 26;
+  front, middle, back 21 / 19 / 17. So `U`, `R` and `F` are the thick layers as before, by
+  different amounts: the outline sits off the centre by 7/19, 10/19 and 2/19 of the centre
+  layer along `x`, `y` and `z` (`mirror_offsets`, half the difference of the two outer layers).
+  The six outer layers are all different, so every piece still has its own size.
+- The definition states the layers, not the offsets, so the numbers in the code are the ones
+  read off the puzzle. The icon's cuts follow them.

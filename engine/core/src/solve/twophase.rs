@@ -14,6 +14,32 @@
 //! After the first solution the search goes on with longer phase-1 solutions, keeping whatever
 //! gives a shorter total, until the total is short enough or a node budget is spent.
 //!
+//! **Centres whose spins show** (a supercube; the free puzzle of a ghost cube, [`super::free`]).
+//! A face turn never moves a centre of a 3×3×3, it spins the one on its face, so the spins are
+//! six more numbers that add up along a word, and the same two phases bring them home with the
+//! pieces ([`SpinTables`]):
+//!
+//! - `G1` allows the four side faces half turns only, so phase 1 must also leave each side
+//!   centre turned by a half or not at all: four parities, pruned against the twist and against
+//!   the flip (2 187 · 16 and 2 048 · 16);
+//! - phase 2 must also bring every spin home: the U and D centres' quarters and the four side
+//!   centres' halves (256), pruned against the corner permutation (40 320 · 256), the two being
+//!   bound together since every quarter turn of U or D moves four corners, and against the
+//!   slice permutation (24 · 256).
+//!
+//! Not every `G1` position with even side centres can be finished by `G1`'s moves. Those moves
+//! generate `{(c, e, s) ∈ S8 × S8 × S4 : sign c = sign e · sign s}` on the corners, the U/D
+//! edges and the slice edges, whose abelianisation is `Z2 × Z2`; the spins a word leaves when it
+//! brings every piece home are the kernel of the map onto it, a quarter of the 256. The two
+//! conditions are: U's and D's quarters together are even when the corners' permutation is
+//! (always true on entering `G1`, as on the whole puzzle), and the side centres' halves together
+//! are even when the slice edges' permutation is, since a side half turn swaps two slice edges.
+//! The second is not implied: half the phase-1 solutions end where phase 2 cannot finish. The
+//! slice table has no distance for those, which turns them away at once.
+//!
+//! That costs about one move more in phase 1 and three in phase 2, where fixing the spins after
+//! a plain solve cost a dozen or more.
+//!
 //! Nothing in here is a hand-written cube model. The coordinates are read from the engine's own
 //! orbits, and every move table is made by applying the compiled turns to them. The engine's
 //! orientation convention (a piece's reference sticker is the one on its lowest-numbered face, and
@@ -48,6 +74,16 @@ const NONE: u8 = u8::MAX;
 const MAX_PHASE2: u32 = 18;
 /// The longest phase-1 search: every position reaches `G1` in 12 face turns.
 const MAX_PHASE1: u32 = 12;
+/// The longest search of each phase with the centres' spins: no bound is known, so these are
+/// generous ones (the searches deepen from below and stop at the first answer).
+const MAX_PHASE1_SPINS: u32 = 20;
+/// See [`MAX_PHASE1_SPINS`].
+const MAX_PHASE2_SPINS: u32 = 30;
+/// The side centres' parities: one bit for each of four.
+const PARITIES: usize = 16;
+/// The spins phase 2 has left to fix: U's and D's quarters (4 · 4) and the side centres' halves
+/// (2⁴).
+const SPINS: usize = 256;
 /// Nodes searched before a short-enough solution may end the search, so that an easy state
 /// (a few moves from solved) gets its short solution rather than the first one found.
 const MIN_NODES: u64 = 200_000;
@@ -61,6 +97,61 @@ pub struct CubeParts {
     pub edges: usize,
     /// The U–D axis: phase 2 turns it freely and the others only by half turns.
     pub ud_axis: usize,
+    /// The orbit of the six centres, where their spins show and must come home too.
+    pub centres: Option<usize>,
+}
+
+/// The centres' spins as two-phase tracks them, where they show ([`CubeParts::centres`]). Every
+/// table is made from what the compiled face turns do to the centres' orbit.
+#[derive(Clone, Debug)]
+struct SpinTables {
+    /// The centres' orbit.
+    centres: usize,
+    /// Per move, the quarters it adds to the spin of each centre position.
+    spin_of: [[u8; 6]; MOVES],
+    /// The centre positions of the two faces on the U–D axis.
+    ud: [u8; 2],
+    /// The centre positions of the four side faces.
+    sides: [u8; 4],
+    /// Side parities × every move.
+    parity_move: Vec<u8>,
+    /// Phase-2 spins × the phase-2 moves.
+    spin_move: Vec<u8>,
+    /// Exact distances to twist zero with every side parity even.
+    twist_parity: Vec<u8>,
+    /// Exact distances to flip zero with every side parity even.
+    flip_parity: Vec<u8>,
+    /// Exact phase-2 distances to the corners home with every spin home.
+    corner_spin: Vec<u8>,
+    /// Exact phase-2 distances to the slice edges home with every spin home; none (255) where
+    /// the side centres' halves and the slice edges' permutation differ in parity, which no
+    /// phase-2 word mends.
+    slice_spin: Vec<u8>,
+}
+
+impl SpinTables {
+    /// The side parities of six spins: bit `i` set where side centre `i` is a quarter off.
+    fn parity(&self, spins: &[u8; 6]) -> u8 {
+        (0..4).fold(0, |acc, i| acc | ((spins[self.sides[i] as usize] & 1) << i))
+    }
+
+    /// The phase-2 coordinate of six spins whose side parities are even: U's quarters, D's
+    /// quarters, then a bit per side centre turned by a half.
+    fn coordinate(&self, spins: &[u8; 6]) -> u8 {
+        let halves = (0..4).fold(0, |acc, i| {
+            acc | ((spins[self.sides[i] as usize] >> 1) << i)
+        });
+        spins[self.ud[0] as usize] | (spins[self.ud[1] as usize] << 2) | (halves << 4)
+    }
+
+    /// `spins` after move `m`.
+    fn turned(&self, spins: &[u8; 6], m: usize) -> [u8; 6] {
+        let mut out = *spins;
+        for (s, add) in out.iter_mut().zip(self.spin_of[m]) {
+            *s = (*s + add) % 4;
+        }
+        out
+    }
 }
 
 /// The two-phase solver's tables, built once per puzzle.
@@ -90,6 +181,8 @@ pub struct TwoPhase {
     flip_prune: Vec<u8>,
     corner_prune: Vec<u8>,
     edge_prune: Vec<u8>,
+    /// The centres' spins, where they show.
+    spins: Option<SpinTables>,
 }
 
 /// The phase-1 coordinates of a state.
@@ -98,6 +191,8 @@ struct Phase1 {
     twist: u16,
     flip: u16,
     slice: u16,
+    /// The side centres' parities; zero where spins are not tracked.
+    parity: u8,
 }
 
 /// Why a search ended without its best answer.
@@ -197,11 +292,153 @@ impl TwoPhase {
             flip_prune: Vec::new(),
             corner_prune: Vec::new(),
             edge_prune: Vec::new(),
+            spins: None,
         };
         tp.build_move_tables();
         tp.check_phase2_moves()?;
         tp.build_pruning_tables();
+        if let Some(centres) = parts.centres {
+            tp.spins = Some(tp.build_spin_tables(puzzle, centres)?);
+        }
         Ok(tp)
+    }
+
+    /// The tables for the centres' spins: what each move adds to each centre, read off the
+    /// compiled turns, then the two coordinates' move tables and their distance tables. Fails
+    /// unless the puzzle is a 3×3×3 in this respect: six centres of four spins that no face turn
+    /// moves, each face turning its own centre and no other.
+    fn build_spin_tables(
+        &self,
+        puzzle: &CompiledPuzzle,
+        centres: usize,
+    ) -> Result<SpinTables, String> {
+        let orbit = &puzzle.orbits[centres];
+        if orbit.pieces.len() != 6 || orbit.orientations != 4 {
+            return Err("the centre orbit must have six pieces of four spins".into());
+        }
+        let mut spin_of = [[0u8; 6]; MOVES];
+        let mut centre_of_face = [NONE; 6];
+        for (m, row) in spin_of.iter_mut().enumerate() {
+            let t = &self.effects[m].orbits[centres];
+            if t.targets
+                .iter()
+                .enumerate()
+                .any(|(i, &to)| to as usize != i)
+            {
+                return Err("a face turn moves a centre: not a 3×3×3".into());
+            }
+            for (spin, &twist) in row.iter_mut().zip(&t.twists) {
+                *spin = twist % 4;
+            }
+            let spun: Vec<usize> = (0..6).filter(|&c| row[c] != 0).collect();
+            let face = self.face[m] as usize;
+            match spun.as_slice() {
+                [c] if centre_of_face[face] == NONE || centre_of_face[face] == *c as u8 => {
+                    centre_of_face[face] = *c as u8;
+                }
+                _ => return Err("a face turn must spin its own centre and no other".into()),
+            }
+        }
+        // A half turn spins by a half, a quarter turn by a quarter: the spins add.
+        for m in 0..MOVES {
+            let c = centre_of_face[self.face[m] as usize] as usize;
+            let quarter = spin_of[self.face[m] as usize * 3][c];
+            if quarter % 2 == 0 || spin_of[m][c] != quarter * self.moves[m].amount as u8 % 4 {
+                return Err("a face's turns do not add up on its centre".into());
+            }
+        }
+        let mut distinct = centre_of_face;
+        distinct.sort_unstable();
+        if distinct != [0, 1, 2, 3, 4, 5] {
+            return Err("two faces spin one centre".into());
+        }
+        let ud_axis = self.parts.ud_axis;
+        let mut ud = [0u8; 2];
+        let mut sides = [0u8; 4];
+        let (mut u, mut s) = (0, 0);
+        for (face, &centre) in centre_of_face.iter().enumerate() {
+            if face / 2 == ud_axis {
+                ud[u] = centre;
+                u += 1;
+            } else {
+                sides[s] = centre;
+                s += 1;
+            }
+        }
+        let mut tables = SpinTables {
+            centres,
+            spin_of,
+            ud,
+            sides,
+            parity_move: vec![0; PARITIES * MOVES],
+            spin_move: vec![0; SPINS * PHASE2_MOVES],
+            twist_parity: Vec::new(),
+            flip_parity: Vec::new(),
+            corner_spin: Vec::new(),
+            slice_spin: Vec::new(),
+        };
+        for parity in 0..PARITIES {
+            let mut spins = [0u8; 6];
+            for i in 0..4 {
+                spins[sides[i] as usize] = (parity >> i) as u8 & 1;
+            }
+            for m in 0..MOVES {
+                tables.parity_move[parity * MOVES + m] = tables.parity(&tables.turned(&spins, m));
+            }
+        }
+        for coord in 0..SPINS {
+            let mut spins = [0u8; 6];
+            spins[ud[0] as usize] = coord as u8 & 3;
+            spins[ud[1] as usize] = (coord >> 2) as u8 & 3;
+            for i in 0..4 {
+                spins[sides[i] as usize] = ((coord >> (4 + i)) as u8 & 1) * 2;
+            }
+            for (j, &m) in self.phase2.iter().enumerate() {
+                let turned = tables.turned(&spins, m as usize);
+                // A phase-2 move keeps the side centres at halves, as it keeps `G1`.
+                debug_assert_eq!(tables.parity(&turned), 0);
+                tables.spin_move[coord * PHASE2_MOVES + j] = tables.coordinate(&turned);
+            }
+        }
+        let moves: Vec<usize> = (0..MOVES).collect();
+        tables.twist_parity = distances(
+            TWISTS,
+            PARITIES,
+            0,
+            0,
+            &moves,
+            |a, m| self.twist_move[a * MOVES + m] as usize,
+            |b, m| tables.parity_move[b * MOVES + m] as usize,
+        );
+        tables.flip_parity = distances(
+            FLIPS,
+            PARITIES,
+            0,
+            0,
+            &moves,
+            |a, m| self.flip_move[a * MOVES + m] as usize,
+            |b, m| tables.parity_move[b * MOVES + m] as usize,
+        );
+        let moves2: Vec<usize> = (0..PHASE2_MOVES).collect();
+        tables.corner_spin = distances(
+            CORNER_PERMS,
+            SPINS,
+            0,
+            0,
+            &moves2,
+            |a, j| self.corner_move[a * MOVES + self.phase2[j] as usize] as usize,
+            |b, j| tables.spin_move[b * PHASE2_MOVES + j] as usize,
+        );
+        tables.slice_spin = distances(
+            SLICE_PERMS,
+            SPINS,
+            0,
+            0,
+            &moves2,
+            |a, j| self.slice_perm_move[a * PHASE2_MOVES + j] as usize,
+            |b, j| tables.spin_move[b * PHASE2_MOVES + j] as usize,
+        );
+        Ok(tables)
     }
 
     /// Where move `m` sends each corner position, and the twist it adds there.
@@ -374,7 +611,7 @@ impl TwoPhase {
     }
 
     /// Reads the phase-1 coordinates off a state: corner twist, edge flip, and which four positions
-    /// hold the middle-layer edges.
+    /// hold the middle-layer edges. The side parities are the caller's to set.
     fn phase1_coordinates(&self, corners: &OrbitState, edges: &OrbitState) -> Phase1 {
         let mut mask = 0u32;
         for (position, &piece) in edges.pieces.iter().enumerate() {
@@ -386,6 +623,7 @@ impl TwoPhase {
             twist: encode_orientation(&corners.orientations, 3) as u16,
             flip: encode_orientation(&edges.orientations, 2) as u16,
             slice: rank_combination(mask, 12) as u16,
+            parity: 0,
         }
     }
 
@@ -421,10 +659,10 @@ impl TwoPhase {
             && !(self.axis[m] == self.axis[l] && self.face[m] < self.face[l])
     }
 
-    /// Solves the corners and edges of `state` (the other orbits are left to the caller, and the
-    /// centres must be at home). Stops at a solution of at most `target` moves once a minimum of
-    /// nodes is searched, or once `budget` nodes are spent and some solution is known, or when no
-    /// shorter solution can exist.
+    /// Solves the corners and edges of `state`, and its centres' spins where the tables track
+    /// them (the other orbits are left to the caller, and the centres must be at home). Stops at
+    /// a solution of at most `target` moves once a minimum of nodes is searched, or once `budget`
+    /// nodes are spent and some solution is known, or when no shorter solution can exist.
     pub fn solve(
         &self,
         state: &State,
@@ -434,15 +672,31 @@ impl TwoPhase {
     ) -> Result<Vec<Turn>, Cancelled> {
         let corners = &state.orbits[self.parts.corners];
         let edges = &state.orbits[self.parts.edges];
-        let start = self.phase1_coordinates(corners, edges);
+        let mut start = self.phase1_coordinates(corners, edges);
+        let mut spins = [0u8; 6];
+        if let Some(tables) = &self.spins {
+            for (s, &o) in spins
+                .iter_mut()
+                .zip(&state.orbits[tables.centres].orientations)
+            {
+                *s = o % 4;
+            }
+            start.parity = tables.parity(&spins);
+        }
+        let (max1, max2) = match self.spins {
+            Some(_) => (MAX_PHASE1_SPINS, MAX_PHASE2_SPINS),
+            None => (MAX_PHASE1, MAX_PHASE2),
+        };
         let mut search = Search {
             tp: self,
             corners: corners.clone(),
             edges: edges.clone(),
+            spins,
+            max2,
             path1: Vec::new(),
             path2: Vec::new(),
             best: None,
-            best_len: MAX_PHASE1 + MAX_PHASE2 + 1,
+            best_len: max1 + max2 + 1,
             target,
             budget,
             nodes: 0,
@@ -452,7 +706,7 @@ impl TwoPhase {
             on_progress,
         };
         let h = self.phase1_bound(start);
-        for depth in h..=MAX_PHASE1 {
+        for depth in h..=max1 {
             if depth >= search.best_len {
                 break;
             }
@@ -474,22 +728,34 @@ impl TwoPhase {
             .collect())
     }
 
-    /// A lower bound on the moves left to reach `G1`: the larger of the two phase-1 tables.
+    /// A lower bound on the moves left to reach `G1`: the larger of the two phase-1 tables, and
+    /// of the two with the side centres' parities where spins are tracked.
     fn phase1_bound(&self, c: Phase1) -> u32 {
         let s = c.slice as usize;
-        u32::from(
-            self.twist_prune[c.twist as usize * SLICES + s]
-                .max(self.flip_prune[c.flip as usize * SLICES + s]),
-        )
+        let mut bound = self.twist_prune[c.twist as usize * SLICES + s]
+            .max(self.flip_prune[c.flip as usize * SLICES + s]);
+        if let Some(tables) = &self.spins {
+            let p = c.parity as usize;
+            bound = bound
+                .max(tables.twist_parity[c.twist as usize * PARITIES + p])
+                .max(tables.flip_parity[c.flip as usize * PARITIES + p]);
+        }
+        u32::from(bound)
     }
 
-    /// A lower bound on the moves left to solve within `G1`: the larger of the two phase-2 tables.
-    fn phase2_bound(&self, corner: u16, edge: u16, slice: u8) -> u32 {
+    /// A lower bound on the moves left to solve within `G1`: the larger of the two phase-2 tables,
+    /// and of the corners and of the slice with the spins where those are tracked. A state no
+    /// phase-2 word solves (there are such where the spins are tracked) is bounded by 255.
+    fn phase2_bound(&self, corner: u16, edge: u16, slice: u8, spin: u8) -> u32 {
         let s = slice as usize;
-        u32::from(
-            self.corner_prune[corner as usize * SLICE_PERMS + s]
-                .max(self.edge_prune[edge as usize * SLICE_PERMS + s]),
-        )
+        let mut bound = self.corner_prune[corner as usize * SLICE_PERMS + s]
+            .max(self.edge_prune[edge as usize * SLICE_PERMS + s]);
+        if let Some(tables) = &self.spins {
+            bound = bound
+                .max(tables.corner_spin[corner as usize * SPINS + spin as usize])
+                .max(tables.slice_spin[s * SPINS + spin as usize]);
+        }
+        u32::from(bound)
     }
 
     /// A uniformly random state of the 3×3×3 part with the centres at home: any arrangement of
@@ -585,6 +851,10 @@ struct Search<'a> {
     tp: &'a TwoPhase,
     corners: OrbitState,
     edges: OrbitState,
+    /// The centres' spins at the start; zeros where they are not tracked.
+    spins: [u8; 6],
+    /// The longest phase 2.
+    max2: u32,
     path1: Vec<u8>,
     path2: Vec<u8>,
     best: Option<Vec<u8>>,
@@ -624,7 +894,7 @@ impl Search<'_> {
     fn phase1(&mut self, c: Phase1, depth: u32, last: u8) {
         let tp = self.tp;
         if depth == 0 {
-            if c.twist == 0 && c.flip == 0 && c.slice == tp.slice_goal {
+            if c.twist == 0 && c.flip == 0 && c.slice == tp.slice_goal && c.parity == 0 {
                 // A phase-1 solution ending in a phase-2 move is a shorter one with that move
                 // given to phase 2, which has been tried already.
                 if last != NONE && tp.phase2_index[last as usize] != NONE {
@@ -645,6 +915,10 @@ impl Search<'_> {
                 twist: tp.twist_move[c.twist as usize * MOVES + m],
                 flip: tp.flip_move[c.flip as usize * MOVES + m],
                 slice: tp.slice_move[c.slice as usize * MOVES + m],
+                parity: match &tp.spins {
+                    Some(tables) => tables.parity_move[c.parity as usize * MOVES + m],
+                    None => 0,
+                },
             };
             if tp.phase1_bound(next) > depth - 1 {
                 continue;
@@ -666,19 +940,24 @@ impl Search<'_> {
         }
         // Phase 2 may start on the face phase 1 ended with (`R` then `R2` is `R'`): the two
         // merge into one move, so it may run one move longer.
-        let room = (self.best_len - len1).min(MAX_PHASE2);
+        let room = (self.best_len - len1).min(self.max2);
         let mut corners = self.corners.clone();
         let mut edges = self.edges.clone();
+        let mut spins = self.spins;
         for &m in &self.path1 {
             let effect = &tp.effects[m as usize];
             corners.apply(&effect.orbits[tp.parts.corners], 3);
             edges.apply(&effect.orbits[tp.parts.edges], 2);
+            if let Some(tables) = &tp.spins {
+                spins = tables.turned(&spins, m as usize);
+            }
         }
         let (corner, edge, slice) = tp.phase2_coordinates(&corners, &edges);
-        let h = tp.phase2_bound(corner, edge, slice);
+        let spin = tp.spins.as_ref().map_or(0, |t| t.coordinate(&spins));
+        let h = tp.phase2_bound(corner, edge, slice, spin);
         let last = self.path1.last().copied().unwrap_or(NONE);
         for depth in h..=room {
-            if self.phase2(corner, edge, slice, depth, NONE) {
+            if self.phase2(corner, edge, slice, spin, depth, NONE) {
                 let mut best = self.path1.clone();
                 // Phase 2 has nothing to add where phase 1 already ends solved.
                 let merges = last != NONE
@@ -711,9 +990,17 @@ impl Search<'_> {
 
     /// Depth-first phase-2 search of exactly `depth` more moves with `G1`'s ten moves; true, with
     /// the path in `path2`, when it solves.
-    fn phase2(&mut self, corner: u16, edge: u16, slice: u8, depth: u32, last: u8) -> bool {
+    fn phase2(
+        &mut self,
+        corner: u16,
+        edge: u16,
+        slice: u8,
+        spin: u8,
+        depth: u32,
+        last: u8,
+    ) -> bool {
         if depth == 0 {
-            return corner == 0 && edge == 0 && slice == 0;
+            return corner == 0 && edge == 0 && slice == 0 && spin == 0;
         }
         let tp = self.tp;
         for j in 0..PHASE2_MOVES {
@@ -727,12 +1014,16 @@ impl Search<'_> {
             let c = tp.corner_move[corner as usize * MOVES + m];
             let e = tp.edge_move[edge as usize * PHASE2_MOVES + j];
             let s = tp.slice_perm_move[slice as usize * PHASE2_MOVES + j];
-            if tp.phase2_bound(c, e, s) > depth - 1 {
+            let t = match &tp.spins {
+                Some(tables) => tables.spin_move[spin as usize * PHASE2_MOVES + j],
+                None => 0,
+            };
+            if tp.phase2_bound(c, e, s, t) > depth - 1 {
                 continue;
             }
             self.count();
             self.path2.push(m as u8);
-            if self.phase2(c, e, s, depth - 1, m as u8) {
+            if self.phase2(c, e, s, t, depth - 1, m as u8) {
                 return true;
             }
             self.path2.pop();
@@ -764,6 +1055,7 @@ mod tests {
             corners: find(8, 3),
             edges: find(12, 2),
             ud_axis: 1,
+            centres: None,
         }
     }
 
@@ -791,6 +1083,46 @@ mod tests {
             total += solution.len();
         }
         assert!(total <= 20 * 22, "average {} moves", total as f64 / 20.0);
+    }
+
+    #[test]
+    fn brings_the_centres_spins_home_too_in_a_few_moves_more() {
+        let p = compile(&cube(3).unwrap()).unwrap();
+        let centres = p
+            .orbits
+            .iter()
+            .position(|o| o.pieces.len() == 6 && o.stickers_per_piece == 1)
+            .unwrap();
+        let tp = TwoPhase::new(
+            &p,
+            CubeParts {
+                centres: Some(centres),
+                ..parts(&p)
+            },
+        )
+        .unwrap();
+        let faces: Vec<Turn> = tp.moves.clone();
+        let mut rng = Rng::new(5);
+        let mut total = 0;
+        for _ in 0..10 {
+            // Forty random face turns: the centres stay home and are spun every which way.
+            let mut state = State::solved(&p);
+            let scramble: Vec<Turn> = (0..40).map(|_| faces[rng.below(MOVES)].clone()).collect();
+            apply_turns(&p, &mut state, &scramble);
+            let solution = tp.solve(&state, 24, 2_000_000, &mut keep_going).unwrap();
+            apply_turns(&p, &mut state, &solution);
+            // Every orbit home, the centres' spins with them.
+            assert!(state.orbits == State::solved(&p).orbits);
+            assert!(solution.len() <= 30, "{} moves", solution.len());
+            total += solution.len();
+        }
+        assert!(total <= 10 * 27, "average {} moves", total as f64 / 10.0);
+        // One centre turned by a half and nothing else out of place.
+        let mut state = State::solved(&p);
+        state.orbits[centres].orientations[0] = 2;
+        let solution = tp.solve(&state, 20, 2_000_000, &mut keep_going).unwrap();
+        apply_turns(&p, &mut state, &solution);
+        assert!(state.orbits == State::solved(&p).orbits);
     }
 
     #[test]

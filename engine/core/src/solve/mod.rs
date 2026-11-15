@@ -150,6 +150,9 @@ fn checked(
 pub const TWO_PHASE_TARGET: u32 = 20;
 /// Two-phase stops looking for a shorter solution after this many nodes.
 pub const TWO_PHASE_BUDGET: u64 = 2_000_000;
+/// The same where the centres' spins show and come home in the same search: a few moves more
+/// are needed, so a solution this short is short enough.
+pub const TWO_PHASE_SPINS_TARGET: u32 = 24;
 
 /// The parts of a puzzle that make it a cube of side `n`, found from its structure.
 #[derive(Clone, Copy, Debug)]
@@ -264,6 +267,8 @@ pub struct Solvers {
     library: OnceLock<Arc<Library>>,
     table: OnceLock<Result<Arc<DistanceTable>, String>>,
     two_phase: OnceLock<Result<Arc<TwoPhase>, String>>,
+    /// Two-phase with the centres' spins, for a 3×3×3 on which they show.
+    two_phase_spins: OnceLock<Result<Arc<TwoPhase>, String>>,
     pyraminx: OnceLock<Result<Arc<PyraminxParts>, String>>,
     skewb: OnceLock<Result<Arc<SkewbParts>, String>>,
     poses: OnceLock<Result<Arc<PoseTable>, String>>,
@@ -394,11 +399,84 @@ impl Solvers {
             let table = self.pose_table(puzzle, on_progress)?;
             let turns = table.solve(puzzle, state).map_err(SolveError::Failed)?;
             (turns, table.optimal)
-        } else {
+        } else if PoseState::grid_to_solved(puzzle).is_empty() {
             let shapes = self.shape_solver(puzzle, on_progress)?;
             (shapes.solve(puzzle, state, on_progress)?, false)
+        } else {
+            (self.solve_off_grid(puzzle, state, on_progress)?, false)
         };
         checked(puzzle, state, chosen, optimal, turns)
+    }
+
+    /// Solves a puzzle whose solved state has layers off the grid (a ghost puzzle, where only
+    /// one axis turns until they are turned back): its layers turned onto the grid, the shape
+    /// solver to the grid state, where every layer turns, any turn of the whole puzzle taken
+    /// back, and the layers turned out again. The whole turn is found by trying them, the
+    /// shortest first: the grid state looks like itself only one way, but the shape solver
+    /// takes it as solved however it is turned.
+    fn solve_off_grid(
+        &self,
+        puzzle: &CompiledPuzzle,
+        state: &PoseState,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Vec<Turn>, SolveError> {
+        let mut turns = state.onto_grid(puzzle);
+        let mut now = state.clone();
+        for t in &turns {
+            now.turn(puzzle, t)
+                .map_err(|b| SolveError::Failed(format!("onto the grid: {b}")))?;
+        }
+        if !now.looks_like_grid(puzzle) {
+            let shapes = self.shape_solver(puzzle, on_progress)?;
+            let solved = shapes.solve(puzzle, &now, on_progress)?;
+            for t in &solved {
+                now.turn(puzzle, t)
+                    .map_err(|b| SolveError::Failed(format!("to the grid: {b}")))?;
+            }
+            turns.extend(solved);
+        }
+        let out = PoseState::grid_to_solved(puzzle);
+        // Turns of the whole puzzle, every axis by its coarse steps (a quarter), up to three.
+        let wholes: Vec<Turn> = puzzle
+            .axes
+            .iter()
+            .enumerate()
+            .flat_map(|(axis, a)| {
+                let quarter = a.order / 4;
+                (1..4).map(move |k| Turn {
+                    axis,
+                    layers: 0..=a.layer_count() - 1,
+                    amount: k * quarter.max(1),
+                })
+            })
+            .collect();
+        let mut words: Vec<Vec<Turn>> = vec![Vec::new()];
+        let mut level: Vec<Vec<Turn>> = vec![Vec::new()];
+        for _ in 0..3 {
+            level = level
+                .iter()
+                .flat_map(|w| {
+                    wholes.iter().map(move |t| {
+                        let mut longer = w.clone();
+                        longer.push(t.clone());
+                        longer
+                    })
+                })
+                .collect();
+            words.extend(level.iter().cloned());
+        }
+        for word in words {
+            let mut end = now.clone();
+            if word.iter().chain(&out).all(|t| end.turn(puzzle, t).is_ok()) && end.is_solved(puzzle)
+            {
+                turns.extend(word);
+                turns.extend(out);
+                return Ok(shapes::merge_turns(puzzle, turns));
+            }
+        }
+        Err(SolveError::Failed(
+            "the grid state was reached, but no turn of the whole puzzle stands it upright".into(),
+        ))
     }
 
     /// The Square-2's solver, built on first use and kept; why not, for any other puzzle.
@@ -530,8 +608,15 @@ impl Solvers {
 
     /// The two-phase tables for the corners and middle edges of an odd cube, built once. The 3×3×3
     /// solves with them, and staged solving uses them for the last stage of bigger odd cubes.
-    fn two_phase(&self, puzzle: &CompiledPuzzle) -> Result<Arc<TwoPhase>, SolveError> {
-        self.two_phase
+    /// With `spins`, the tables that bring a 3×3×3's centres' spins home in the same search, kept
+    /// apart: they are larger, and only a puzzle whose centres show their spins needs them.
+    fn two_phase(&self, puzzle: &CompiledPuzzle, spins: bool) -> Result<Arc<TwoPhase>, SolveError> {
+        let tables = if spins {
+            &self.two_phase_spins
+        } else {
+            &self.two_phase
+        };
+        tables
             .get_or_init(|| {
                 let shape = CubeShape::of(puzzle).ok_or("not a cube")?;
                 let edges = shape.midges.ok_or("an even cube has no middle edges")?;
@@ -539,6 +624,7 @@ impl Solvers {
                     corners: shape.corners,
                     edges,
                     ud_axis: 1,
+                    centres: if spins { shape.centres } else { None },
                 };
                 TwoPhase::new(puzzle, parts).map(Arc::new)
             })
@@ -596,7 +682,7 @@ impl Solvers {
                 .solve_with_table(puzzle, appearance, state, on_progress)
                 .and_then(|t| verify(t, Method::Optimal, true)),
             Method::TwoPhase => self
-                .solve_two_phase(puzzle, state, on_progress)
+                .solve_two_phase(puzzle, appearance, state, on_progress)
                 .and_then(|t| verify(t, Method::TwoPhase, false)),
             Method::Staged => self
                 .solve_staged(puzzle, appearance, state, on_progress)
@@ -745,18 +831,22 @@ impl Solvers {
         Ok(self.unframe(puzzle, r, &turns))
     }
 
-    /// Solves a 3×3×3 by two-phase, after rotating the whole cube so its centres are home.
+    /// Solves a 3×3×3 by two-phase, after rotating the whole cube so its centres are home. Where
+    /// the centres' spins show (a 3×3×3 whose every piece is told apart, as the free puzzle of a
+    /// ghost cube is), the search brings them home with the corners and edges.
     fn solve_two_phase(
         &self,
         puzzle: &CompiledPuzzle,
+        appearance: &Appearance,
         state: &State,
         on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
     ) -> Result<Vec<Turn>, SolveError> {
         let shape = CubeShape::of(puzzle)
             .filter(|s| s.n == 3)
             .ok_or_else(|| SolveError::Unavailable("two-phase is for the 3×3×3".into()))?;
-        let tp = self.two_phase(puzzle)?;
         let centres = shape.centres.expect("an odd cube has middle centres");
+        let spins = appearance.shows_spin(puzzle, centres);
+        let tp = self.two_phase(puzzle, spins)?;
         let (r, framed) = find_frame(puzzle, self.rotations(puzzle), state, |s| {
             s.orbits[centres]
                 .pieces
@@ -765,8 +855,13 @@ impl Solvers {
                 .all(|(i, &p)| p as usize == i)
         })
         .expect("some rotation brings the centres home");
+        let target = if spins {
+            TWO_PHASE_SPINS_TARGET
+        } else {
+            TWO_PHASE_TARGET
+        };
         let turns = tp
-            .solve(&framed, TWO_PHASE_TARGET, TWO_PHASE_BUDGET, on_progress)
+            .solve(&framed, target, TWO_PHASE_BUDGET, on_progress)
             .map_err(|_| SolveError::Cancelled)?;
         Ok(self.unframe(puzzle, r, &turns))
     }
@@ -807,7 +902,7 @@ impl Solvers {
                 SolveError::Failed("the corners are not in the corner table".into())
             })?
         } else {
-            let tp = self.two_phase(puzzle)?;
+            let tp = self.two_phase(puzzle, false)?;
             tp.solve(&s, TWO_PHASE_TARGET, TWO_PHASE_BUDGET, on_progress)
                 .map_err(|_| SolveError::Cancelled)?
         };
@@ -874,7 +969,7 @@ impl Solvers {
                 }
             }
             3 => {
-                let tp = self.two_phase(puzzle).ok()?;
+                let tp = self.two_phase(puzzle, false).ok()?;
                 Some(tp.random_state(puzzle, &mut rng))
             }
             _ => None,

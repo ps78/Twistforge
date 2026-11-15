@@ -7,7 +7,8 @@ of a list of special cases:
 
 - **Play** cubes from 2×2×2 to 10×10×10, n×m×k cuboids, Pyraminx and Megaminx in several sizes,
   octahedra and icosahedra turned by faces or by vertices, bandaged cubes, the Skewb and Skewb
-  Ultimate, Mirror Blocks and Meffert's Pocket Cube, in a realistic 3D view.
+  Ultimate, Mirror Blocks, Meffert's Pocket Cube, the Square-2 and Meffert's Ghost Hedgehog, in a
+  realistic 3D view.
 - **Solve** any of them efficiently, and the small ones (2×2×2, 3×3×3, Pyraminx, Skewbs, Pocket
   Cube) optimally.
 - **Scan** a physical puzzle with the device camera and have it solved.
@@ -27,7 +28,9 @@ colours (every size but the 9×10×10 on the scrambles tried; where some turns a
 4×4×6 and the 3×3×9s, by solving the puzzle those turns make), and a bandaged 3×3×3 (one free corner, every other piece fused), solved
 optimally, and the Skewb and Meffert's Skewb Ultimate, solved optimally, and Mirror Blocks (a 3×3×3 off its
 centre, told apart by size, solved by the cuboid solver), and Meffert's Pocket Cube (big cubes
-fused round a corner of small ones, off its centre, solved optimally), all
+fused round a corner of small ones, off its centre, solved optimally), the Square-2, and Meffert's
+Ghost Hedgehog (a 3×3×3 in a cylinder, solved with two layers off the grid so that only one axis
+turns until they are turned back; solved through the 3×3×3 state where every layer turns), all
 playable on the same page: the three toolchains, both engine bridges, Docker Compose and CI; an
 engine that compiles any N×N×N from 2 to 10 from its geometry, applies and names its moves, and
 counts its states exactly as published; a Play page where any of those cubes can be turned in 3D

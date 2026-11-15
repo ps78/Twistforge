@@ -273,6 +273,9 @@ pub fn compile(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, CompileE
     if !definition.bandages.is_empty() {
         return error("bandages are only for a jamming puzzle");
     }
+    if !definition.offsets.is_empty() {
+        return error("layers off the grid are only for a jamming puzzle");
+    }
     if !definition.paints.is_empty() {
         return error("paints are only for a jamming puzzle");
     }
@@ -501,6 +504,43 @@ fn compile_jamming(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, Comp
         .enumerate()
         .map(|(face, f)| (f.plane, Some(face)))
         .collect();
+    // Layers off the grid when solved: their cells are cut from the solid turned back onto the
+    // grid, the inverse of the layer's solved turn (a positive step is clockwise from the tip).
+    let offsets = &definition.offsets;
+    if let Some(first) = offsets.first() {
+        if offsets.iter().any(|o| o.axis != first.axis) {
+            return error("layers off the grid lie on one axis");
+        }
+        let Some(axis) = axes.get(first.axis) else {
+            return error(format!(
+                "no axis {} to turn layers off the grid",
+                first.axis
+            ));
+        };
+        if offsets.iter().any(|o| o.layer >= axis.layer_count()) {
+            return error(format!(
+                "axis {} has no such layer to turn off the grid",
+                axis.name
+            ));
+        }
+        if !definition.regions.is_empty() {
+            return error("layers off the grid and regions do not go together");
+        }
+    }
+    let solid_of = |layers: &[usize]| -> CellPlanes {
+        let Some(offset) = offsets.iter().find(|o| layers[o.axis] == o.layer) else {
+            return solid.clone();
+        };
+        let axis = &axes[offset.axis];
+        let back = Rotation::about(
+            axis.direction,
+            TAU * f64::from(offset.steps) / f64::from(axis.order),
+        );
+        solid
+            .iter()
+            .map(|&(plane, face)| (Plane::new(back.apply(plane.normal), plane.offset), face))
+            .collect()
+    };
     let count: usize = axes.iter().map(Axis::layer_count).product();
     if count > MAX_JAMMING_CELLS {
         return error(format!(
@@ -528,7 +568,7 @@ fn compile_jamming(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, Comp
                 layer
             })
             .collect();
-        let mut planes = solid.clone();
+        let mut planes = solid_of(&layers);
         for (axis, &layer) in axes.iter().zip(&layers) {
             planes.extend(slab_planes(axis, layer).map(|p| (p, None)));
         }
@@ -600,14 +640,16 @@ fn compile_jamming(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, Comp
         for (plane, polygon, face) in cell_polygons(&planes) {
             let sticker = face.map(|face| {
                 let centroid = polygon.centroid();
-                let first = frame_vertex(&polygon, faces[face].normal);
+                // The plane's own normal: the face's, unless the layer is off the grid when
+                // solved and its cells were cut from the solid turned back.
+                let first = frame_vertex(&polygon, plane.normal);
                 let tangent = (polygon.vertices[first] - centroid).normalized();
                 stickers.push(Sticker {
                     face: paint_of(face, centroid),
                     piece: id,
                     polygon: polygon.clone(),
                     centroid,
-                    normal: faces[face].normal,
+                    normal: plane.normal,
                     tangent,
                 });
                 list.push(stickers.len() - 1);
@@ -643,6 +685,10 @@ fn compile_jamming(definition: &PuzzleDefinition) -> Result<CompiledPuzzle, Comp
         &faces,
         bandages,
         definition.bare_faces,
+        &offsets
+            .iter()
+            .map(|o| (o.axis, o.layer, o.steps))
+            .collect::<Vec<_>>(),
     )?;
     Ok(CompiledPuzzle {
         name: definition.name.clone(),
@@ -746,7 +792,10 @@ fn layer_at(axis: &Axis, point: Vec3) -> usize {
 fn compile_axes(definition: &PuzzleDefinition) -> Result<Vec<Axis>, CompileError> {
     let mut axes = Vec::with_capacity(definition.axes.len());
     for axis in &definition.axes {
-        if axis.order < 2 || SPIN_UNITS % axis.order != 0 {
+        // Spins are measured in whole units only on a puzzle whose turns are permutations; a
+        // jamming puzzle's pieces carry poses instead, so any order a pose table holds will do
+        // (a ghost puzzle's free axis turns by tenths of a quarter).
+        if axis.order < 2 || (!definition.jamming && SPIN_UNITS % axis.order != 0) {
             return error(format!(
                 "axis {} has order {}; supported orders divide {SPIN_UNITS}",
                 axis.name, axis.order

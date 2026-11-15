@@ -61,7 +61,7 @@ use crate::definition::{
 use crate::enumerate::Progress;
 use crate::geometry::Plane;
 use crate::group::{Perm, StabiliserChain};
-use crate::jam::{Jamming, PoseState};
+use crate::jam::{Jamming, NO_POSE, PoseState};
 use crate::notation::Turn;
 use crate::rng::Rng;
 use crate::state::{OrbitState, State};
@@ -352,7 +352,7 @@ impl ShapeSolver {
         for s in 0..puzzle.stickers.len() {
             home_at[place_of[s * pose_count] as usize] = s as u32;
         }
-        let solved = PoseState::solved(puzzle).poses;
+        let solved = PoseState::grid(puzzle).poses;
         let reach = reach(puzzle, jam, &model);
         let mut codes = Vec::new();
         let home = model.shape(&solved, &mut codes);
@@ -606,6 +606,8 @@ impl ShapeSolver {
         for seed in 0..SCRAMBLE_LOOPS {
             let scramble =
                 crate::jam::scramble(puzzle, 0x006c_6f6f_7073 + seed, puzzle.scramble_length);
+            // A scramble starts from solved, which is the grid state but on a puzzle solved off
+            // the grid, whose scrambles start by turning onto it.
             let mut walked = PoseState::solved(puzzle);
             if crate::jam::apply_moves(puzzle, &mut walked, &scramble).is_err() {
                 continue;
@@ -651,6 +653,7 @@ impl ShapeSolver {
             return Ok(None);
         };
         for seed in 0..FREE_PROBES {
+            // From solved, as the scramble was made.
             let mut state = PoseState::solved(puzzle);
             let scramble =
                 crate::jam::scramble(puzzle, 0x0070_726f_6265 + seed, puzzle.scramble_length);
@@ -733,7 +736,7 @@ impl ShapeSolver {
         turns.push(turn.clone());
         turns.extend(twin.iter().map(|a| undo(puzzle, a)));
         turns.extend(undo_all(puzzle, shadow));
-        let mut end = PoseState::solved(puzzle);
+        let mut end = PoseState::grid(puzzle);
         let found = turns
             .iter()
             .all(|t| end.turn(puzzle, t).is_ok())
@@ -841,7 +844,7 @@ impl ShapeSolver {
         let mut codes = Vec::new();
         let mut seen: HashSet<u64> = HashSet::from([self.home]);
         let mut level: Vec<(Vec<u8>, Vec<Turn>)> =
-            vec![(PoseState::solved(puzzle).poses, Vec::new())];
+            vec![(PoseState::grid(puzzle).poses, Vec::new())];
         'search: for depth in 0..=RIDER_SEARCH_DEPTH {
             let mut next_level = Vec::new();
             for (now, shadow) in &level {
@@ -897,7 +900,7 @@ impl ShapeSolver {
                 settled = 0;
             }
             let mut added = false;
-            let mut now = PoseState::solved(puzzle).poses;
+            let mut now = PoseState::grid(puzzle).poses;
             let mut shadow: Vec<Turn> = Vec::new();
             for _ in 0..1 + rng.below(longest) {
                 // A possible turn, drawn until one is: half the draws from those not free,
@@ -982,7 +985,7 @@ impl ShapeSolver {
             if settled >= WALKS_SETTLED {
                 break;
             }
-            let mut now = PoseState::solved(puzzle).poses;
+            let mut now = PoseState::grid(puzzle).poses;
             let mut moves: Vec<usize> = Vec::new();
             let reach = 4 * usize::from(self.radius) + 4;
             let length = usize::from(self.radius) + 1 + rng.below(reach);
@@ -1204,7 +1207,7 @@ impl ShapeSolver {
                 if self.near.get(&key) != Some(&(left - 1)) {
                     continue;
                 }
-                if left > 1 || jam.looks_solved(&child) {
+                if left > 1 || jam.looks_like_grid(&child) {
                     step = Some(t);
                     break;
                 }
@@ -1478,7 +1481,7 @@ impl ShapeSolver {
     ) -> Result<Vec<Turn>, SolveError> {
         // Phase 1 may have finished the job: on Mirror Blocks the shape is all there is to see,
         // and the loops at home are only turns of the whole puzzle, which no solver needs.
-        if state.is_solved(puzzle) {
+        if state.looks_like_grid(puzzle) {
             return Ok(Vec::new());
         }
         let perm = self
@@ -1496,7 +1499,7 @@ impl ShapeSolver {
         // over for the next.
         let solves = |turns: &[Turn]| {
             let mut end = state.clone();
-            turns.iter().all(|t| end.turn(puzzle, t).is_ok()) && end.is_solved(puzzle)
+            turns.iter().all(|t| end.turn(puzzle, t).is_ok()) && end.looks_like_grid(puzzle)
         };
         if let Some(group) = &self.home_group {
             let attempt =
@@ -1647,6 +1650,10 @@ fn reach(puzzle: &CompiledPuzzle, jam: &Jamming, model: &Model) -> Vec<u8> {
         poses[p] = q;
         for t in 0..model.turns.len() {
             model.apply_into(jam, t, &poses, &mut out);
+            // A turn that leaves the piece no pose is never made from here: it is blocked.
+            if out[p] == NO_POSE {
+                continue;
+            }
             let to = model.placement_of(p, out[p]);
             if to as usize != id {
                 next[id].push(to);
@@ -1750,6 +1757,7 @@ impl HomeGroup {
             bandages: Vec::new(),
             bare_faces: BareFaces::OnSides,
             paints: Vec::new(),
+            offsets: Vec::new(),
         };
         let h = compile(&definition).ok()?;
         if h.axes

@@ -1199,7 +1199,7 @@ played to its end and shown as solved, no console errors.
 
 ## Plan: six more puzzles (2026-11-14)
 
-**Status: the Skewbs, Mirror Blocks, the Pocket Cube and the Square-2 built (2026-11-14), the rest planned.** The owner asked for six more puzzles. They fall into four
+**Status: all six built (2026-11-14): the Skewbs, Mirror Blocks, the Pocket Cube, the Square-2 and the Ghost Hedgehog.** The owner asked for six more puzzles. They fall into four
 kinds by what the engine already has, and that sets the order. Facts below come from the shops'
 pages, Jaap Scherphuis's pages, the Twisty Puzzles museum and Jim Storer's collection; where none
 of them says, it is marked *to confirm*.
@@ -1263,11 +1263,11 @@ state up to four turns from home is solved in exactly its distance.
 ### Mirror Blocks, built (2026-11-14)
 
 `mirror.rs` is the 3×3×3's mechanism (cuts at ±⅓, a centre layer ⅔ wide) in a cube of side 2
-moved off the centre by a sixth, a third and a half of the centre layer along `x`, `y` and `z`,
-so the `R`, `U` and `F` layers are the thick ones and the thinnest layer (`B`) is half the
-centre's. Every face is one silver; the pieces are told apart by size alone, which is how
-`looks_solved` already compared them. *To confirm*: the real offsets and which faces are thick,
-best measured on the owner's puzzle; they are three constants (`MIRROR_OFFSETS`).
+moved off the centre so that its layers are the owner's puzzle's (`MIRROR_LAYERS`, measured
+2026-11-15, decisions.md): 57 mm each way round a 19 mm centre, 12 / 19 / 26 from `L` to `R`,
+9 / 19 / 29 from `D` to `U`, 17 / 19 / 21 from `B` to `F`. Every face is one gold; the pieces
+are told apart by size alone, which is how `looks_solved` already compared them. (The first
+build guessed a sixth, a third and a half of the centre layer, in silver.)
 
 What the engine needed:
 
@@ -1299,7 +1299,7 @@ Nothing jams over 2 000 random turns (`tests/mirror.rs`); the runtime agrees wit
 on random turns and never refuses one.
 
 In the browser: the Play page draws the uneven layers, a scramble shows the black sides of
-pieces that stand out, and a solve of 20 turns plays back to a cube. One silver colour is drawn
+pieces that stand out, and a solve of 20 turns plays back to a cube. One gold colour is drawn
 flat, not as a mirror finish: a metal material for single-colour puzzles is left to the
 renderer's later work.
 
@@ -1391,12 +1391,53 @@ notation read and printed back, and scrambles of `U`, `D` and `R` only.
 In the browser: the Play page draws it, typed moves change the outline, a sideways drag on a
 top-layer sticker turns `U` by twelfths, and a scramble's solution plays back to the cube.
 
+### The Ghost Hedgehog, built (2026-11-14)
+
+The shop's "Ghost Hedgehog Cylinder" (Adam G. Cowan and Benjy Oliver): a cylinder as high as it
+is across, 68.5 mm each way, not the 59 × 60 mm barrel in the table above. The owner described
+the mechanism (decisions.md): a plain 3×3×3 core; `x` square to the cylinder's axis and to the
+straight cuts on its end, `y` and `z` tilted against the cylinder's axis; solved, `y`'s outer
+layers are turned off the grid by about 10° and 30°, so only `y` turns, and turning them back
+gives the 3×3×3 state where all nine layers turn. `ghost.rs` describes it; the tilt (25°), the roll (48°)
+and the layers' turns are measured on the owner's photos (`photos/ghost_hedgehog`, decisions.md,
+2026-11-15), which replaced a first guess with `x` level.
+
+What the engine needed:
+
+- **A shell that is not the mechanism's**, brought forward from M7 as facets: the cylinder's
+  side is 72 planes, so the outline stays a convex polyhedron. The renderer draws a piece's
+  facets of one colour as one curved sticker (`curvedTile`), so only the cuts show as lines.
+- **Layers off the grid when solved** (`offsets` in `definition.rs`): their cells are cut from
+  the solid turned back onto the grid, pose zero is the grid state, and the solved state is
+  those layers turned out (`Jamming::solved`, carried on the wire as `jamming.solved`, where the
+  runtime and the renderer start).
+- **A fine axis** (`jam::pose_list`): `y` turns by tenths of a quarter (order 36, which jamming
+  axes may now have). The poses are `y`'s turns after the cube's 24 rotations, 216 of them, and
+  a product that is none (`NO_POSE`) blocks the turn: a quarter of `x` or `z` on a piece off the
+  grid.
+- **Scrambles on the grid**: `U D3'` (tenths) onto it, then a 3×3×3 scramble with `y` by
+  quarters (`U9`).
+
+**The solver** brings the layers onto the grid, solves to the grid state by the shape solver
+(the free puzzle is a 3×3×3 with every piece and centre's spin told apart, on a cube square to
+the axes since the cylinder's facets are no cube's), and turns the layers out. Two-phase
+brings the centres' spins home in the same search (`solve/twophase.rs`, decisions.md,
+2026-11-15; a first build fixed them afterwards from a library of identity words, at 33 to 46
+turns). Over six scrambles: 26 to 29 turns, 0.2 s each or less after the tables (about 2 s to
+build, native, release), every answer checked by look.
+
+**The oracle** is the owner's description (`tests/ghost.rs`): solved, only `y` turns, and one
+layer back is not enough; `U D3'` gives the grid state, where all nine layers turn, which is not
+solved, and from which the layers turned out are; 2 000 quarter turns on the grid never jam,
+and a tenth of `y`'s middle locks `x` and `z`; no single quarter turn on the grid looks like the
+grid state (every piece shows its turn); scrambles start onto the grid and are solved.
+
 ### Open
 
+- The Ghost Hedgehog's tilt and which way each outer layer is turned, measured on the owner's
+  puzzle; a whole-puzzle turn about `x` or `z` off the grid, which the poses cannot hold.
 - Shorter Square-2 solutions; reading the Square-1's `(x,y)/`; the middle layer's real height.
 - The Square-1 itself, now that its mechanism is in: a Square-2 with its corners whole, whose
   slice the top and bottom layers can block.
-- Whether shells come forward from M7 for the Ghost Hedgehog, or it waits for the studio.
-- The Ghost Hedgehog's exact geometry, best measured from the owner's puzzle.
 - The Pocket Cube's 2-colour edition (red small cubes, from one shop's description), as a
   second model of the `pocket` family, if the owner wants it.
