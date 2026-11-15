@@ -23,11 +23,12 @@
 //!   shape is read as one of its states, and the solvers above solve it by look. Where they do
 //!   not reach the shape, [`shapes`] searches.
 //!
-//! Big cubes are solved in stages: the commutator library's parity stage first, then the cube's
-//! corners (and, on odd cubes, its middle edges) by the 2×2×2 table or two-phase, using outer
-//! layers only, and then the remaining centres and edges by pure 3-cycles, which leave the
-//! corners alone. That is shorter than commutators throughout, though longer than a true
-//! reduction method (centres, edge pairing, then the 3×3×3), which is still to come.
+//! The 4×4×4 and the 5×5×5 are solved by true reduction ([`reduce`], [`reduce5`]): centres,
+//! edges paired, then the 3×3×3. Bigger cubes are solved in stages: the commutator library's
+//! parity stage first, then the cube's corners (and, on odd cubes, its middle edges) by the
+//! 2×2×2 table or two-phase, using outer layers only, and then the remaining centres and edges
+//! by pure 3-cycles, which leave the corners alone. That is shorter than commutators
+//! throughout, though longer than reduction.
 //!
 //! The specialised solvers are accelerators (AGENTS.md): every solution, from any solver, is
 //! applied to the state and checked to look solved before it is returned, and if a specialised
@@ -38,6 +39,8 @@ pub mod coord;
 pub mod free;
 pub mod moves;
 pub mod poses;
+pub mod reduce;
+pub mod reduce5;
 pub mod shapes;
 pub mod skewb;
 pub mod square;
@@ -70,7 +73,8 @@ use twophase::{CubeParts, TwoPhase};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Method {
     /// The best this puzzle has: optimal for the 2×2×2, the Pyraminx and the Skewbs, two-phase
-    /// for the 3×3×3, staged for bigger cubes, commutators for anything else.
+    /// for the 3×3×3, reduction for the 4×4×4 and the 5×5×5, staged for bigger cubes,
+    /// commutators for anything else.
     Auto,
     /// An optimal solution from a distance table, where the puzzle is small enough.
     Optimal,
@@ -78,6 +82,9 @@ pub enum Method {
     TwoPhase,
     /// A big cube in stages: corners by the small-cube solvers, the rest by commutators.
     Staged,
+    /// A big cube reduced: centres, edges paired, then the 3×3×3 by two-phase ([`reduce`] for
+    /// the 4×4×4, [`reduce5`] for the 5×5×5).
+    Reduction,
     /// The generic solver.
     Commutator,
     /// A jamming puzzle too big for a table: the shape first, then the colours ([`shapes`]).
@@ -274,6 +281,8 @@ pub struct Solvers {
     poses: OnceLock<Result<Arc<PoseTable>, String>>,
     shapes: OnceLock<Result<Arc<ShapeSolver>, String>>,
     square: OnceLock<Result<Arc<SquareParts>, String>>,
+    reduction: OnceLock<Result<Arc<reduce::Reduction>, String>>,
+    reduction5: OnceLock<Result<Arc<reduce5::Reduction5>, String>>,
 }
 
 impl Solvers {
@@ -646,6 +655,7 @@ impl Solvers {
             Method::Auto => match shape.map(|s| s.n) {
                 Some(2) => Method::Optimal,
                 Some(3) => Method::TwoPhase,
+                Some(4 | 5) => Method::Reduction,
                 Some(_) => Method::Staged,
                 None if PyraminxShape::of(puzzle).is_some() => Method::Optimal,
                 None if SkewbShape::of(puzzle).is_some() => Method::Optimal,
@@ -687,6 +697,17 @@ impl Solvers {
             Method::Staged => self
                 .solve_staged(puzzle, appearance, state, on_progress)
                 .and_then(|t| verify(t, Method::Staged, false)),
+            Method::Reduction => self
+                .solve_reduction(puzzle, appearance, state, on_progress)
+                .and_then(|t| verify(t, Method::Reduction, false))
+                .or_else(|e| match e {
+                    // Reduction failing on a state is a bug to report, but the staged solver
+                    // still answers before commutators do.
+                    SolveError::Failed(_) if method == Method::Auto => self
+                        .solve_staged(puzzle, appearance, state, on_progress)
+                        .and_then(|t| verify(t, Method::Staged, false)),
+                    e => Err(e),
+                }),
             Method::Commutator | Method::Auto => self
                 .solve_generic(puzzle, appearance, state, on_progress)
                 .and_then(|t| verify(t, Method::Commutator, false)),
@@ -914,6 +935,53 @@ impl Solvers {
                 .map(|m| lib.turn(m).clone()),
         );
         Ok(self.unframe(puzzle, r, &turns))
+    }
+
+    /// Solves a 4×4×4 ([`reduce`]) or a 5×5×5 ([`reduce5`]) by reduction, its tables built on
+    /// first use and kept.
+    fn solve_reduction(
+        &self,
+        puzzle: &CompiledPuzzle,
+        appearance: &Appearance,
+        state: &State,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Vec<Turn>, SolveError> {
+        let n = CubeShape::of(puzzle).map(|s| s.n);
+        if n == Some(5) {
+            let parts = self
+                .reduction5
+                .get_or_init(|| reduce5::Reduction5::new(puzzle, appearance).map(Arc::new))
+                .clone()
+                .map_err(SolveError::Unavailable)?;
+            return parts.solve(
+                puzzle,
+                appearance,
+                self.rotations(puzzle),
+                state,
+                TWO_PHASE_TARGET,
+                TWO_PHASE_BUDGET,
+                on_progress,
+            );
+        }
+        if n != Some(4) {
+            return Err(SolveError::Unavailable(
+                "reduction is built for the 4×4×4 and the 5×5×5".into(),
+            ));
+        }
+        let parts = self
+            .reduction
+            .get_or_init(|| reduce::Reduction::new(puzzle, appearance).map(Arc::new))
+            .clone()
+            .map_err(SolveError::Unavailable)?;
+        parts.solve(
+            puzzle,
+            appearance,
+            self.rotations(puzzle),
+            state,
+            TWO_PHASE_TARGET,
+            TWO_PHASE_BUDGET,
+            on_progress,
+        )
     }
 
     /// The commutator solver, which works for every puzzle: places the rigid orbits first, then

@@ -1,6 +1,6 @@
 # Twistforge — high-level design
 
-**Status: 2026-11-07. M0 (skeleton), M1 (engine core: cubes), M2 (play a cube) and M3 (solve a cube), except true N×N reduction, are built, and M4 is started: the Pyraminx from 3 to 10 layers, the Megaminx, Gigaminx, Teraminx and Petaminx, and the octahedra and icosahedra, each turned by faces and by vertices.** This is the map for the whole project, not a
+**Status: 2026-11-07. M0 (skeleton), M1 (engine core: cubes), M2 (play a cube) and M3 (solve a cube), except true reduction beyond the 5×5×5, are built, and M4 is started: the Pyraminx from 3 to 10 layers, the Megaminx, Gigaminx, Teraminx and Petaminx, and the octahedra and icosahedra, each turned by faces and by vertices.** This is the map for the whole project, not a
 specification of any one part. Every milestone below gets its own `docs/<area>-plan.md` once it is
 about to start. Decisions taken along the way go into [decisions.md](decisions.md).
 
@@ -485,7 +485,7 @@ Each one ships something usable.
 | **M0** | Skeleton | Cargo workspace, .NET solution, pnpm workspace, CI. An empty PWA served by the host, and one engine call made through *each* bridge (WASM in a worker; browser → host → solver service), all three containers in Docker Compose, so the seams exist before there is anything to put through them. **Done 2026-11-06.** |
 | **M1** | Engine core: cubes | Geometry compiler, state, moves, notation for N×N×N. Group-order tests pass for 2…10. **Done 2026-11-06**, see [m1-plan.md](m1-plan.md). |
 | **M2** | Play a cube | Three.js renderer at the realism bar, drag-to-turn, animation, scramble, undo. 2×2 … 10×10. **Done 2026-11-06**, see [m2-plan.md](m2-plan.md). |
-| **M3** | Solve a cube | Generic commutator solver; 2×2 optimal; 3×3 two-phase; solution playback. Then N×N reduction. **Built 2026-11-06 except true reduction** (big cubes are solved in stages meanwhile), see [m3-plan.md](m3-plan.md). |
+| **M3** | Solve a cube | Generic commutator solver; 2×2 optimal; 3×3 two-phase; solution playback. Then N×N reduction. **Built 2026-11-06 except true reduction** (big cubes are solved in stages meanwhile); **the 4×4×4 and the 5×5×5 reduced 2026-11-15**, about 88 HTM against 232 staged and 147 against 373, see [m3-plan.md](m3-plan.md). |
 | **M4** | All families | Cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes in engine, renderer and solvers. **Started 2026-11-06: the classic Pyraminx (optimal solver) and Megaminx (commutators), in engine, both bridges, renderer and Play page; 2026-11-07: every Pyraminx from 3 to 10 layers and the Megaminx at 3, 5, 7, 9 (commutators); then the octahedra and icosahedra, each by faces and by vertices, all solved by commutators; 2026-11-08: the shape-shifting cuboids, 2 to 10 per side, played but not yet solved; 2026-11-09: the owner's bandaged cube, solved optimally, then the cuboid solver (shape first, then colours); 2026-11-14: the Skewb and Skewb Ultimate, solved optimally, Mirror Blocks, and Meffert's Pocket Cube, solved optimally**, see [m4-plan.md](m4-plan.md). |
 | **M5** | Optimal 3×3 | Table generation (CLI), server solve jobs with progress and cancel; measure on target hardware. |
 | **M6** | Camera scan | Guided capture, colour classification, validation, correction UI — cubes first. |

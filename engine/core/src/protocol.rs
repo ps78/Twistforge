@@ -390,6 +390,9 @@ pub enum SolveMethod {
     /// Big cubes: corners (and middle edges) by the small-cube solvers, the rest by
     /// commutators.
     Staged,
+    /// Big cubes reduced: centres, then edges paired, then the 3×3×3 by two-phase (the
+    /// 4×4×4).
+    Reduction,
     /// The generic solver: commutators, for any puzzle. Long but always found.
     Commutator,
     /// A jamming puzzle too big for a table (the cuboids): its shape restored by search, then
@@ -405,6 +408,7 @@ impl From<SolveMethod> for solve::Method {
             SolveMethod::Optimal => Self::Optimal,
             SolveMethod::TwoPhase => Self::TwoPhase,
             SolveMethod::Staged => Self::Staged,
+            SolveMethod::Reduction => Self::Reduction,
             SolveMethod::Commutator => Self::Commutator,
             SolveMethod::Shape => Self::Shape,
         }
@@ -419,6 +423,7 @@ impl From<solve::Method> for SolveMethod {
             solve::Method::Optimal => Self::Optimal,
             solve::Method::TwoPhase => Self::TwoPhase,
             solve::Method::Staged => Self::Staged,
+            solve::Method::Reduction => Self::Reduction,
             solve::Method::Commutator => Self::Commutator,
             solve::Method::Shape => Self::Shape,
         }

@@ -1449,3 +1449,57 @@ confirm* with guessed offsets of a sixth, a third and a half of the centre layer
   The six outer layers are all different, so every piece still has its own size.
 - The definition states the layers, not the offsets, so the numbers in the code are the ones
   read off the puzzle. The icon's cuts follow them.
+
+## 2026-11-15 — True reduction for the 4×4×4, finished by sequences
+
+The plan (m3-plan.md, "Plan: true N×N reduction") began with the 4×4×4. Pairing by search alone
+did not finish (below), and the owner chose between finishing the last edges as people do and
+searching from both ends on the server. **The owner chose the sequences.**
+
+- **`solve/reduce.rs`, `Method::Reduction`**, picked by `Auto` for the 4×4×4. A failure falls
+  back to the staged solver, then to commutators. The staged solver stays, asked for by name.
+- **Each wing is first put into its set of twelve** (the face turns, with `z`'s by halves, split
+  the wing places in two, as edge orientation does on a 3×3×3), so pairing never leaves an edge
+  flipped alone.
+- **Eight edges paired by search, four at a time,** over a table of four edges' wings with the
+  labels forgotten (5.9 M states). A table over three edges was too weak: steps keeping six
+  pairs while pairing three ran past tens of millions of nodes.
+- **The last edges by `Uw' R U R' F R' F' R Uw`,** turned all 24 ways and inverted, after setups
+  of up to three face turns, the most edges paired at each step. Rejected: a search for them
+  (10–12 moves deep with eight pairs kept, never in time, even with weighted bounds); an exact
+  table over the last four edges in one ring (its turns reach 3 456 of 2.8 M states).
+- **The centres after the pairing,** by face turns and the 47 sequences of up to four turns that
+  keep every pair, down an exact cost table built on first use. Those sequences reach 58 800 of
+  343 000 centre states (five-turn ones add none: an invariant), so the step that leaves the
+  last edges ends inside that set.
+- **OLL parity as well as PLL**, since the finishing sequences move wings between sets. Both
+  sequences, and the reading as a 3×3×3, are checked on the solved cube when the tables are
+  built, or the solver does not offer itself.
+- **Measured**: 88.0 HTM mean and 107 at most over 30 scrambles (release), against 232 staged;
+  60 more all solved by reduction. Tables about 2.3 s native, then a median of 160 ms a solve.
+  In the browser: 4.2 s for the first solve, 0.8 s after.
+- **Open**: a meet-in-the-middle search for the last edges on the server could reach 65–75; the
+  5×5×5 and up are still staged.
+
+## 2026-11-15 — True reduction for the 5×5×5, finished by pure 3-cycles
+
+The second step of the reduction plan (m3-plan.md, "The 5×5×5, built"), on the owner's go-ahead
+after the 4×4×4.
+
+- **`solve/reduce5.rs`, the same `Method::Reduction`**, picked by `Auto` for the 5×5×5, with the
+  same fallback (staged, then commutators). What the two reductions share moved into
+  `reduce.rs` (`Skeleton`, the reading as a 3×3×3; the tables; the search, now over any move
+  type).
+- **The last wings by pure 3-cycles, not the 4×4×4's sequence.** On a 5×5×5 the last-two-edges
+  sequence cycles three wings and cannot finish two swapped ones. The 3-cycles are commutators
+  found when the solver is built and conjugated by turns until every 3-cycle of wing places is
+  covered, or the solver does not offer itself.
+- **OLL parity in phase 2**, the last phase with wide quarter turns, where it is cheap; the
+  parity sequence otherwise.
+- **The centres after the pairing, the t-centres first**: the sequences that keep the x-centres
+  move no t-centre, while those that keep the t-centres reach every x-centre arrangement. The
+  t-centres' solution is chosen, within two turns of the shortest, for the x-centres' cost.
+- **Measured**: 146.8 HTM mean, 189 at most over 30 scrambles (release), against 373 staged.
+  Tables 2.5 s native, then about 1.2 s a solve. In the browser: 7.4 s for the first solve,
+  1.3 s after.
+- **Open**: short of the plan's 120; the x-centres and the last wings are where it is lost.
