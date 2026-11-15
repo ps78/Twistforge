@@ -73,6 +73,7 @@ export const METHOD_NAMES: Record<SolveResult["method"], string> = {
   optimal: "optimal table",
   twoPhase: "two-phase",
   staged: "corners first, then commutators",
+  reduction: "reduction: centres, edges, then two-phase",
   commutator: "commutators",
   shape: "shape first, then colours",
 };

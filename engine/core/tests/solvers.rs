@@ -47,6 +47,10 @@ fn run(n: u32, method: Method, count: u64) -> Vec<u32> {
         if first.is_none() {
             first = Some(t.elapsed());
         }
+        if method != Method::Auto {
+            // Asked for by name, a method answers itself or not at all.
+            assert_eq!(solution.method, method, "{n}×{n}×{n} seed {seed}");
+        }
         let mut s = state.clone();
         apply_turns(&p, &mut s, &solution.turns);
         assert!(looks.is_solved(&s, &p, &look), "{n}×{n}×{n} seed {seed}");
@@ -112,9 +116,21 @@ fn commutators_solve_every_size() {
 
 #[test]
 fn every_big_cube_is_solved_in_stages() {
-    for n in 4..=7 {
+    run(4, Method::Staged, 3);
+    for n in 5..=7 {
         run(n, Method::Auto, 3);
     }
+}
+
+/// Reduction builds its tables in about two seconds in a release build, far longer in a debug
+/// one, so it runs with `--ignored` (CI runs it in release).
+#[test]
+#[ignore]
+fn the_four_by_four_is_reduced() {
+    let lengths = run(4, Method::Reduction, 30);
+    assert!(lengths.iter().all(|&l| l <= 150), "{lengths:?}");
+    let mean = lengths.iter().sum::<u32>() as f64 / lengths.len() as f64;
+    assert!(mean <= 115.0, "mean {mean}");
 }
 
 /// The biggest cubes take seconds in a debug build, so they run with `--ignored` (CI runs them

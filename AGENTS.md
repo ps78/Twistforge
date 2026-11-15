@@ -41,7 +41,8 @@ jams, solved by double swaps of wedges (`solve/square.rs`), and Meffert's Ghost 
 (`ghost.rs`, the same day), a 3×3×3 in a cylinder solved with two layers turned off the grid
 (`offsets`), whose free axis turns by tenths of a quarter (a *fine* axis, `jam::pose_list`), solved
 through the grid state by two-phase with the centres' spins in its search (`solve/twophase.rs`). What
-is left of M3 is **true N×N reduction**. What is left of M4 is the shapes the free turns do not
+is left of M3 is **true reduction from the 5×5×5 up**: the 4×4×4 is reduced (`solve/reduce.rs`,
+2026-11-15). What is left of M4 is the shapes the free turns do not
 reach (a 2×4×6's two kinds of states, a 3×5×7's cap turned by a quarter), the 9×10×10, building any
 cube-shaped cuboid in the app, more bandaged cubes and the even Megaminx sizes
 (Kilominx, Master Kilominx), which need axes other than face axes; see
