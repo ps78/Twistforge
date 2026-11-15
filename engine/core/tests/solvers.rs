@@ -116,8 +116,10 @@ fn commutators_solve_every_size() {
 
 #[test]
 fn every_big_cube_is_solved_in_stages() {
-    run(4, Method::Staged, 3);
-    for n in 5..=7 {
+    for n in 4..=5 {
+        run(n, Method::Staged, 3);
+    }
+    for n in 6..=7 {
         run(n, Method::Auto, 3);
     }
 }
@@ -131,6 +133,16 @@ fn the_four_by_four_is_reduced() {
     assert!(lengths.iter().all(|&l| l <= 150), "{lengths:?}");
     let mean = lengths.iter().sum::<u32>() as f64 / lengths.len() as f64;
     assert!(mean <= 115.0, "mean {mean}");
+}
+
+/// The 5×5×5's tables take about two and a half seconds in a release build.
+#[test]
+#[ignore]
+fn the_five_by_five_is_reduced() {
+    let lengths = run(5, Method::Reduction, 30);
+    assert!(lengths.iter().all(|&l| l <= 200), "{lengths:?}");
+    let mean = lengths.iter().sum::<u32>() as f64 / lengths.len() as f64;
+    assert!(mean <= 155.0, "mean {mean}");
 }
 
 /// The biggest cubes take seconds in a debug build, so they run with `--ignored` (CI runs them

@@ -1480,3 +1480,26 @@ searching from both ends on the server. **The owner chose the sequences.**
   In the browser: 4.2 s for the first solve, 0.8 s after.
 - **Open**: a meet-in-the-middle search for the last edges on the server could reach 65–75; the
   5×5×5 and up are still staged.
+
+## 2026-11-15 — True reduction for the 5×5×5, finished by pure 3-cycles
+
+The second step of the reduction plan (m3-plan.md, "The 5×5×5, built"), on the owner's go-ahead
+after the 4×4×4.
+
+- **`solve/reduce5.rs`, the same `Method::Reduction`**, picked by `Auto` for the 5×5×5, with the
+  same fallback (staged, then commutators). What the two reductions share moved into
+  `reduce.rs` (`Skeleton`, the reading as a 3×3×3; the tables; the search, now over any move
+  type).
+- **The last wings by pure 3-cycles, not the 4×4×4's sequence.** On a 5×5×5 the last-two-edges
+  sequence cycles three wings and cannot finish two swapped ones. The 3-cycles are commutators
+  found when the solver is built and conjugated by turns until every 3-cycle of wing places is
+  covered, or the solver does not offer itself.
+- **OLL parity in phase 2**, the last phase with wide quarter turns, where it is cheap; the
+  parity sequence otherwise.
+- **The centres after the pairing, the t-centres first**: the sequences that keep the x-centres
+  move no t-centre, while those that keep the t-centres reach every x-centre arrangement. The
+  t-centres' solution is chosen, within two turns of the shortest, for the x-centres' cost.
+- **Measured**: 146.8 HTM mean, 189 at most over 30 scrambles (release), against 373 staged.
+  Tables 2.5 s native, then about 1.2 s a solve. In the browser: 7.4 s for the first solve,
+  1.3 s after.
+- **Open**: short of the plan's 120; the x-centres and the last wings are where it is lost.

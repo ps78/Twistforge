@@ -53,6 +53,10 @@
 //!
 //! The answer is checked by look like every other (`solve/mod.rs`), and whatever this module
 //! cannot do it reports as a failure, so the staged solver and then commutators take over.
+//!
+//! It also holds what the 5×5×5's reduction ([`super::reduce5`]) shares: the rank functions,
+//! the four-wing index, the table fill, the search (over any move type, [`Blocked`]) and the
+//! reading as a 3×3×3 ([`Skeleton`]).
 
 use std::ops::ControlFlow;
 
@@ -69,7 +73,7 @@ use super::moves::{Rotation, TurnMove, apply_turns, block, inverse};
 use super::twophase::{CubeParts, TwoPhase};
 
 /// "No distance": a projection the moves cannot bring to its goal.
-const NONE: u8 = u8::MAX;
+pub(super) const NONE: u8 = u8::MAX;
 /// The size of cube this module reduces.
 const SIZE: usize = 4;
 /// Places in each wing class.
@@ -100,7 +104,7 @@ const Y: usize = 1;
 const Z: usize = 2;
 
 /// `C(n, k)` for `n, k ≤ 24`, built at compile time for the rank functions' inner loops.
-const BINOM: [[u32; 25]; 25] = {
+pub(super) const BINOM: [[u32; 25]; 25] = {
     let mut t = [[0u32; 25]; 25];
     let mut n = 0;
     while n < 25 {
@@ -117,7 +121,7 @@ const BINOM: [[u32; 25]; 25] = {
 
 /// The rank of a set of positions among sets of its size (the combinatorial number system, as
 /// `coord::rank_combination`, with the table above instead of a product per term).
-fn rank(mut mask: u32) -> u32 {
+pub(super) fn rank(mut mask: u32) -> u32 {
     let mut r = 0;
     let mut k = 0;
     while mask != 0 {
@@ -130,7 +134,7 @@ fn rank(mut mask: u32) -> u32 {
 }
 
 /// The set of `k` positions from `0..n` with this rank.
-fn unrank(mut r: u32, n: usize, mut k: usize) -> u32 {
+pub(super) fn unrank(mut r: u32, n: usize, mut k: usize) -> u32 {
     let mut mask = 0;
     for i in (0..n).rev() {
         if k == 0 {
@@ -146,13 +150,13 @@ fn unrank(mut r: u32, n: usize, mut k: usize) -> u32 {
 }
 
 /// Ordered choices of four places from twelve.
-const ORDERED4: usize = 11_880;
+pub(super) const ORDERED4: usize = 11_880;
 /// Four edges' wings with the edges' labels forgotten: a set of four A-places, and the
 /// B-place matched with each in ascending order.
-const QUADS: usize = 495 * ORDERED4;
+pub(super) const QUADS: usize = 495 * ORDERED4;
 
 /// The rank of distinct places from twelve, in order (12·11·… choices).
-fn rank_ordered(places: &[usize]) -> usize {
+pub(super) fn rank_ordered(places: &[usize]) -> usize {
     let mut r = 0;
     for (i, &p) in places.iter().enumerate() {
         let smaller = places[..i].iter().filter(|&&q| q < p).count();
@@ -162,7 +166,7 @@ fn rank_ordered(places: &[usize]) -> usize {
 }
 
 /// The four places with this rank (the inverse of [`rank_ordered`] for four).
-fn unrank_ordered4(mut r: usize) -> [usize; 4] {
+pub(super) fn unrank_ordered4(mut r: usize) -> [usize; 4] {
     let mut digits = [0; 4];
     for i in (0..4).rev() {
         digits[i] = r % (12 - i);
@@ -190,7 +194,7 @@ fn unrank_ordered4(mut r: usize) -> [usize; 4] {
 }
 
 /// The index of four edges' wings with their labels forgotten (see [`QUADS`]).
-fn quad_index(a: [usize; 4], b: [usize; 4]) -> usize {
+pub(super) fn quad_index(a: [usize; 4], b: [usize; 4]) -> usize {
     let mut pairs = [(a[0], b[0]), (a[1], b[1]), (a[2], b[2]), (a[3], b[3])];
     pairs.sort_unstable();
     let mask: u32 = pairs.iter().map(|&(x, _)| 1 << x).sum();
@@ -198,7 +202,7 @@ fn quad_index(a: [usize; 4], b: [usize; 4]) -> usize {
 }
 
 /// The wings of a quad index, labelled in ascending order of A-place.
-fn quad_unindex(i: usize) -> ([usize; 4], [usize; 4]) {
+pub(super) fn quad_unindex(i: usize) -> ([usize; 4], [usize; 4]) {
     let mask = unrank((i / ORDERED4) as u32, 12, 4);
     let mut a = [0; 4];
     let mut k = 0;
@@ -213,11 +217,11 @@ fn quad_unindex(i: usize) -> ([usize; 4], [usize; 4]) {
 
 /// A permutation of up to 24 places applied to bitmasks of them a byte at a time.
 #[derive(Clone)]
-struct MaskMove(Box<[[u32; 256]; 3]>);
+pub(super) struct MaskMove(Box<[[u32; 256]; 3]>);
 
 impl MaskMove {
     /// The mask move of `target`: the content of place `p` goes to `target[p]`.
-    fn new(target: &[u8]) -> Self {
+    pub(super) fn new(target: &[u8]) -> Self {
         let mut lut = Box::new([[0u32; 256]; 3]);
         for (byte, table) in lut.iter_mut().enumerate() {
             for (value, out) in table.iter_mut().enumerate() {
@@ -233,7 +237,7 @@ impl MaskMove {
     }
 
     /// `mask` with every place moved.
-    fn apply(&self, mask: u32) -> u32 {
+    pub(super) fn apply(&self, mask: u32) -> u32 {
         self.0[0][(mask & 255) as usize]
             | self.0[1][((mask >> 8) & 255) as usize]
             | self.0[2][((mask >> 16) & 255) as usize]
@@ -246,7 +250,7 @@ impl MaskMove {
 /// entries are filled it scans the empty ones instead, each looking for one neighbour at the
 /// current depth (the moves are closed under inverses, so a neighbour's neighbour is itself),
 /// which stops at the first it finds.
-fn bfs(
+pub(super) fn bfs(
     size: usize,
     goals: impl IntoIterator<Item = usize>,
     neighbours: impl Fn(usize, &mut dyn FnMut(usize) -> bool),
@@ -323,6 +327,27 @@ impl Move {
     /// Whether this is a face turn (a single outer layer), not a wide one.
     fn is_face(&self) -> bool {
         self.block < 2
+    }
+}
+
+/// What [`ida`] needs of a move to skip orders that come to the same: one axis's blocks commute,
+/// so a search takes them in block order, each block once.
+pub(super) trait Blocked {
+    /// The move's axis.
+    fn axis(&self) -> usize;
+    /// Which block of that axis it turns.
+    fn block(&self) -> usize;
+}
+
+impl Blocked for Move {
+    /// See [`Move::axis`].
+    fn axis(&self) -> usize {
+        self.axis
+    }
+
+    /// See [`Move::block`].
+    fn block(&self) -> usize {
+        self.block
     }
 }
 
@@ -466,15 +491,7 @@ pub struct Reduction {
     /// The face turns of the search moves, as indices: the finisher's setups.
     faces: Vec<usize>,
     /// The 3×3×3 the reduced cube is read as.
-    small: CompiledPuzzle,
-    /// The 3×3×3's corner and edge orbits.
-    small_parts: CubeParts,
-    /// Two-phase for the 3×3×3.
-    two_phase: TwoPhase,
-    /// Sticker of the 3×3×3 → the big cube's sticker it is read from.
-    sticker_map: Vec<usize>,
-    /// Colour (as the appearance numbers it) → the face it belongs on.
-    colour_face: Vec<u8>,
+    skeleton: Skeleton,
 }
 
 /// The orbits of a 4×4×4 by their shape: corners, wings, centres.
@@ -501,8 +518,8 @@ fn targets(effect: &TurnMove, orbit: usize) -> Vec<u8> {
 /// `bound` (a lower bound on the moves left, [`NONE`] where the goal cannot be reached), until
 /// `goal` holds of a node and the path to it.
 #[allow(clippy::too_many_arguments)]
-fn ida<S: Copy>(
-    moves: &[Move],
+pub(super) fn ida<S: Copy, M: Blocked>(
+    moves: &[M],
     allowed: &[usize],
     start: S,
     step: &impl Fn(&S, usize) -> S,
@@ -542,9 +559,9 @@ fn ida<S: Copy>(
 }
 
 /// One depth of [`ida`]: what the recursion carries.
-struct Ida<'a, S, F, B, G> {
+struct Ida<'a, S, M, F, B, G> {
     /// Every search move.
-    moves: &'a [Move],
+    moves: &'a [M],
     /// The moves this phase may make.
     allowed: &'a [usize],
     /// A node after a move.
@@ -564,9 +581,10 @@ struct Ida<'a, S, F, B, G> {
     _node: std::marker::PhantomData<S>,
 }
 
-impl<S, F, B, G> Ida<'_, S, F, B, G>
+impl<S, M, F, B, G> Ida<'_, S, M, F, B, G>
 where
     S: Copy,
+    M: Blocked,
     F: Fn(&S, usize) -> S,
     B: Fn(&S) -> u8,
     G: Fn(&S, &[usize]) -> bool,
@@ -587,7 +605,7 @@ where
             if let Some(l) = last {
                 let lm = &self.moves[l];
                 // One axis's moves commute: take them in block order, each block once.
-                if lm.axis == mv.axis && mv.block <= lm.block {
+                if lm.axis() == mv.axis() && mv.block() <= lm.block() {
                     continue;
                 }
             }
@@ -618,6 +636,214 @@ where
             path.pop();
         }
         Ok(false)
+    }
+}
+
+/// The 3×3×3 a reduced cube is read as (docs/m3-plan.md, "The 3×3×3"): its corners are the big
+/// cube's, each edge a paired edge and each centre a face's centres, read by look; its face turns
+/// are the big cube's outer layers. Shared by the reductions of every size.
+pub(super) struct Skeleton {
+    /// The 3×3×3, compiled from the cube generator.
+    pub(super) small: CompiledPuzzle,
+    /// Its corner and edge orbits.
+    pub(super) parts: CubeParts,
+    /// Its centres' orbit.
+    centres: usize,
+    /// Two-phase for it.
+    two_phase: TwoPhase,
+    /// Sticker of the 3×3×3 → the big cube's sticker it is read from: the nearest on its face,
+    /// so a corner's, a middle edge's (or an edge's wing) and a centre's.
+    sticker_map: Vec<usize>,
+    /// Colour (as the appearance numbers it) → the face it belongs on.
+    colour_face: Vec<u8>,
+    /// The big cube's layers per axis.
+    size: usize,
+}
+
+impl Skeleton {
+    /// The 3×3×3 for a cube of `size` layers, checked turn by turn: each face turn of the
+    /// 3×3×3, read off the big cube turned by its outer layer, must be the 3×3×3's own. An
+    /// error says why the cube cannot be read so (a colour on two faces, or a turn that does
+    /// not match).
+    pub(super) fn new(
+        puzzle: &CompiledPuzzle,
+        appearance: &Appearance,
+        size: usize,
+    ) -> Result<Self, String> {
+        // Colours: each face one colour, the six different.
+        let colours = 1 + *appearance.colours.iter().max().unwrap_or(&0) as usize;
+        let mut colour_face = vec![u8::MAX; colours];
+        for (sticker, s) in puzzle.stickers.iter().enumerate() {
+            let c = appearance.colours[sticker] as usize;
+            if colour_face[c] == u8::MAX {
+                colour_face[c] = s.face as u8;
+            } else if colour_face[c] != s.face as u8 {
+                return Err("a colour shows on two faces".into());
+            }
+        }
+        let small = compile(&cube(3).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let find = |size: usize, stickers: usize| {
+            small
+                .orbits
+                .iter()
+                .position(|o| o.pieces.len() == size && o.stickers_per_piece == stickers)
+        };
+        let parts = CubeParts {
+            corners: find(8, 3).ok_or("no corners on the 3×3×3")?,
+            edges: find(12, 2).ok_or("no edges on the 3×3×3")?,
+            ud_axis: Y,
+            centres: None,
+        };
+        let centres = find(6, 1).ok_or("no centres on the 3×3×3")?;
+        let two_phase = TwoPhase::new(&small, parts)?;
+        let sticker_map: Vec<usize> = small
+            .stickers
+            .iter()
+            .map(|s3| {
+                puzzle
+                    .stickers
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| s.face == s3.face)
+                    .min_by(|(_, a), (_, b)| {
+                        let da = (a.centroid - s3.centroid).length();
+                        let db = (b.centroid - s3.centroid).length();
+                        da.total_cmp(&db)
+                    })
+                    .map(|(i, _)| i)
+                    .expect("every face has stickers")
+            })
+            .collect();
+        let skeleton = Self {
+            small,
+            parts,
+            centres,
+            two_phase,
+            sticker_map,
+            colour_face,
+            size,
+        };
+        let small = &skeleton.small;
+        let solved_small = State::solved(small);
+        for axis in 0..3 {
+            for layer in [0, 2] {
+                for amount in 1..4 {
+                    let turn = block(axis, layer..=layer, amount);
+                    let mut big = State::solved(puzzle);
+                    apply_turns(puzzle, &mut big, &[skeleton.to_big(&turn)]);
+                    let mut expected = solved_small.clone();
+                    apply_turns(small, &mut expected, &[turn]);
+                    // A centre's spin does not show, so the reading leaves it at zero.
+                    for (o, orbit) in small.orbits.iter().enumerate() {
+                        if orbit.stickers_per_piece == 1 {
+                            expected.orbits[o].orientations.fill(0);
+                        }
+                    }
+                    if skeleton.read(puzzle, appearance, &big).as_ref() != Some(&expected) {
+                        return Err("a 3×3×3 face turn is not the big cube's outer layer".into());
+                    }
+                }
+            }
+        }
+        Ok(skeleton)
+    }
+
+    /// A 3×3×3 face turn as the big cube's outer layer.
+    pub(super) fn to_big(&self, t: &Turn) -> Turn {
+        let layer = if *t.layers.start() == 0 {
+            0
+        } else {
+            self.size - 1
+        };
+        block(t.axis, layer..=layer, t.amount)
+    }
+
+    /// Reads a state as the 3×3×3 it looks like, `None` where some place shows colours no piece
+    /// of the 3×3×3 has.
+    pub(super) fn read(
+        &self,
+        puzzle: &CompiledPuzzle,
+        appearance: &Appearance,
+        state: &State,
+    ) -> Option<State> {
+        let look = state.look(puzzle, appearance);
+        let small = &self.small;
+        let mut out = State::solved(small);
+        for (o, orbit) in small.orbits.iter().enumerate() {
+            let homes: Vec<Vec<u8>> = orbit
+                .pieces
+                .iter()
+                .map(|&p| {
+                    small.pieces[p]
+                        .stickers
+                        .iter()
+                        .map(|&s| small.stickers[s].face as u8)
+                        .collect()
+                })
+                .collect();
+            let mut used = vec![false; orbit.pieces.len()];
+            for (place, &p) in orbit.pieces.iter().enumerate() {
+                let seen: Vec<u8> = small.pieces[p]
+                    .stickers
+                    .iter()
+                    .map(|&s| {
+                        let c = look.colours[self.sticker_map[s]] as usize;
+                        self.colour_face.get(c).copied().unwrap_or(u8::MAX)
+                    })
+                    .collect();
+                let len = seen.len();
+                let (h, ori) = (0..homes.len()).find_map(|h| {
+                    (0..len)
+                        .find(|&o| (0..len).all(|j| seen[(j + o) % len] == homes[h][j]))
+                        .map(|o| (h, o))
+                })?;
+                if used[h] {
+                    return None;
+                }
+                used[h] = true;
+                out.orbits[o].pieces[place] = h as u16;
+                out.orbits[o].orientations[place] = if len == 1 { 0 } else { ori as u8 };
+            }
+        }
+        Some(out)
+    }
+
+    /// The rotation (by index into `rotations`) that brings the centres of a reduced `state`
+    /// home, with the 3×3×3 read there; a failure where the state does not read as one.
+    pub(super) fn framed(
+        &self,
+        puzzle: &CompiledPuzzle,
+        appearance: &Appearance,
+        rotations: &[Rotation],
+        state: &State,
+    ) -> Result<(usize, State), SolveError> {
+        let solved = State::solved(&self.small);
+        rotations
+            .iter()
+            .enumerate()
+            .find_map(|(r, rot)| {
+                let mut t = state.clone();
+                apply_turns(puzzle, &mut t, &rot.turns);
+                let read = self.read(puzzle, appearance, &t)?;
+                (read.orbits[self.centres] == solved.orbits[self.centres]).then_some((r, read))
+            })
+            .ok_or_else(|| SolveError::Failed("the reduced cube does not read as a 3×3×3".into()))
+    }
+
+    /// Solves a 3×3×3 read by [`Skeleton::framed`] by two-phase, as turns of the big cube in
+    /// that frame.
+    pub(super) fn solve(
+        &self,
+        read: &State,
+        target: u32,
+        budget: u64,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Vec<Turn>, SolveError> {
+        let turns = self
+            .two_phase
+            .solve(read, target, budget, on_progress)
+            .map_err(|_| SolveError::Cancelled)?;
+        Ok(turns.iter().map(|t| self.to_big(t)).collect())
     }
 }
 
@@ -655,18 +881,6 @@ impl Reduction {
         }
         if face_count != 6 || face_axis.contains(&usize::MAX) {
             return Err("the faces do not lie on the axes".into());
-        }
-
-        // Colours: each face one colour, the six different.
-        let colours = 1 + *appearance.colours.iter().max().unwrap_or(&0) as usize;
-        let mut colour_face = vec![u8::MAX; colours];
-        for (sticker, s) in puzzle.stickers.iter().enumerate() {
-            let c = appearance.colours[sticker] as usize;
-            if colour_face[c] == u8::MAX {
-                colour_face[c] = s.face as u8;
-            } else if colour_face[c] != s.face as u8 {
-                return Err("a colour shows on two faces".into());
-            }
         }
 
         let piece_faces = |orbit: usize, place: usize| -> Vec<usize> {
@@ -977,39 +1191,7 @@ impl Reduction {
             }
         }
 
-        // The 3×3×3 the reduced cube is read as.
-        let small = compile(&cube(3).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        let find = |size: usize, stickers: usize| {
-            small
-                .orbits
-                .iter()
-                .position(|o| o.pieces.len() == size && o.stickers_per_piece == stickers)
-        };
-        let small_parts = CubeParts {
-            corners: find(8, 3).ok_or("no corners on the 3×3×3")?,
-            edges: find(12, 2).ok_or("no edges on the 3×3×3")?,
-            ud_axis: Y,
-            centres: None,
-        };
-        let two_phase = TwoPhase::new(&small, small_parts)?;
-        let sticker_map: Vec<usize> = small
-            .stickers
-            .iter()
-            .map(|s3| {
-                puzzle
-                    .stickers
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, s)| s.face == s3.face)
-                    .min_by(|(_, a), (_, b)| {
-                        let da = (a.centroid - s3.centroid).length();
-                        let db = (b.centroid - s3.centroid).length();
-                        da.total_cmp(&db)
-                    })
-                    .map(|(i, _)| i)
-                    .expect("every face has stickers")
-            })
-            .collect();
+        let skeleton = Skeleton::new(puzzle, appearance, SIZE)?;
 
         let mut reduction = Self {
             corners,
@@ -1045,41 +1227,14 @@ impl Reduction {
             finishers: Vec::new(),
             centre_macros: Vec::new(),
             faces: Vec::new(),
-            small,
-            small_parts,
-            two_phase,
-            sticker_map,
-            colour_face,
+            skeleton,
         };
         reduction.check(puzzle, appearance)?;
         Ok(reduction)
     }
 
-    /// Checks the reading as a 3×3×3 turn by turn, and finds the parity sequence good.
+    /// Finds the parity sequences good and builds the other sequences.
     fn check(&mut self, puzzle: &CompiledPuzzle, appearance: &Appearance) -> Result<(), String> {
-        let small = &self.small;
-        let solved_small = State::solved(small);
-        for axis in 0..3 {
-            for layer in [0, 2] {
-                for amount in 1..4 {
-                    let turn = block(axis, layer..=layer, amount);
-                    let mut big = State::solved(puzzle);
-                    apply_turns(puzzle, &mut big, &[self.to_big(&turn)]);
-                    let mut expected = solved_small.clone();
-                    apply_turns(small, &mut expected, &[turn]);
-                    // A centre's spin does not show, so the reading leaves it at zero.
-                    for (o, orbit) in small.orbits.iter().enumerate() {
-                        if orbit.stickers_per_piece == 1 {
-                            expected.orbits[o].orientations.fill(0);
-                        }
-                    }
-                    if self.read_small(puzzle, appearance, &big).as_ref() != Some(&expected) {
-                        return Err("a 3×3×3 face turn is not the big cube's outer layer".into());
-                    }
-                }
-            }
-        }
-
         // The parity sequence, r2 U2 r2 Uw2 r2 u2: it must keep the corners and centres, keep
         // every edge paired and swap two edges.
         let r2 = block(X, 1..=1, 2);
@@ -1095,9 +1250,10 @@ impl Reduction {
         apply_turns(puzzle, &mut s, &parity);
         let node = self.node(&s);
         let read = self
-            .read_small(puzzle, appearance, &s)
+            .skeleton
+            .read(puzzle, appearance, &s)
             .ok_or("the parity sequence leaves the cube unreadable as a 3×3×3")?;
-        let edges = &read.orbits[self.small_parts.edges].pieces;
+        let edges = &read.orbits[self.skeleton.parts.edges].pieces;
         let moved = edges
             .iter()
             .enumerate()
@@ -1150,9 +1306,10 @@ impl Reduction {
         apply_turns(puzzle, &mut s, &oll);
         let n = self.node(&s);
         let read = self
-            .read_small(puzzle, appearance, &s)
+            .skeleton
+            .read(puzzle, appearance, &s)
             .ok_or("the OLL parity sequence leaves the cube unreadable as a 3×3×3")?;
-        let flips: u32 = read.orbits[self.small_parts.edges]
+        let flips: u32 = read.orbits[self.skeleton.parts.edges]
             .orientations
             .iter()
             .map(|&o| u32::from(o))
@@ -1407,12 +1564,6 @@ impl Reduction {
         }
     }
 
-    /// A 3×3×3 face turn as the big cube's outer layer.
-    fn to_big(&self, t: &Turn) -> Turn {
-        let layer = if *t.layers.start() == 0 { 0 } else { SIZE - 1 };
-        block(t.axis, layer..=layer, t.amount)
-    }
-
     /// The searches' model of a state.
     fn node(&self, state: &State) -> Node {
         let centres = &state.orbits[self.centres_orbit].pieces;
@@ -1483,56 +1634,6 @@ impl Reduction {
         let a = e.map(|w| self.class_index[wing[w] as usize] as usize);
         let b = e.map(|w| self.class_index[wing[self.partner[w]] as usize] as usize);
         self.quad_table[quad_index(a, b)]
-    }
-
-    /// Reads a state whose centres are home as the 3×3×3 it looks like, `None` where some
-    /// place shows colours no piece of the 3×3×3 has.
-    fn read_small(
-        &self,
-        puzzle: &CompiledPuzzle,
-        appearance: &Appearance,
-        state: &State,
-    ) -> Option<State> {
-        let look = state.look(puzzle, appearance);
-        let small = &self.small;
-        let mut out = State::solved(small);
-        for (o, orbit) in small.orbits.iter().enumerate() {
-            let homes: Vec<Vec<u8>> = orbit
-                .pieces
-                .iter()
-                .map(|&p| {
-                    small.pieces[p]
-                        .stickers
-                        .iter()
-                        .map(|&s| small.stickers[s].face as u8)
-                        .collect()
-                })
-                .collect();
-            let mut used = vec![false; orbit.pieces.len()];
-            for (place, &p) in orbit.pieces.iter().enumerate() {
-                let seen: Vec<u8> = small.pieces[p]
-                    .stickers
-                    .iter()
-                    .map(|&s| {
-                        let c = look.colours[self.sticker_map[s]] as usize;
-                        self.colour_face.get(c).copied().unwrap_or(u8::MAX)
-                    })
-                    .collect();
-                let len = seen.len();
-                let (h, ori) = (0..homes.len()).find_map(|h| {
-                    (0..len)
-                        .find(|&o| (0..len).all(|j| seen[(j + o) % len] == homes[h][j]))
-                        .map(|o| (h, o))
-                })?;
-                if used[h] {
-                    return None;
-                }
-                used[h] = true;
-                out.orbits[o].pieces[place] = h as u16;
-                out.orbits[o].orientations[place] = if len == 1 { 0 } else { ori as u8 };
-            }
-        }
-        Some(out)
     }
 
     /// The index of a phase-4 centre mask into a centre table.
@@ -1817,24 +1918,9 @@ impl Reduction {
         apply_turns(puzzle, &mut s, &turns);
 
         // Parity, then the 3×3×3 in the frame where the centres are home.
-        let solved_small = State::solved(&self.small);
-        let centres3 = self
-            .small
-            .orbits
-            .iter()
-            .position(|o| o.stickers_per_piece == 1)
-            .expect("a 3×3×3 has centres");
         for attempt in 0..3 {
-            let framed = rotations.iter().enumerate().find_map(|(r, rot)| {
-                let mut t = s.clone();
-                apply_turns(puzzle, &mut t, &rot.turns);
-                let read = self.read_small(puzzle, appearance, &t)?;
-                (read.orbits[centres3] == solved_small.orbits[centres3]).then_some((r, read))
-            });
-            let (r, read) = framed.ok_or_else(|| {
-                SolveError::Failed("the reduced cube does not read as a 3×3×3".into())
-            })?;
-            let flips: u32 = read.orbits[self.small_parts.edges]
+            let (r, read) = self.skeleton.framed(puzzle, appearance, rotations, &s)?;
+            let flips: u32 = read.orbits[self.skeleton.parts.edges]
                 .orientations
                 .iter()
                 .map(|&o| u32::from(o))
@@ -1848,8 +1934,8 @@ impl Reduction {
                 continue;
             }
             let to_u8 = |v: &[u16]| v.iter().map(|&x| x as u8).collect::<Vec<u8>>();
-            let corners = to_u8(&read.orbits[self.small_parts.corners].pieces);
-            let edges = to_u8(&read.orbits[self.small_parts.edges].pieces);
+            let corners = to_u8(&read.orbits[self.skeleton.parts.corners].pieces);
+            let edges = to_u8(&read.orbits[self.skeleton.parts.edges].pieces);
             if parity(&corners) != parity(&edges) {
                 if attempt == 2 {
                     return Err(SolveError::Failed("PLL parity survived its fix".into()));
@@ -1858,15 +1944,8 @@ impl Reduction {
                 turns.extend(self.parity.iter().cloned());
                 continue;
             }
-            let small_turns = self
-                .two_phase
-                .solve(&read, target, budget, on_progress)
-                .map_err(|_| SolveError::Cancelled)?;
-            turns.extend(
-                small_turns
-                    .iter()
-                    .map(|t| rotations[r].rename(&self.to_big(t))),
-            );
+            let small_turns = self.skeleton.solve(&read, target, budget, on_progress)?;
+            turns.extend(small_turns.iter().map(|t| rotations[r].rename(t)));
             break;
         }
         Ok(turns.iter().map(|t| rotations[frame].rename(t)).collect())
@@ -1874,7 +1953,7 @@ impl Reduction {
 }
 
 /// An array after a permutation of its places: the content of place `p` goes to `target[p]`.
-fn permute(values: &[u8; 24], target: &[u8; 24]) -> [u8; 24] {
+pub(super) fn permute(values: &[u8; 24], target: &[u8; 24]) -> [u8; 24] {
     let mut out = [0u8; 24];
     for p in 0..24 {
         out[target[p] as usize] = values[p];

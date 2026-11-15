@@ -14,7 +14,8 @@ reduction method, which is the one part of M3 still to come.
 | `engine/core/src/solve/twophase.rs` | Kociemba's two-phase algorithm, its coordinates and move tables made from the engine's own orbits and turns. The 3×3×3; the corners and middle edges of every odd cube. |
 | `engine/core/src/solve/moves.rs`, `coord.rs` | Turns with their effect precomputed, whole-puzzle rotations and renaming turns through them, permutation and combination ranks. |
 | `engine/core/src/solve/mod.rs` | Which solver runs, the stages for big cubes, the check that every answer solves, the fallback to commutators, random states for scrambles. |
-| `engine/core/src/solve/reduce.rs` | True reduction for the 4×4×4 (2026-11-15): centres, edges paired, the last edges by sequences, then two-phase. |
+| `engine/core/src/solve/reduce.rs` | True reduction for the 4×4×4 (2026-11-15): centres, edges paired, the last edges by sequences, then two-phase. Also what every reduction shares: the tables, the search, the reading as a 3×3×3 (`Skeleton`). |
+| `engine/core/src/solve/reduce5.rs` | True reduction for the 5×5×5 (2026-11-15): both centre orbits, wings onto middle edges, the last wings by pure 3-cycles, the centres, then two-phase. |
 | `engine/core/src/protocol.rs` | A `solve` job; `scramble` gives random-state scrambles of the 2×2×2 and 3×3×3; solver tables cached per puzzle and shared by every thread. |
 | `ui/apps/twistforge/` | Solve on the Play page, with progress and Cancel, in a solver worker that keeps its tables; the solution player; solve samples on the Status page's bridge check. |
 | `ui/packages/runtime/src/solution.ts` | Where the player stands in a solution, read off the history. |
@@ -146,8 +147,9 @@ through the WASM build and through the service; the player's position against th
 
 ## Plan: true N×N reduction (2026-11-15)
 
-**Status: the 4×4×4 is built (2026-11-15), by a different route than planned below; see "The
-4×4×4, built". The 5×5×5 and up are still solved in stages.** The last line of M3. The staged solver gives 232 moves (HTM)
+**Status: the 4×4×4 and the 5×5×5 are built (2026-11-15), by a different route than planned
+below; see "The 4×4×4, built" and "The 5×5×5, built". The 6×6×6 and up are still solved in
+stages.** The last line of M3. The staged solver gives 232 moves (HTM)
 on a 4×4×4, 911 on a 7×7×7 and 2 210 on a 10×10×10 (table above), because everything except
 the 3×3×3 part is done with pure 3-cycles of eight moves or more. Reduction does what people do:
 it makes the centres one colour per face, pairs the wings into edges, and then solves a 3×3×3.
@@ -251,6 +253,63 @@ The tables: 735 471 + 12 870 + 2 704 156 + 5 880 600 entries for phases 1–4, s
 for the centres and one cost table per arrangement in use, about 12 MB. The fill scans the
 empty entries instead of the frontier once most are filled, which halved the build.
 
+### The 5×5×5, built (2026-11-15)
+
+`solve/reduce5.rs`, the same `Method::Reduction`, picked by `Auto` for the 5×5×5. The
+4×4×4's route, with what a 5×5×5 changes, measured on the compiled cube first:
+
+- **The middle centres never move**, since the searches turn only outer blocks. The cube is
+  turned once to bring them home, and every goal is the solved cube's: no choice of pair or
+  frame, as on the 4×4×4.
+- **Two centre orbits** (x-centres and t-centres) in phases 1 and 2, the larger of their two
+  tables as the bound. Where that is too weak (one scramble in twenty in phase 1, 12 moves
+  deep), a weighted search follows, a third of the smaller distance added.
+- **Wing sets and middle edges.** The face turns with `z`'s by halves split the wings into two
+  sets of twelve, as on the 4×4×4, and keep the middle edges' orientation. Phase 3 does both.
+  After it, every wing that meets its middle edge meets it the right way round (checked on
+  random walks before building).
+- **Pairing wings onto middle edges**, four of a set at a time, over the 4×4×4's table with
+  the partner wing replaced by the middle edge. A whole-cube turn swaps the two sets and keeps
+  phase 4's turns, so one table serves both (the build fell from 4.0 s to 2.5 s).
+- **The last-two-edges sequence does not finish a 5×5×5.** There it cycles three wings, so two
+  wings swapped between tredges cannot be finished one wing at a time; conjugated by wide
+  turns it moves four. **The last wings are finished by pure 3-cycles**: commutators of an
+  inner slice and a face insertion (as `[r, U' L' U]`), 768 of them, conjugated by turns
+  until all 4 048 3-cycles of wing places have their shortest (a shortest-path search over
+  the cycles, two turns a conjugation). Each puts two wings home.
+- **OLL parity is settled in phase 2.** The wings out of place make an odd permutation only
+  after an odd number of wide quarter turns, and only phases 1 and 2 make any, so phase 2's
+  goal includes even parity (within 5 M nodes; otherwise the parity sequence fixes it later).
+  No PLL parity on an odd cube.
+- **The centres after the pairing, the t-centres first.** Sequences of up to six turns that
+  keep every tredge: 916 effects on the centres, against 22 of up to four (where the 4×4×4
+  had 47). Faces and these reach all 343 000 arrangements of either orbit. Those that keep the
+  t-centres (59) reach every x-centre arrangement, but those that keep the x-centres move no
+  t-centre, hence the order. The t-centres use the sequences of up to five turns (a sixth of
+  the cost table's build for two turns more). Of the ways down the t-centres' table within
+  two turns of the shortest, the one leaving the x-centres cheapest is taken: the x-centres
+  fell from 39 turns to 28.
+
+The phases and their lengths, mean turns over 10 scrambles (before simplifying):
+
+| Phase | Turns | How |
+| --- | --- | --- |
+| 1–3: centres onto their axes, wings into sets, middle edges oriented | 30 | two tables each, as the larger |
+| 4: twenty wings onto middle edges | 28 | five searches over the four-wing table |
+| 5: the last wings | 20 | pure 3-cycles |
+| 6: the t-centres, then the x-centres | 17 + 28 | the cost tables, the t-centres chosen for the x-centres |
+| the 3×3×3 | 20 | two-phase |
+
+**Measured** (release, `cargo test --release --test solvers -- --include-ignored`): over 30
+scrambles, **146.8 HTM mean, 189 at most**, against 373 staged; every one by reduction. The
+tables build in about 2.5 s native, the centres' cost tables on the first solve; a solve
+then takes about 1.2 s on average (0.3–3 s). In the browser pane (WASM): the first solve
+7.4 s with the tables, the next 1.3 s. A solution played to its end showed "Solved in 137
+moves".
+
+Short of the 120 the plan aimed for. Where the turns go: the x-centres (28, sequences of five
+and six turns only), the last wings (20), the pairing (28). Not chased further yet.
+
 ### Order
 
 1. **4×4×4.** Centres in three phases, pairing, both parities, the 3×3×3. Target: about 60
@@ -285,8 +344,11 @@ method that applies, with bounds on length (`solve/mod.rs`, `tests/solvers.rs`),
 
 - **Shorter 4×4×4 solutions.** 88 is what the finisher gives. A meet-in-the-middle search for
   the last edges on the server (about 100 MB) could bring it to 65–75. Not started.
-- **The 5×5×5 and up.** The same route needs a second pair of wing sets per wing orbit, tredges
-  (two wings onto each middle edge) and more centre orbits. The finisher sequence and the
-  pair-keeping centre sequences carry over.
+- **A shorter 5×5×5.** 147 against a plan of 120. The x-centres and the last wings are where
+  the turns go; a search over both centre orbits at once, or 3-cycles chosen with the pairing,
+  could cut them. Not started.
+- **The 6×6×6 and up.** Two wing orbits and more centre orbits each. The 5×5×5's pieces carry
+  over: the four-wing table per wing orbit, the pure 3-cycles, the centre sequences found by
+  enumeration. The spike on their centres (Order, step 3) comes first.
 - **Megaminx family.** The same idea (centres, then edges, then a Megaminx) would shorten the
   Gigaminx to Petaminx a lot (m4-plan.md, "Still not done"). It is not part of this plan.
