@@ -1597,3 +1597,40 @@ become the longest part. m3-plan.md, "Centres several at a time".
   against 309 on the 6×6×6, 445 against 517, 637 against 775, 877 against 1 037, 1 134
   against 1 390 on the 10×10×10. First solves 2 to 4 s native with the tables. Not measured
   again: the browser (WASM).
+
+## 2026-11-16 — The cuboid gaps: puzzles turned whole, the 2×4×6's missing loop, twist-locked orbits
+
+On the owner's "continue" (their pick of what next: close the cuboid gaps). m4-plan.md, "The
+cuboid gaps".
+
+- **A puzzle its layers have turned whole is turned whole first, then read.** A 3×5×7 walk
+  that was thought a cap turned onto the wrong cubes had every piece carried a quarter round
+  its long axis; the free turns cannot turn it back, and nothing they reach looks like it. It
+  looks solved in that orientation too, and a turn of the whole puzzle is never blocked, so
+  where the free turns cannot read a shape, it is turned whole by each rotation and read
+  again; likewise the descent of phase 1 starts again from the shape turned whole, one
+  orientation per value of its estimate, a quarter of the descents each, where it fails from
+  the shape as it is. Alternatives tried and dropped: a turn that is not free before the free
+  turns, a search lowering the pieces that lie where no cluster does, and a larger budget for
+  the descent (ten times the descents and shapes, a best-first escape of 60 000 shapes: one of
+  two 2×4×6 dead ends after 143 s).
+- **Scramble loops until they settle, cheaply.** The 2×4×6's group from four scrambles' loops
+  was half of what one scramble in five needs; the half is a property of the state, not of the
+  way home (from the puzzle turned whole the colouring lands in the same half). Now scrambles
+  are brought home until 24 in a row add nothing (at most 40), each with two descents and no
+  escape searches, so that a scramble phase 1 cannot bring home costs little. Where phase 1 is
+  the free turns, four in a row as before: the scrambles' loops there only cover what rides,
+  and twenty-four took a 3×3×9 II's build from 4.6 s to 10.7 s for nothing. The 2×4×6 builds
+  in 10.8 s instead of 2.5 s. Not chosen: a second way home at solve time when the colours are
+  beyond the loops (it lands in the same half).
+- **The commutator solver puts twist-locked orbits home in its parity stage.** An orbit whose
+  twist shows, whose 3-cycles never twist a piece, and whose moves twist pieces in a way their
+  places do not decide (a 9×10×10's four middle edges along its odd side, which its
+  shape-keeping turns flip only together) is placed whole by the parity stage, as a rigid
+  orbit, where it is small enough to search. Orbits whose twists follow from their places (a
+  big cube's wings) are not: the parity stage would only grow. This changes the generic solver
+  for every puzzle with such an orbit, and none of the other families has one (cubes 2 to 7,
+  Megaminx 3, 5, 7, Pyraminx 3 to 6, the octahedra, icosahedra 2 to 5, looked at); the full
+  engine tests pass, the slow ones included.
+- **Still open**: the 2×4×6's real dead ends (two of 48 scrambles), and whether any other
+  puzzle has an orbit too big for the parity stage that is twist-locked the same way.

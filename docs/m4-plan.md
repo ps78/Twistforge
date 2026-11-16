@@ -1441,3 +1441,60 @@ grid state (every piece shows its turn); scrambles start onto the grid and are s
   slice the top and bottom layers can block.
 - The Pocket Cube's 2-colour edition (red small cubes, from one shop's description), as a
   second model of the `pocket` family, if the owner wants it.
+
+## The cuboid gaps (2026-11-16)
+
+On the owner's "continue", with M3's reduction done: the three cuboid gaps the seventh slice
+left (the 2×4×6, a 3×5×7 walk, the 9×10×10). Each had a cause other than the one guessed.
+
+### What the gaps were
+
+- **A 3×5×7 "cap turned onto cubes it does not belong on"** was a puzzle turned whole. Its
+  layers, a few turns that are not free at a time, had carried every piece a quarter round the
+  long axis: it stood 5 wide and 3 high, and 92 of its 105 pieces lay where no cluster of the
+  free puzzle ever does. One quarter turn of the whole (never blocked) leaves none astray. Such
+  a puzzle looks solved in that orientation too, so phase 1 by the free turns now turns the
+  shape whole first, by each rotation, wherever it cannot read it as it is
+  (`ShapeSolver::free_way`, `FreeGroup::strays`). Tried first and dropped: one turn that is not
+  free before the free turns (no turn makes the shape readable), and a best-first search that
+  lowers the number of stray pieces (none lower it).
+- **The 2×4×6's colours "beyond the loops found"** were half its colour group missing. The
+  loops of four scrambles generate |G\*| = 3.2 × 10¹⁷; forty scrambles' loops give twice that,
+  6.4 × 10¹⁷, and of the first forty only the eighteenth brings the loop that doubles it. The
+  missing half is a property of the state, not of the way home: phase 1 from the shape turned
+  whole leaves a colouring in the same half. So the scrambles' loops are now gathered until 24
+  in a row add nothing (at most 40), each brought home with two descents and no searches out of
+  dead ends, so that one phase 1 cannot bring home costs little; four in a row where phase 1 is
+  the free turns, as before, since there more only cost time.
+- **The 2×4×6's shapes too far from home** are of two kinds. Some come home only from the
+  puzzle turned whole (a quarter round its long axis, the "other kind of state"): the descent
+  now starts again from each orientation the estimate tells apart, a quarter of the descents
+  each, when it fails from the shape as it is (`ShapeSolver::walk_in_turned`). The rest are
+  real dead ends: ten times the descents and shapes did not bring them home, and a
+  best-first escape of 60 000 shapes brought one of two home after 143 s.
+- **The 9×10×10** is a colour problem, not a shape one: its 511 shapes are all known and its
+  G\* is 32.8 times H, as an 8×8×9's. H (quarter turns of the 10×10 sides, half turns of the
+  rest) flips the four middle edges along the odd side only together, by a quarter turn of the
+  middle slice, and no 3-cycle of H flips any of them. The commutator solver had no pair of
+  3-cycles to flip them with, and the word tables over G\* were too big to take over. Now an
+  orbit whose 3-cycles never twist a piece, though its moves' twists do not follow from where
+  they take it (`twist_follows_place`: a big cube's wings never flip in place, and their
+  twists do), is put home whole in the parity stage, as a rigid orbit is
+  (`commutator.rs`, `Library::is_rigid`). Tried first: letting a pair of 3-cycles pass a twist
+  on to later pieces; there was none to pass.
+
+### Measurements
+
+Native release build on the development machine.
+
+| Puzzle | Build before → after | Moves | Solved |
+| --- | --- | --- | --- |
+| 2×4×6 | 2.5 s → 10.8 s | 191–716 | 46 of 48 scrambles (were 42) |
+| 3×5×7 | 4.6 s → 5.1 s | as before on four scrambles | 40 of 40 walks of forty turns (were 39) |
+| 9×10×10 | 34 s | 1 247–1 323 | 4 of 4 scrambles (seeds 0 and 1 failed before, 2 did not) |
+| 3×3×5, 3×3×5 cube-shaped, 3×3×9 II, 4×4×6 | as before | as before | as before |
+
+**Coverage**, as the seventh slice measured it (every shape-shifting size with x ≤ y ≤ z from 2
+to 10, two seeded scrambles each, four minutes each at most, six at a time): **all 165 solve
+both**, the 9×10×10 included (164 before). The longest answers are the 8×9×10's, about 1 950
+moves after 94 s of tables.

@@ -50,13 +50,14 @@
 //! Anything that does not hold (a shape the free turns do not reach, a turn refused after all)
 //! makes it answer `None`, and the caller searches as before.
 //!
-//! Not every shape is covered. A 2×4×6 has two kinds of states (its thin side along one axis or
-//! another) with different free turns each, and the turns free in all of them are the
-//! shape-keeping ones only: [`super::shapes`] asks the free turns to bring a few scrambles home
-//! before it trusts them. And a 3×5×7's cap, emptied in part, can turn by a quarter onto cubes
-//! it does not belong on, which no free turn undoes. Both are a turn that is not free leading
-//! out of the shapes the free turns reach; taking such a shape as a second home for F would
-//! bring them in, and is not built.
+//! Not every shape is covered. Turns that are not free can add up to a turn of the whole puzzle
+//! that the free turns cannot make: a 3×5×7 whose layers have carried everything a quarter round
+//! its long axis stands 5 wide and 3 high, and every piece lies where no cluster does
+//! ([`FreeGroup::strays`]). It looks solved in that orientation too, so [`super::shapes`] turns
+//! it whole first and reads it again. And a 2×4×6 has two kinds of states (its thin side along
+//! one axis or another) with different free turns each, and the turns free in all of them are
+//! the shape-keeping ones only: [`super::shapes`] asks the free turns to bring a few scrambles
+//! home before it trusts them, and searches instead.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::ControlFlow;
@@ -768,6 +769,20 @@ impl FreeGroup {
             return None;
         }
         Some(filled.iter_mut().map(|v| content_hash(v)).collect())
+    }
+
+    /// How many pieces of a state lie where no cluster ever does, though they lie in one at
+    /// home: zero for every shape the free turns reach, and what the search for a shape they
+    /// can read lowers (`super::shapes`, `free_way`).
+    pub(crate) fn strays(&self, model: &Model, poses: &[u8]) -> usize {
+        poses
+            .iter()
+            .enumerate()
+            .filter(|&(p, &pose)| {
+                self.cell_of[model.placement_of(p, pose) as usize] == NO_CELL
+                    && self.cell_of[model.placement_of(p, 0) as usize] != NO_CELL
+            })
+            .count()
     }
 
     /// Whether a state of F fills every place with what `contents` says is there, and has every
