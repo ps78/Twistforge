@@ -651,8 +651,9 @@ pub(super) struct Skeleton {
     centres: usize,
     /// Two-phase for it.
     two_phase: TwoPhase,
-    /// Sticker of the 3×3×3 → the big cube's sticker it is read from: the nearest on its face,
-    /// so a corner's, a middle edge's (or an edge's wing) and a centre's.
+    /// Sticker of the 3×3×3 → the big cube's sticker it is read from: the nearest on its face
+    /// of a piece with as many stickers, so a corner's, a middle edge's (or an edge's wing) and
+    /// a centre's.
     sticker_map: Vec<usize>,
     /// Colour (as the appearance numbers it) → the face it belongs on.
     colour_face: Vec<u8>,
@@ -704,7 +705,13 @@ impl Skeleton {
                     .stickers
                     .iter()
                     .enumerate()
-                    .filter(|(_, s)| s.face == s3.face)
+                    .filter(|(_, s)| {
+                        // Of the same kind of piece: on a 6×6×6 a centre's sticker is as near
+                        // an edge's as a wing's is.
+                        s.face == s3.face
+                            && puzzle.pieces[s.piece].stickers.len()
+                                == small.pieces[s3.piece].stickers.len()
+                    })
                     .min_by(|(_, a), (_, b)| {
                         let da = (a.centroid - s3.centroid).length();
                         let db = (b.centroid - s3.centroid).length();

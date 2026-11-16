@@ -1503,3 +1503,72 @@ after the 4×4×4.
   Tables 2.5 s native, then about 1.2 s a solve. In the browser: 7.4 s for the first solve,
   1.3 s after.
 - **Open**: short of the plan's 120; the x-centres and the last wings are where it is lost.
+
+## 2026-11-16 — The centres from 6×6×6: one orbit a ring by search, the rest by 3-cycles pure on the centres
+
+The third step of the reduction plan was a spike (m3-plan.md, "Spike: the centres from 6×6×6,
+measured"; `engine/core/examples/big_centres.rs`), and the owner chose among the routes it left.
+
+- **Rejected by measurement: orbit by orbit with the solved orbits kept by the search**, the
+  plan's method. One orbit alone takes 5–7 turns a phase in about 100 nodes; with one orbit kept
+  the next takes 9 turns and 6 million nodes; with two kept nothing is found in 300 million, nor
+  with a ring's orbits searched together, nor bounded by the sum of their distances.
+- **Chosen by the owner: the first orbit of each ring by search, the others by 3-cycles that are
+  pure on the centres only.** Over centres by bars (probably shorter, the most new code, not
+  measured) and staged centres with reduction for the edges only (the smallest gain).
+- **`solve/centres.rs`.** Rings deepest first; a ring's turns are no deeper than it, so deeper
+  rings stay solved. The searched orbit is the one of its ring whose 3-cycles are longest. The
+  3-cycles are commutators `[x y x⁻¹, z]` of outer blocks and single inner slices (an odd
+  cube's middle slice included, which the commutator turns back) whose halves meet in one
+  centre place, closed under conjugation by block turns, cheapest first.
+- **Wing parity in phase 2 of each ring's search**: only a quarter turn as deep as the ring
+  moves that ring's wings oddly, so each ring settles one wing orbit and no parity stage is
+  needed, whose inner slice turns would undo the centres.
+- **The frame is the centres'**: an odd cube turned so its middle centres are home; an even
+  cube as it is, its reference corner then brought home by face turns for the corner table.
+- **`Method::Reduction` from 6×6×6 means the centres only, for now**, and `Auto` picks it: the
+  corners (and middle edges) follow by table or two-phase and the wings by pure 3-cycles, as
+  staged. Pairing the edges is the next step. `Staged` stays, by name, and as the fallback.
+- **Measured** (release, HTM, 10 scrambles for 6 and 7, 3 above): 449 against 683 staged on the
+  6×6×6, 639 against 905 on the 7×7×7, 970 against 1 348, 1 234 against 1 707, and 1 644
+  against 2 210 on the 10×10×10. The first solve with its tables takes 0.6 s (6×6×6) to 2 s
+  (10×10×10) native. Not measured: the browser (WASM).
+
+## 2026-11-16 — The edges from 6×6×6: paired with the centres kept, from a library of effects
+
+The owner's go-ahead after the centres ("Pair edges next"). m3-plan.md, "The edges from 6×6×6,
+built".
+
+- **The centres stay solved while the edges are paired**, the other way round from the 4×4×4
+  and the 5×5×5, whose centres are finished after the pairing by sequences that keep the pairs:
+  with four to sixteen centre orbits there are no such sequences to enumerate (the spike).
+- **`solve/edges.rs`: face turns, and one orbit's own slices under a rule that keeps the
+  centres.** While a slice is turned away, the four faces round its axis must each be back
+  where they were before a slice turns again. One wing orbit at a time, which leaves the other
+  orbits' pairs alone. A wing is paired against an anchor: an odd cube's middle edge piece; on
+  an even cube the first orbit's wing on the same side, and within the first orbit the edge's
+  other wing.
+- **A library of effects, not a search per step.** A sequence under the rule is an effect on
+  this orbit's wings followed by face turns, which change no pair; a face turn before it
+  conjugates the effect at one turn more. Sequences up to 9 turns are enumerated once, kept by
+  effect (up to 6 wings moved), and closed under one face turn before them, 3-cycles until all
+  4 048 are there. A step takes the effect that pairs the most wings for its length.
+  Rejected by measurement: a search at every step (the same sequences found again each time:
+  6 s a solve, and 2 scrambles in 10 past 200 million nodes on the last wings).
+- **Library size chosen by measurement** (6×6×6, mean HTM): two face turns before, 699 190
+  effects an orbit, 303; one, 118 834, 309 (chosen: a sixth of the memory and the time); none,
+  15 934, 321; effects of at most 4 wings, 27 070, 327. Sequences of 8 turns leave 528
+  3-cycles missing.
+- **The 3×3×3 by the reductions' `Skeleton`**, whose reading now takes each sticker from a
+  piece of the same kind: on a 6×6×6 a centre's sticker is as near an edge's as a wing's is.
+  On an even cube the edges may be odd against the corners; `r2 U2 r2 Uw2 r2 u2` with every
+  inner layer of a half swaps two edges, checked on the solved cube when the solver is built.
+  No edge is ever flipped alone, since the centres leave every wing orbit even.
+- **Fallback**: where the edges solver has no answer, the corners and then the wings by pure
+  3-cycles, as before; then staged, then commutators.
+- **Measured** (release, HTM, 10 scrambles for 6 and 7, 3 above): 309 on the 6×6×6 (449 with
+  the centres only, 683 staged), 517 on the 7×7×7 (639, 905), 775 (970, 1 348), 1 037 (1 234,
+  1 707), 1 390 on the 10×10×10 (1 644, 2 210). The first solve with its tables takes 1 s
+  (6×6×6) to 3 s (10×10×10) native, later ones 0.2 to 0.5 s. In the browser pane (WASM): 2.1 s
+  then 0.4 s on the 6×6×6, 1.5 s then 0.2 s on the 7×7×7, 3.4 s then 0.3 s on the 10×10×10,
+  each played to "Solved". Not measured: the worker's memory, a real phone.

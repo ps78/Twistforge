@@ -34,8 +34,10 @@
 //! applied to the state and checked to look solved before it is returned, and if a specialised
 //! solver fails, the generic one takes over.
 
+pub mod centres;
 pub mod commutator;
 pub mod coord;
+pub mod edges;
 pub mod free;
 pub mod moves;
 pub mod poses;
@@ -48,6 +50,7 @@ pub mod table;
 pub mod twophase;
 pub mod words;
 
+use std::collections::VecDeque;
 use std::ops::ControlFlow;
 use std::sync::{Arc, OnceLock};
 
@@ -73,8 +76,7 @@ use twophase::{CubeParts, TwoPhase};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Method {
     /// The best this puzzle has: optimal for the 2×2×2, the Pyraminx and the Skewbs, two-phase
-    /// for the 3×3×3, reduction for the 4×4×4 and the 5×5×5, staged for bigger cubes,
-    /// commutators for anything else.
+    /// for the 3×3×3, reduction for bigger cubes, commutators for anything else.
     Auto,
     /// An optimal solution from a distance table, where the puzzle is small enough.
     Optimal,
@@ -83,7 +85,7 @@ pub enum Method {
     /// A big cube in stages: corners by the small-cube solvers, the rest by commutators.
     Staged,
     /// A big cube reduced: centres, edges paired, then the 3×3×3 by two-phase ([`reduce`] for
-    /// the 4×4×4, [`reduce5`] for the 5×5×5).
+    /// the 4×4×4, [`reduce5`] for the 5×5×5, [`centres`] then [`edges`] from 6×6×6).
     Reduction,
     /// The generic solver.
     Commutator,
@@ -283,6 +285,10 @@ pub struct Solvers {
     square: OnceLock<Result<Arc<SquareParts>, String>>,
     reduction: OnceLock<Result<Arc<reduce::Reduction>, String>>,
     reduction5: OnceLock<Result<Arc<reduce5::Reduction5>, String>>,
+    /// The centres of a cube from 6×6×6.
+    centres: OnceLock<Result<Arc<centres::Centres>, String>>,
+    /// The edges of a cube from 6×6×6.
+    edges: OnceLock<Result<Arc<edges::Edges>, String>>,
 }
 
 impl Solvers {
@@ -655,7 +661,7 @@ impl Solvers {
             Method::Auto => match shape.map(|s| s.n) {
                 Some(2) => Method::Optimal,
                 Some(3) => Method::TwoPhase,
-                Some(4 | 5) => Method::Reduction,
+                Some(n) if n >= 4 => Method::Reduction,
                 Some(_) => Method::Staged,
                 None if PyraminxShape::of(puzzle).is_some() => Method::Optimal,
                 None if SkewbShape::of(puzzle).is_some() => Method::Optimal,
@@ -937,8 +943,9 @@ impl Solvers {
         Ok(self.unframe(puzzle, r, &turns))
     }
 
-    /// Solves a 4×4×4 ([`reduce`]) or a 5×5×5 ([`reduce5`]) by reduction, its tables built on
-    /// first use and kept.
+    /// Solves a 4×4×4 ([`reduce`]) or a 5×5×5 ([`reduce5`]) by reduction, and a bigger cube
+    /// with its centres first ([`Solvers::solve_centres_first`]), the tables built on first use
+    /// and kept.
     fn solve_reduction(
         &self,
         puzzle: &CompiledPuzzle,
@@ -963,9 +970,12 @@ impl Solvers {
                 on_progress,
             );
         }
+        if n.is_some_and(|n| n >= 6) {
+            return self.solve_centres_first(puzzle, appearance, state, on_progress);
+        }
         if n != Some(4) {
             return Err(SolveError::Unavailable(
-                "reduction is built for the 4×4×4 and the 5×5×5".into(),
+                "reduction is for cubes from 4×4×4".into(),
             ));
         }
         let parts = self
@@ -982,6 +992,95 @@ impl Solvers {
             TWO_PHASE_BUDGET,
             on_progress,
         )
+    }
+
+    /// Solves a cube from 6×6×6 by reduction: the centres by search and by 3-cycles that are
+    /// pure on the centres only, leaving every wing orbit even ([`centres`]); then the edges
+    /// paired with sequences that keep the centres, and the 3×3×3 by two-phase ([`edges`]).
+    /// Where the edges solver has no answer, the corners (and middle edges) follow by the
+    /// small-cube solvers, whose face turns keep the centres, and the wings by pure 3-cycles.
+    fn solve_centres_first(
+        &self,
+        puzzle: &CompiledPuzzle,
+        appearance: &Appearance,
+        state: &State,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Vec<Turn>, SolveError> {
+        let shape = CubeShape::of(puzzle).filter(|s| s.n >= 6).ok_or_else(|| {
+            SolveError::Unavailable("centres first is for cubes from 6×6×6".into())
+        })?;
+        let parts = self
+            .centres
+            .get_or_init(|| centres::Centres::new(puzzle).map(Arc::new))
+            .clone()
+            .map_err(SolveError::Unavailable)?;
+        let lib = self.library(puzzle, appearance, on_progress)?;
+        // The frame the colours' home faces are read in: an odd cube's middle centres home, an
+        // even cube as it is (the first rotation is the identity).
+        let (r, mut s) = find_frame(puzzle, self.rotations(puzzle), state, |s| {
+            shape.centres.is_none_or(|c| {
+                s.orbits[c]
+                    .pieces
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &p)| p as usize == i)
+            })
+        })
+        .expect("some rotation brings the centres home");
+        let mut turns = parts.solve(puzzle, &mut s)?;
+        // The edges paired and the 3×3×3, where that works; otherwise as the staged solver
+        // goes on: corners, then wings by pure 3-cycles.
+        let edges = self
+            .edges
+            .get_or_init(|| {
+                edges::Edges::new(puzzle, appearance, self.rotations(puzzle)).map(Arc::new)
+            })
+            .clone();
+        if let Ok(edges) = edges {
+            let mut paired = s.clone();
+            match edges.solve(
+                puzzle,
+                appearance,
+                self.rotations(puzzle),
+                &mut paired,
+                TWO_PHASE_TARGET,
+                TWO_PHASE_BUDGET,
+                on_progress,
+            ) {
+                Ok(rest) => {
+                    turns.extend(rest);
+                    return Ok(self.unframe(puzzle, r, &turns));
+                }
+                Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
+                Err(_) => {}
+            }
+        }
+        let small_turns = if shape.n % 2 == 0 {
+            // The corner table wants the reference corner home: face turns bring it there and
+            // keep every face's centres on their face.
+            let home = corner_home(puzzle, &s, shape.corners);
+            apply_turns(puzzle, &mut s, &home);
+            turns.extend(home);
+            self.table(puzzle)?.solve(&s).ok_or_else(|| {
+                SolveError::Failed("the corners are not in the corner table".into())
+            })?
+        } else {
+            let tp = self.two_phase(puzzle, false)?;
+            tp.solve(&s, TWO_PHASE_TARGET, TWO_PHASE_BUDGET, on_progress)
+                .map_err(|_| SolveError::Cancelled)?
+        };
+        apply_turns(puzzle, &mut s, &small_turns);
+        turns.extend(small_turns);
+        let small = [Some(shape.corners), shape.midges, shape.centres];
+        let others: Vec<usize> = (0..puzzle.orbits.len())
+            .filter(|&o| !small.contains(&Some(o)) && !lib.is_rigid(o))
+            .collect();
+        turns.extend(
+            lib.solve_orbits(puzzle, appearance, &mut s, &others)?
+                .into_iter()
+                .map(|m| lib.turn(m).clone()),
+        );
+        Ok(self.unframe(puzzle, r, &turns))
     }
 
     /// The commutator solver, which works for every puzzle: places the rigid orbits first, then
@@ -1176,6 +1275,55 @@ fn generic_moves(puzzle: &CompiledPuzzle) -> Vec<Turn> {
         }
     }
     moves
+}
+
+/// The fewest face turns that bring a cube's reference corner home, untwisted: a breadth-first
+/// search over the 24 ways one corner can lie.
+fn corner_home(puzzle: &CompiledPuzzle, state: &State, corners: usize) -> Vec<Turn> {
+    let home = puzzle.pieces[puzzle.reference_piece].index_in_orbit;
+    let n = puzzle.axes[0].layer_count();
+    let faces: Vec<TurnMove> = (0..3)
+        .flat_map(|axis| [0, n - 1].map(|layer| (axis, layer)))
+        .flat_map(|(axis, layer)| (1..4).map(move |amount| single(axis, layer, amount)))
+        .map(|t| TurnMove::new(puzzle, t))
+        .collect();
+    let orbit = &state.orbits[corners];
+    let at = orbit
+        .pieces
+        .iter()
+        .position(|&p| p as usize == home)
+        .expect("the reference corner is somewhere");
+    // A way of lying is a place and a twist; each remembers the turn that reached it and the
+    // way it came from.
+    let start = at * 3 + orbit.orientations[at] as usize;
+    let goal = home * 3;
+    let mut came: Vec<Option<(usize, usize)>> = vec![None; 24];
+    let mut seen = [false; 24];
+    seen[start] = true;
+    let mut queue = VecDeque::from([start]);
+    while let Some(node) = queue.pop_front() {
+        if node == goal {
+            break;
+        }
+        for (f, face) in faces.iter().enumerate() {
+            let t = &face.orbits[corners];
+            let (place, twist) = (node / 3, node % 3);
+            let next = t.targets[place] as usize * 3 + (twist + t.twists[place] as usize) % 3;
+            if !seen[next] {
+                seen[next] = true;
+                came[next] = Some((f, node));
+                queue.push_back(next);
+            }
+        }
+    }
+    let mut turns = Vec::new();
+    let mut node = goal;
+    while let Some((f, from)) = came[node] {
+        turns.push(faces[f].turn.clone());
+        node = from;
+    }
+    turns.reverse();
+    turns
 }
 
 /// Puts the orbits without pure 3-cycles home and makes every other orbit's invariants right

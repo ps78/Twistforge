@@ -1,6 +1,6 @@
 # M3 plan — solve a cube
 
-**Status: 2026-11-06, built, except true N×N reduction.** Milestone M3 of
+**Status: 2026-11-16, built, true N×N reduction included (see the end).** Milestone M3 of
 [design.md](design.md#milestones): the generic commutator solver, the 2×2×2 optimal, the 3×3×3
 two-phase, solution playback. Big cubes are solved in stages (below) rather than by the classic
 reduction method, which is the one part of M3 still to come.
@@ -16,6 +16,8 @@ reduction method, which is the one part of M3 still to come.
 | `engine/core/src/solve/mod.rs` | Which solver runs, the stages for big cubes, the check that every answer solves, the fallback to commutators, random states for scrambles. |
 | `engine/core/src/solve/reduce.rs` | True reduction for the 4×4×4 (2026-11-15): centres, edges paired, the last edges by sequences, then two-phase. Also what every reduction shares: the tables, the search, the reading as a 3×3×3 (`Skeleton`). |
 | `engine/core/src/solve/reduce5.rs` | True reduction for the 5×5×5 (2026-11-15): both centre orbits, wings onto middle edges, the last wings by pure 3-cycles, the centres, then two-phase. |
+| `engine/core/src/solve/centres.rs` | The centres of a cube from 6×6×6 (2026-11-16): one orbit of each ring by search, the others by 3-cycles pure on the centres only, the wings left even. |
+| `engine/core/src/solve/edges.rs` | The edges of a cube from 6×6×6 (2026-11-16): paired orbit by orbit with sequences that keep the centres, chosen from a library of their effects; then the 3×3×3 by two-phase. |
 | `engine/core/src/protocol.rs` | A `solve` job; `scramble` gives random-state scrambles of the 2×2×2 and 3×3×3; solver tables cached per puzzle and shared by every thread. |
 | `ui/apps/twistforge/` | Solve on the Play page, with progress and Cancel, in a solver worker that keeps its tables; the solution player; solve samples on the Status page's bridge check. |
 | `ui/packages/runtime/src/solution.ts` | Where the player stands in a solution, read off the history. |
@@ -149,7 +151,8 @@ through the WASM build and through the service; the player's position against th
 
 **Status: the 4×4×4 and the 5×5×5 are built (2026-11-15), by a different route than planned
 below; see "The 4×4×4, built" and "The 5×5×5, built". The 6×6×6 and up are still solved in
-stages.** The last line of M3. The staged solver gives 232 moves (HTM)
+stages no longer: their centres ("The centres from 6×6×6, built") and their edges ("The edges
+from 6×6×6, built") are reduced by their own route.** The last line of M3. The staged solver gives 232 moves (HTM)
 on a 4×4×4, 911 on a 7×7×7 and 2 210 on a 10×10×10 (table above), because everything except
 the 3×3×3 part is done with pure 3-cycles of eight moves or more. Reduction does what people do:
 it makes the centres one colour per face, pairs the wings into edges, and then solves a 3×3×3.
@@ -310,6 +313,164 @@ moves".
 Short of the 120 the plan aimed for. Where the turns go: the x-centres (28, sequences of five
 and six turns only), the last wings (20), the pairing (28). Not chased further yet.
 
+### Spike: the centres from 6×6×6, measured (2026-11-15)
+
+**Result: orbit by orbit with the solved orbits kept by the search does not finish.** Step 3
+of the order below, as "The method" above planned it. The spike is
+`engine/core/examples/big_centres.rs` (outside the engine's API):
+
+```text
+cargo run --release -p twistforge-core --example big_centres -- 6 7
+JOINT=1 SCRAMBLES=3 BUDGET=100000000 cargo run --release -p twistforge-core --example big_centres -- 6
+```
+
+It solves the centres ring by ring, deepest first. A ring is the orbits that the same depth
+of block first moves off a face; its searches turn only blocks no deeper, which leave every
+deeper ring solved (a face turn only turns it on its face). The 6×6×6 has one orbit in ring 3
+and three in ring 2; the 7×7×7 two in ring 3 and four in ring 2. Per ring, the three phases
+of the plan, one exact table per orbit and phase, the largest of the carried orbits' tables as
+the bound. A finished solve is checked on the real state, but no scramble got that far, so
+that check never ran. The frame is not chosen (every
+colour goes home), so lengths are an upper bound for an even cube.
+
+What holds:
+
+- **One orbit alone is as cheap as on the 4×4×4**: 5–7 turns a phase, about 100 nodes. Every
+  orbit's tables have the same sizes at every depth of block (735 471, 12 870 and 343 000
+  sets; 8, 7–9 and 8–11 turns deep), and build in 1.6 s (6×6×6) and 2.4 s (7×7×7) for all.
+- **The rings are independent**, as argued: ring 3 of the 6×6×6 is done in 16 turns.
+
+What does not, phase 1 of the 6×6×6's ring 2 (36 turns to choose from):
+
+| Orbits carried | Turns | Nodes |
+| --- | --- | --- |
+| 1 | 6.3 | 81 |
+| 2 (one kept, one solved) | 9.0 | 6.4 million mean, 8.8 million at most |
+| 3 (two kept, one solved) | none found | 300 million, 3 scrambles of 3 |
+
+The three searched together from the start (`JOINT=1`) find nothing in 100 million nodes
+either. On the 7×7×7 the two orbits of ring 3 (the 5×5×5's, with one more depth of block) take
+7.5 and 8.5 turns in 10–18 million nodes for phases 1 and 2, one search in three past 50
+million, and phase 3 with one orbit kept finds nothing in 50 million. Bounding by the sum of
+the distances (`SUM=1`, no lower bound) finds less, not more.
+
+Why: a table over one orbit says nothing about what putting an orbit back costs, so the
+largest of the tables stays near 8 while the answers are 9, then 11 or more, at 30 to 50
+turns a node. A table over two orbits at once is 735 471² entries. This is the 4×4×4's
+"pairing three edges at a time does not finish" again.
+
+So the centres from 6×6×6 need one of the two routes the order named, which is the owner's
+choice (decisions.md, when made):
+
+- **Centres by bars**, as people solve them: a 1×k strip built on one face, then inserted,
+  the other strips kept by where they are parked, not by a search. Short searches over a
+  few pieces each; the lengths are to be measured.
+- **Staged centres, reduction for the edges only**: the centres by the pure 3-cycles the
+  staged solver has (the long part of its 680 turns on the 6×6×6), then pairing per wing orbit
+  with the 5×5×5's four-wing table and 3-cycles. Less new code, and a smaller gain.
+- A third, from this spike: **the first orbit of each ring by search (16 turns), the others
+  by 3-cycles that are pure on the centres only**, which is the plan's own fallback made the
+  rule. **The owner chose this one** (decisions.md, 2026-11-16); it is built, below.
+
+### The centres from 6×6×6, built (2026-11-16)
+
+`solve/centres.rs`, behind the same `Method::Reduction`, which `Auto` now picks from 6×6×6 too.
+Only the centres are reduced so far: the corners (and middle edges) follow by the corner table
+or two-phase, and the wings by pure 3-cycles, as the staged solver does them.
+
+- **One orbit of each ring by search**, deepest ring first, down the three exact tables of the
+  spike (no search is needed for one orbit: every step is one closer). It is the orbit of its
+  ring whose 3-cycles are longest.
+- **Wing parity in phase 2.** A quarter turn of a block as deep as the ring is odd on the wings
+  of its deepest slice, and no shallower turn is. Phase 2 is the last with such turns, so its
+  table carries that wing orbit's parity and ends with it even. After the last ring every wing
+  orbit is even, and there is no parity stage, whose inner slice turns would undo centres.
+- **The other orbits by 3-cycles pure on the centres only.** Commutators `[x y x⁻¹, z]` of
+  outer blocks and single inner slices (a slice is two block turns) whose halves meet in one
+  centre place: with wide turns the shortest is 8 block turns for the outermost orbit, 10 or
+  12 for the deeper ones (measured on 6, 7 and 8). Conjugated by block turns, cheapest first, until all 4 048 3-cycles of
+  an orbit's places are covered, or the solver does not offer itself. An odd cube's middle
+  rows need its middle slice, which a commutator turns back. Each step takes the cycle that
+  places the most centres, then the shortest.
+- **The frame.** An odd cube is turned so its middle centres are home. An even cube is taken
+  as it is, and after the centres its reference corner is brought home by face turns (a
+  search over the 24 ways a corner lies) so the corner table applies.
+
+**Measured** (release, `cargo test --release --test solvers -- --include-ignored`, HTM, 10
+scrambles for 6 and 7, 3 above), every scramble answered by it:
+
+| | Centres first | Staged | First solve, with tables |
+| --- | --- | --- | --- |
+| 6×6×6 | 449 mean, 484 at most | 683 | 0.6 s |
+| 7×7×7 | 639 mean, 672 at most | 905 | 0.8 s |
+| 8×8×8 | 970 | 1 348 | 1 s |
+| 9×9×9 | 1 234 | 1 707 | 1 s |
+| 10×10×10 | 1 644 | 2 210 | 2 s |
+
+Not measured: the browser (WASM), and the bridge check's 7×7×7 sample, whose answer is now
+this solver's and no longer the 777 moves recorded under "Results". These lengths are with
+the wings still by pure 3-cycles; with the edges paired they are in the next section.
+
+### The edges from 6×6×6, built (2026-11-16)
+
+`solve/edges.rs`, after the centres, still `Method::Reduction`. With it the cubes from 6×6×6
+are reduced in full: centres, edges paired, then the 3×3×3 by two-phase.
+
+- **The centres stay solved.** A face turn keeps them and moves whole edges. A single inner
+  slice carries a strip of centres from each of the four faces round its axis to the next;
+  while it is turned away those faces may turn, as long as each is back where it was before
+  a slice turns again. When the slice is back, so are the centres. That is how people pair
+  edges: slice, replace an edge by face turns, slice back.
+- **One wing orbit at a time**, with the faces and that orbit's own two slices per axis, which
+  leaves every other orbit's pairs alone.
+- **Paired with an anchor.** An odd cube's wing with its edge's middle piece; an even cube's
+  with the first orbit's wing on the same side of the edge, and in the first orbit with the
+  edge's other wing. Where the wing belongs for each way its anchor lies is read off the cube
+  in its 24 positions.
+- **A sequence's effect.** A sequence `M` under the rule, with `W` its face turns alone, is
+  `C = M W⁻¹` then `W`: `C` moves only a few wings of this orbit and `W` changes no pair, so
+  `M` pairs what `C` pairs. A face turn `P` before `M` has the effect `P C P⁻¹` and costs one
+  turn, with nothing to undo after.
+- **The library**, built once per orbit: every sequence up to 9 turns (a face turn one, a
+  slice two; 8 leave 3-cycles missing) by its effect, the shortest for each, effects of up to
+  6 wings; then one face turn before each, and before 3-cycles as many as it takes to have all
+  4 048: 13 110 enumerated effects and 118 834 in all for each orbit of the 6×6×6. A step
+  takes the effect that pairs the most wings for its length. Since every 3-cycle is there and
+  the centres left the orbit even, a step always exists.
+- **The 3×3×3** read by `Skeleton` and solved by two-phase. On an even cube, first the
+  sequence that swaps two edges where they are odd against the corners.
+
+**Measured** (release, `cargo test --release --test solvers -- --include-ignored`, HTM, 10
+scrambles for 6 and 7, 3 above), every scramble answered by it:
+
+| | Reduced | Centres only | Staged | First solve, with tables |
+| --- | --- | --- | --- | --- |
+| 6×6×6 | 309 mean, 323 at most | 449 | 683 | 1 s |
+| 7×7×7 | 517 mean, 527 at most | 639 | 905 | 1 s |
+| 8×8×8 | 775 | 970 | 1 348 | 2 s |
+| 9×9×9 | 1 037 | 1 234 | 1 707 | 2 s |
+| 10×10×10 | 1 390 | 1 644 | 2 210 | 3 s |
+
+Later solves take 0.2 to 0.5 s. Where the turns go on a 6×6×6: about 190 for the centres,
+about 120 for the edges and the 3×3×3.
+
+Tried on the way: a search at every step instead of the library (6 s a solve, 2 scrambles in
+10 out of nodes on the last wings); two face turns before each effect (699 190 effects, 303
+instead of 309); none (321); effects of at most 4 wings (327).
+
+**In the browser pane (WASM)**, a scramble from the Play page, solved and jumped to its end,
+"Solved" each time:
+
+| | First solve, with tables | The next | Lengths (HTM) |
+| --- | --- | --- | --- |
+| 6×6×6 | 2.1 s | 0.4 s | 321, 321 |
+| 7×7×7 | 1.5 s | 0.2 s | 512, 503 |
+| 10×10×10 | 3.4 s | 0.3 s | 1 356, 1 411 |
+
+The WASM build is 1.86 MB (not compressed). Not measured: the solver worker's memory with
+the libraries (a few megabytes an orbit), a real phone, and the bridge check's 7×7×7 sample
+through the server.
+
 ### Order
 
 1. **4×4×4.** Centres in three phases, pairing, both parities, the 3×3×3. Target: about 60
@@ -349,6 +510,9 @@ method that applies, with bounds on length (`solve/mod.rs`, `tests/solvers.rs`),
   could cut them. Not started.
 - **The 6×6×6 and up.** Two wing orbits and more centre orbits each. The 5×5×5's pieces carry
   over: the four-wing table per wing orbit, the pure 3-cycles, the centre sequences found by
-  enumeration. The spike on their centres (Order, step 3) comes first.
+  enumeration. Built by another route ("The centres from 6×6×6, built", "The edges from
+  6×6×6, built"). What is left there: the centres are now the longest part (190 of 309 turns
+  on the 6×6×6, and more of it on bigger cubes), so centres by bars would be the next gain;
+  and the browser is not measured.
 - **Megaminx family.** The same idea (centres, then edges, then a Megaminx) would shorten the
   Gigaminx to Petaminx a lot (m4-plan.md, "Still not done"). It is not part of this plan.

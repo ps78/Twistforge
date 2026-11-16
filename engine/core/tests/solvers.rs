@@ -116,11 +116,9 @@ fn commutators_solve_every_size() {
 
 #[test]
 fn every_big_cube_is_solved_in_stages() {
-    for n in 4..=5 {
+    // By name: `Auto` reduces these, with tables that take long in a debug build.
+    for n in 4..=7 {
         run(n, Method::Staged, 3);
-    }
-    for n in 6..=7 {
-        run(n, Method::Auto, 3);
     }
 }
 
@@ -143,6 +141,29 @@ fn the_five_by_five_is_reduced() {
     assert!(lengths.iter().all(|&l| l <= 200), "{lengths:?}");
     let mean = lengths.iter().sum::<u32>() as f64 / lengths.len() as f64;
     assert!(mean <= 155.0, "mean {mean}");
+}
+
+/// From 6×6×6: the centres ([`twistforge_core::solve::centres`]), the edges paired and the
+/// 3×3×3 ([`twistforge_core::solve::edges`]). Well under staged on every size, every scramble
+/// answered by it, and bounded where the lengths are recorded (docs/m3-plan.md).
+#[test]
+#[ignore]
+fn the_bigger_cubes_are_reduced() {
+    for n in 6..=10 {
+        let count = if n <= 7 { 10 } else { 3 };
+        let reduced = run(n, Method::Reduction, count);
+        let staged = run(n, Method::Staged, count);
+        assert!(
+            reduced.iter().sum::<u32>() * 10 < staged.iter().sum::<u32>() * 7,
+            "{n}: {reduced:?} against {staged:?}"
+        );
+        let mean = reduced.iter().sum::<u32>() as f64 / reduced.len() as f64;
+        match n {
+            6 => assert!(mean <= 330.0, "mean {mean}"),
+            7 => assert!(mean <= 540.0, "mean {mean}"),
+            _ => {}
+        }
+    }
 }
 
 /// The biggest cubes take seconds in a debug build, so they run with `--ignored` (CI runs them
