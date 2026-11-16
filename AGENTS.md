@@ -44,9 +44,10 @@ through the grid state by two-phase with the centres' spins in its search (`solv
 is left of M3 is only shorter answers: the 4×4×4 and the 5×5×5 are reduced
 (`solve/reduce.rs`, `solve/reduce5.rs`, 2026-11-15), and so are the cubes from 6×6×6, centres
 first (`solve/centres.rs`), then the edges paired with the centres kept (`solve/edges.rs`,
-both 2026-11-16). What is left of M4 is the shapes the free turns do not
-reach (a 2×4×6's two kinds of states, a 3×5×7's cap turned by a quarter), the 9×10×10, building any
-cube-shaped cuboid in the app, more bandaged cubes and the even Megaminx sizes
+both 2026-11-16). The same day, the cuboid gaps: a shape its layers have turned whole is turned
+whole first, the 2×4×6's colour group is complete, and the 9×10×10 is solved
+([docs/m4-plan.md](docs/m4-plan.md), "The cuboid gaps"). What is left of M4 is the 2×4×6's dead
+ends (two scrambles in 48), building any cube-shaped cuboid in the app, more bandaged cubes and the even Megaminx sizes
 (Kilominx, Master Kilominx), which need axes other than face axes; see
 [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
 Do not settle one silently. Record the outcome in [docs/decisions.md](docs/decisions.md).

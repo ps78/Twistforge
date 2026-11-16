@@ -24,7 +24,7 @@ shape-shifting cuboids (2 to 10 cubes per side; a layer turns by a quarter unles
 turn an inside face outward, so a 2×2×4 or 4×4×6 changes shape and a longer tower does not, and
 a layer carries along the pieces held only through it) and the
 cube-shaped cuboids with squashed layers (3×3×9, 3×3×9 II, 3×3×5), solved shape first and then
-colours (every size but the 9×10×10 on the scrambles tried; where some turns are never blocked, as on the
+colours (every size on the scrambles tried, but about one 2×4×6 scramble in twenty-five; where some turns are never blocked, as on the
 4×4×6 and the 3×3×9s, by solving the puzzle those turns make), and a bandaged 3×3×3 (one free corner, every other piece fused), solved
 optimally, and the Skewb and Meffert's Skewb Ultimate, solved optimally, and Mirror Blocks (a 3×3×3 off its
 centre, told apart by size, solved by the cuboid solver), and Meffert's Pocket Cube (big cubes

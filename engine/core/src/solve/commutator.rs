@@ -243,6 +243,9 @@ pub struct Library {
     /// before them, in the order they must be solved (relative.rs). Empty where every orbit
     /// with 3-cycles has pure ones.
     order: Vec<usize>,
+    /// Per orbit, whether its 3-cycles never twist a piece though its twist shows: the parity
+    /// stage places it whole, as a rigid orbit ([`Library::is_rigid`]).
+    locked: Vec<bool>,
 }
 
 impl Library {
@@ -722,6 +725,25 @@ impl Library {
                 }
             }
         }
+        // Orbits whose 3-cycles never twist a piece: a piece keeps its twist through every
+        // one of them, so the stage that cycles pieces home cannot turn them, and the parity
+        // stage must, as it does a rigid orbit's. A 9×10×10's shape-keeping turns (quarter
+        // turns of its square sides, half turns of the rest) flip the four middle edges along
+        // its odd side only together, by a quarter turn of the middle slice. Only where the
+        // parity stage can place them: otherwise they are left to the 3-cycles as before.
+        let locked: Vec<bool> = orbits
+            .iter()
+            .enumerate()
+            .map(|(o, lib)| {
+                let n = puzzle.orbits[o].pieces.len();
+                lib.k > 1
+                    && !lib.nodes.is_empty()
+                    && lib.pairs.is_empty()
+                    && lib.nodes.iter().all(|node| node.cycle.twist == [0; 3])
+                    && !twist_follows_place(&effects, o, n, lib.k)
+                    && arrangements[o] + (n - 1) as f64 * f64::from(lib.k).ln() <= limit
+            })
+            .collect();
         Ok(Self {
             moves: effects,
             inverse: inverse_of,
@@ -730,6 +752,7 @@ impl Library {
             lone,
             arrangements,
             order,
+            locked,
         })
     }
 
@@ -749,9 +772,10 @@ impl Library {
         &self.moves[index].turn
     }
 
-    /// Whether the orbit has no pure 3-cycle at all.
+    /// Whether the parity stage puts the orbit home whole: it has no pure 3-cycle at all, or
+    /// none that twists a piece where its twist shows.
     pub fn is_rigid(&self, orbit: usize) -> bool {
-        self.orbits[orbit].nodes.is_empty()
+        self.orbits[orbit].nodes.is_empty() || self.locked[orbit]
     }
 
     /// How many pure 3-cycles (counting twist variants) were found per orbit.
@@ -1264,6 +1288,38 @@ impl Library {
             self.apply_node(puzzle, state, o, y, out);
         }
     }
+}
+
+/// Whether every move's twists on `orbit` follow from where its pieces go: some twist per
+/// position, `f`, with each move taking the piece at `i` to `j` twisted by `f(j) − f(i)`. Then a
+/// piece's twist is fixed by its place (a big cube's wings can never flip in place), and a piece
+/// put home is turned home. Found by spreading `f` from one position along every move.
+fn twist_follows_place(effects: &[TurnMove], orbit: usize, n: usize, k: u8) -> bool {
+    let mut f: Vec<Option<u8>> = vec![None; n];
+    for start in 0..n {
+        if f[start].is_some() {
+            continue;
+        }
+        f[start] = Some(0);
+        let mut queue = VecDeque::from([start]);
+        while let Some(i) = queue.pop_front() {
+            let here = f[i].unwrap_or(0);
+            for effect in effects {
+                let t = &effect.orbits[orbit];
+                let j = t.targets[i] as usize;
+                let there = (here + t.twists[i]) % k;
+                match f[j] {
+                    None => {
+                        f[j] = Some(there);
+                        queue.push_back(j);
+                    }
+                    Some(known) if known != there => return false,
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+    true
 }
 
 /// How each whole-puzzle rotation moves the positions of `orbit`, in the form of

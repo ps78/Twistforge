@@ -19,6 +19,10 @@
 //!   where none does, a commutator or conjugate of two moves; where neither does, a short
 //!   best-first search. The estimate does not see every dead end, so a failed descent is tried
 //!   again with random improving moves, up to [`DESCENTS`] times and [`MAX_WALK_NODES`] shapes.
+//!   Either way, a shape whose layers have carried the whole puzzle round, which looks solved
+//!   in that orientation too, may come home only once it is turned whole first: both try that
+//!   where the shape as it is does not come home (`ShapeSolver::free_way`,
+//!   `ShapeSolver::walk_in_turned`).
 //! - **Phase 2, the colours** ([`ShapeSolver::solve_colours`]). Every turn sequence that leaves
 //!   the home shape and comes back (a *loop*) moves the home stickers by a fixed permutation,
 //!   whatever the colours, and the loops form a group G\*. The shape-keeping turns (half turns,
@@ -49,6 +53,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::f64::consts::TAU;
 use std::ops::ControlFlow;
 use std::sync::OnceLock;
 
@@ -59,7 +64,7 @@ use crate::definition::{
     AxisDefinition, BareFaces, FaceDefinition, PuzzleDefinition, ScrambleBlocks,
 };
 use crate::enumerate::Progress;
-use crate::geometry::Plane;
+use crate::geometry::{Plane, Rotation, Vec3};
 use crate::group::{Perm, StabiliserChain};
 use crate::jam::{Jamming, NO_POSE, PoseState};
 use crate::notation::Turn;
@@ -107,9 +112,25 @@ const RIDER_SEARCH_DEPTH: usize = 2;
 /// proportionally fewer, since each costs more.
 const RIDER_SEARCH_TURNS: u64 = 300_000;
 
-/// Scrambles brought home when the solver is built, for the loops they make
+/// The most scrambles brought home when the solver is built, for the loops they make
 /// ([`ShapeSolver::scramble_loops`]).
-const SCRAMBLE_LOOPS: u64 = 4;
+const MAX_SCRAMBLE_LOOPS: u64 = 40;
+
+/// Once this many scrambles in a row came home and added nothing to the group, no more are
+/// tried, on a puzzle whose phase 1 is the search. A 2×4×6's group lacked half of what one
+/// scramble in five needs, and of the first forty scrambles here only the eighteenth brings the
+/// loop that closes it; the seeds are fixed, and the tests check the group's order.
+const SCRAMBLES_SETTLED: usize = 24;
+
+/// The same where phase 1 is the free turns: they bring home piece for piece everything they
+/// carry rigidly, so the scrambles' loops add only what rides on it, and four have always been
+/// enough (the sweep's scrambles all solve). More only cost time: a 3×3×9 II took 10.7 s to
+/// build with twenty-four, 4.6 s with four.
+const SCRAMBLES_SETTLED_FREE: usize = 4;
+
+/// Descents phase 1 may take to bring a scramble home for its loop: fewer than a solve's, since
+/// a scramble that needs more is passed over.
+const SCRAMBLE_DESCENTS: usize = 2;
 
 /// Scrambles the free turns must bring home when the solver is built, to be trusted with phase 1.
 const FREE_PROBES: u64 = 3;
@@ -135,6 +156,10 @@ const CONFIRMATIONS: u32 = 32;
 
 /// A way found by phase 1: its turns, and the poses it reaches.
 type Way = (Vec<Turn>, Vec<u8>);
+
+/// What [`ShapeSolver::solve_colours`] answers for a colouring the loops found do not reach.
+const BEYOND: &str =
+    "the colours are beyond the loops found at home: this puzzle needs a longer search for them";
 
 /// No sticker: a place no sticker has at home.
 const NONE: u32 = u32::MAX;
@@ -588,12 +613,16 @@ impl ShapeSolver {
         Ok(())
     }
 
-    /// Loops from scrambles: [`SCRAMBLE_LOOPS`] scrambles, each brought home by phase 1, the
-    /// scramble and the way back making a loop, kept where it adds to the group. The scrambler
-    /// pulls pieces apart wherever a short run of turns can (`jam::scramble`), and the colourings
-    /// its scrambles reach are what phase 2 is asked to solve; the edges round home and short
-    /// random walks find some of the loops they need only by luck. A 3×3×5's group came out an
-    /// eighth of what its scrambles reach: a quarter of them could not be solved.
+    /// Loops from scrambles: scrambles brought home by phase 1, the scramble and the way back
+    /// making a loop, kept where it adds to the group, until [`SCRAMBLES_SETTLED`] in a row that
+    /// came home add nothing, or [`MAX_SCRAMBLE_LOOPS`] were tried. The scrambler pulls pieces
+    /// apart wherever a short run of turns can (`jam::scramble`), and the colourings its
+    /// scrambles reach are what phase 2 is asked to solve; the edges round home and short random
+    /// walks find some of the loops they need only by luck. A 3×3×5's group came out an eighth
+    /// of what its scrambles reach: a quarter of them could not be solved. A fixed four was not
+    /// enough either: a 2×4×6's group came out half of what one scramble in five needs. A
+    /// scramble phase 1 does not bring home within [`SCRAMBLE_DESCENTS`] is passed over and does
+    /// not count: here it would only cost time.
     fn scramble_loops(
         &mut self,
         puzzle: &CompiledPuzzle,
@@ -603,7 +632,16 @@ impl ShapeSolver {
     ) -> Result<(), SolveError> {
         let degree = puzzle.stickers.len();
         let base = base(puzzle);
-        for seed in 0..SCRAMBLE_LOOPS {
+        let mut settled = 0;
+        let enough = if self.free.is_some() {
+            SCRAMBLES_SETTLED_FREE
+        } else {
+            SCRAMBLES_SETTLED
+        };
+        for seed in 0..MAX_SCRAMBLE_LOOPS {
+            if settled >= enough {
+                break;
+            }
             let scramble =
                 crate::jam::scramble(puzzle, 0x006c_6f6f_7073 + seed, puzzle.scramble_length);
             // A scramble starts from solved, which is the grid state but on a puzzle solved off
@@ -612,7 +650,8 @@ impl ShapeSolver {
             if crate::jam::apply_moves(puzzle, &mut walked, &scramble).is_err() {
                 continue;
             }
-            let way = self.restore_with(puzzle, &walked, DESCENTS, true, true, on_progress);
+            let way =
+                self.restore_with(puzzle, &walked, SCRAMBLE_DESCENTS, false, true, on_progress);
             let (back, home) = match way {
                 Ok(way) => way,
                 Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
@@ -622,8 +661,10 @@ impl ShapeSolver {
                 continue;
             };
             if chain.contains(&perm) {
+                settled += 1;
                 continue;
             }
+            settled = 0;
             let mut turns: Vec<Turn> = scramble.iter().map(|m| m.turn(puzzle)).collect();
             turns.extend(back);
             self.loops.push(Loop {
@@ -1113,12 +1154,7 @@ impl ShapeSolver {
         let near = self
             .near
             .contains_key(&self.model.shape(&state.poses, &mut codes));
-        let freed = match &self.free {
-            Some(free) => {
-                free.restore(puzzle, &self.model, state, self.home_visible, on_progress)?
-            }
-            None => None,
-        };
+        let freed = self.free_way(puzzle, state, on_progress)?;
         let mut ways: Vec<(Vec<Turn>, PoseState)> = freed.into_iter().collect();
         if near || ways.is_empty() {
             match self.restore_with(puzzle, state, DESCENTS, true, false, on_progress) {
@@ -1143,6 +1179,45 @@ impl ShapeSolver {
         best.ok_or_else(|| {
             failure.unwrap_or_else(|| SolveError::Failed("no way home was tried".into()))
         })
+    }
+
+    /// Phase 1 by the free turns ([`FreeGroup::restore`]), or `None` where they do not reach the
+    /// shape. Turns that are not free can add up to a turn of the whole puzzle the free turns
+    /// cannot make: a 3×5×7 whose layers have carried everything a quarter round its long axis
+    /// stands 5 wide and 3 high, and every piece lies where no cluster of F ever does. Such a
+    /// shape looks solved once it comes home in that orientation, so where the free turns
+    /// cannot read the shape as it is, it is turned whole first (never blocked), each of the
+    /// rotations [`whole_turns`] makes, and read again.
+    fn free_way(
+        &self,
+        puzzle: &CompiledPuzzle,
+        state: &PoseState,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Option<(Vec<Turn>, PoseState)>, SolveError> {
+        let Some(free) = &self.free else {
+            return Ok(None);
+        };
+        if let Some(way) =
+            free.restore(puzzle, &self.model, state, self.home_visible, on_progress)?
+        {
+            return Ok(Some(way));
+        }
+        for whole in whole_turns(puzzle) {
+            let mut turned = state.clone();
+            if whole.iter().any(|t| turned.turn(puzzle, t).is_err())
+                || free.strays(&self.model, &turned.poses) > 0
+            {
+                continue;
+            }
+            if let Some((rest, reached)) =
+                free.restore(puzzle, &self.model, &turned, self.home_visible, on_progress)?
+            {
+                let mut turns = whole;
+                turns.extend(rest);
+                return Ok(Some((turns, reached)));
+            }
+        }
+        Ok(None)
     }
 
     /// Phase 1: turns that bring `state` to the home shape, and the state they reach.
@@ -1173,15 +1248,14 @@ impl ShapeSolver {
         let mut now = state.poses.clone();
         if !self.near.contains_key(&self.model.shape(&now, &mut codes)) {
             // The free turns first: where they reach the shape they bring it straight home.
-            let freed = match &self.free {
-                Some(free) if freely => {
-                    free.restore(puzzle, &self.model, state, self.home_visible, on_progress)?
-                }
-                _ => None,
+            let freed = if freely {
+                self.free_way(puzzle, state, on_progress)?
+            } else {
+                None
             };
             let (path, reached) = match freed {
                 Some((path, reached)) => (path, reached.poses),
-                None => self.walk_in(puzzle, jam, &now, descents, escape, on_progress)?,
+                None => self.walk_in_turned(puzzle, jam, state, descents, escape, on_progress)?,
             };
             turns.extend(path);
             now = reached;
@@ -1285,6 +1359,55 @@ impl ShapeSolver {
         Err(SolveError::Unavailable(format!(
             "the shape is too far from home: {descents} descents found no way back"
         )))
+    }
+
+    /// [`Self::walk_in`] from the shape as it is or turned whole first. Turns that are not free
+    /// add up to turns of the whole puzzle: a 2×4×6 has two kinds of states, its thin side along
+    /// one axis or another, the one kind the other turned a quarter round its long axis, and a
+    /// descent towards home as it was held may find no way from the other kind. It looks solved
+    /// in either orientation, so where the descent from the shape as it is fails, it starts
+    /// again from the shape turned whole: one orientation per value of the estimate (the
+    /// rotations that keep the outline look alike to it), the lowest first.
+    fn walk_in_turned(
+        &self,
+        puzzle: &CompiledPuzzle,
+        jam: &Jamming,
+        state: &PoseState,
+        descents: usize,
+        escape: bool,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Way, SolveError> {
+        let first = match self.walk_in(puzzle, jam, &state.poses, descents, escape, on_progress) {
+            Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
+            Err(e) => e,
+            found => return found,
+        };
+        let mut turned: Vec<(usize, Vec<Turn>, Vec<u8>)> = Vec::new();
+        let mut estimates = HashSet::from([self.estimate(&state.poses)]);
+        for whole in whole_turns(puzzle) {
+            let mut s = state.clone();
+            if whole.iter().all(|t| s.turn(puzzle, t).is_ok())
+                && estimates.insert(self.estimate(&s.poses))
+            {
+                turned.push((self.estimate(&s.poses), whole, s.poses));
+            }
+        }
+        turned.sort_by_key(|(estimate, whole, _)| (*estimate, whole.len()));
+        // A quarter of the descents each: a shape that comes home turned whole mostly does so
+        // at once, and one that does not would otherwise cost each orientation a full search.
+        let descents = descents.div_ceil(4);
+        for (_, whole, poses) in turned {
+            match self.walk_in(puzzle, jam, &poses, descents, escape, on_progress) {
+                Ok((path, reached)) => {
+                    let mut turns = whole;
+                    turns.extend(path);
+                    return Ok((turns, reached));
+                }
+                Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
+                Err(_) => {}
+            }
+        }
+        Err(first)
     }
 
     /// How many shapes phase 1 may look at on this puzzle: [`MAX_WALK_NODES`], scaled down for
@@ -1488,11 +1611,7 @@ impl ShapeSolver {
             .perm_of(puzzle, &state.poses)
             .ok_or_else(|| SolveError::Failed("the state is not of the home shape".into()))?;
         if !self.chain.contains(&perm) {
-            return Err(SolveError::Unavailable(
-                "the colours are beyond the loops found at home: this puzzle needs a longer \
-                 search for them"
-                    .into(),
-            ));
+            return Err(SolveError::Unavailable(BEYOND.into()));
         }
         // Each way of solving the colours is checked here before it is taken: made with the
         // full rules from `state`, it must end looking solved. A way that does not is passed
@@ -1629,6 +1748,35 @@ impl ShapeSolver {
             "no loops beyond the shape-keeping turns".into(),
         ))
     }
+}
+
+/// The rotations of the whole puzzle other than none, each as the fewest turns of the whole
+/// that make it, found breadth-first over its axes' steps: the 23 of a cuboid. A rotation is
+/// told by where it takes a point off every symmetry axis.
+fn whole_turns(puzzle: &CompiledPuzzle) -> Vec<Vec<Turn>> {
+    let whole = |axis: usize| Turn {
+        axis,
+        layers: 0..=puzzle.axes[axis].layer_count() - 1,
+        amount: 1,
+    };
+    // A rotation is told by the image of one point off every axis of symmetry.
+    let key = |v: Vec3| quantise([v.x, v.y, v.z]);
+    let start = Vec3::new(0.3, 0.5, 0.7);
+    let mut seen: HashSet<[i64; 3]> = HashSet::from([key(start)]);
+    let mut queue: VecDeque<(Vec3, Vec<Turn>)> = VecDeque::from([(start, Vec::new())]);
+    let mut out = Vec::new();
+    while let Some((image, turns)) = queue.pop_front() {
+        for (axis, a) in puzzle.axes.iter().enumerate() {
+            let next = Rotation::about(a.direction, TAU / f64::from(a.order)).apply(image);
+            if seen.insert(key(next)) {
+                let mut path = turns.clone();
+                path.push(whole(axis));
+                out.push(path.clone());
+                queue.push_back((next, path));
+            }
+        }
+    }
+    out
 }
 
 /// Per placement, the fewest moves that bring a piece lying there to a placement some piece has
