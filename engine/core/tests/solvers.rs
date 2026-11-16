@@ -159,8 +159,8 @@ fn the_bigger_cubes_are_reduced() {
         );
         let mean = reduced.iter().sum::<u32>() as f64 / reduced.len() as f64;
         match n {
-            6 => assert!(mean <= 330.0, "mean {mean}"),
-            7 => assert!(mean <= 540.0, "mean {mean}"),
+            6 => assert!(mean <= 300.0, "mean {mean}"),
+            7 => assert!(mean <= 465.0, "mean {mean}"),
             _ => {}
         }
     }

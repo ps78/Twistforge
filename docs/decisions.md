@@ -1572,3 +1572,28 @@ built".
   (6×6×6) to 3 s (10×10×10) native, later ones 0.2 to 0.5 s. In the browser pane (WASM): 2.1 s
   then 0.4 s on the 6×6×6, 1.5 s then 0.2 s on the 7×7×7, 3.4 s then 0.3 s on the 10×10×10,
   each played to "Solved". Not measured: the worker's memory, a real phone.
+
+## 2026-11-16 — Centres several at a time: commutators whose halves meet in more than one place
+
+On the owner's "continue" after the reduction from 6×6×6 was committed, where the centres had
+become the longest part. m3-plan.md, "Centres several at a time".
+
+- **A commutator `[x y x⁻¹, z]` whose halves meet in up to four centre places is kept whole**
+  (`solve/centres.rs`, `Combined`): a 3-cycle at each place, in one orbit or several, for the
+  length of one. With wide turns that is a bar of centres moved at once, which is what
+  "centres by bars" was after, without a method of its own.
+- **One loop over every orbit instead of orbit after orbit**: each step takes, of every
+  3-cycle and every combined commutator, the one that puts the most centres on their faces
+  for its length, a centre taken off its face counting against it. The 3-cycles are all
+  there, so a step always exists.
+- **A commutator of two middle slices of an odd cube is left out.** They do not commute on
+  the middle centres, which such a commutator leaves turned: the frame every later stage
+  reads. Found when the 7×7×7 fell back to commutators; the centres' test now checks the
+  middle centres too.
+- **Up to four places by measurement** (mean HTM, 6 to 10): four, 285, 445, 637, 877, 1 134;
+  eight, 281, 435, 619, 821, 1 126 at up to twice the time; sixteen, 277, 435, 622, 847,
+  1 109 at 17 s for the 10×10×10's first solve.
+- **Measured** (release, HTM, 10 scrambles for 6 and 7, 3 above), against 3-cycles only: 285
+  against 309 on the 6×6×6, 445 against 517, 637 against 775, 877 against 1 037, 1 134
+  against 1 390 on the 10×10×10. First solves 2 to 4 s native with the tables. Not measured
+  again: the browser (WASM).

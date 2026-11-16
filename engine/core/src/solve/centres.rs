@@ -32,13 +32,20 @@
 //! (a shortest-path search, two turns a conjugation). Commutators and their conjugates are
 //! even on every orbit, so the wing parities stay.
 //!
+//! **Several at once.** Where the halves of such a commutator meet in several centre places,
+//! it is a 3-cycle at each, in one orbit or several, for the length of one: a wide turn
+//! carries a bar of centres. These are kept too, as they are. After the searches, each step
+//! takes, of every 3-cycle and every such commutator, the one that puts the most centres on
+//! their faces for its length, a centre taken off its face counting against it. A commutator
+//! of two middle slices of an odd cube is left out: it would leave the middle centres turned.
+//!
 //! The cube must come with its colours' home faces meaning something: an odd cube turned so
 //! its middle centres are home (the searches never move them, and a 3-cycle that turns the
 //! middle slice turns it back); an even cube as it is, with the
 //! corners brought to that frame afterwards by face turns (`solve/mod.rs`).
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
 
 use crate::compile::CompiledPuzzle;
 use crate::notation::Turn;
@@ -57,6 +64,8 @@ const KEYS: usize = PLACES * PLACES * PLACES;
 const NO_CYCLE: u16 = u16::MAX;
 /// What conjugating a cycle by one block turn adds to its length.
 const CONJUGATION: u16 = 2;
+/// The most centre places the halves of a combined commutator may meet in.
+const SHARED: u32 = 4;
 /// The phases of a searched orbit.
 const PHASES: usize = 3;
 /// The axis whose colours phase 1 sorts.
@@ -66,6 +75,9 @@ const X: usize = 0;
 
 /// Where each place's content goes.
 type Perm = [u8; PLACES];
+
+/// Every centre a commutator moves: its orbit, where it is, where it goes.
+type Moves = Vec<(u8, u8, u8)>;
 
 /// The permutation that moves nothing.
 fn identity() -> Perm {
@@ -204,6 +216,30 @@ pub struct Centres {
     orbits: Vec<Orbit>,
     /// The searched orbits, deepest ring first.
     searched: Vec<Searched>,
+    /// The generators' block turns: what the combined commutators are written in.
+    words: Vec<Vec<usize>>,
+    /// The commutators whose halves meet in several centre places.
+    combined: Vec<Combined>,
+}
+
+/// A commutator `[x y x⁻¹, z]` whose halves meet in several centre places: a 3-cycle at each,
+/// in one orbit or several, for the length of one.
+struct Combined {
+    /// Every centre it moves.
+    moves: Moves,
+    /// Its length in block turns.
+    cost: u16,
+    /// The generators `x`, `y` and `z`.
+    generators: [u16; 3],
+}
+
+/// What a step may make.
+#[derive(Clone, Copy)]
+enum Choice {
+    /// A 3-cycle of one orbit, by its key.
+    Cycle(usize, usize),
+    /// A combined commutator, by its index.
+    Combined(usize),
 }
 
 /// The inverse of a block turn or generator: both lists hold the three amounts in a row.
@@ -319,8 +355,10 @@ impl Centres {
             turns,
             orbits,
             searched: Vec::new(),
+            words: Vec::new(),
+            combined: Vec::new(),
         };
-        solver.find_cycles(depths, &index)?;
+        solver.find_cycles(depths, half, &index)?;
         solver.build_tables(puzzle, half, &effects)?;
         Ok(solver)
     }
@@ -330,6 +368,7 @@ impl Centres {
     fn find_cycles(
         &mut self,
         depths: usize,
+        half: usize,
         index: &impl Fn(usize, usize, usize, usize) -> usize,
     ) -> Result<(), String> {
         let count = self.orbits.len();
@@ -369,8 +408,15 @@ impl Centres {
             }
         }
         let length = |g: usize| generators[g].turns.len() as u16;
+        // Whether a generator turns an odd cube's middle slice, and with it the middle
+        // centres: its first block turn is then deeper than half the cube.
+        let middle: Vec<bool> = generators
+            .iter()
+            .map(|g| self.turns[g.turns[0]].depth > half)
+            .collect();
 
         // Seeds. Two halves that meet in one place make a 3-cycle there and nothing else.
+        let mut combined: HashMap<Moves, (u16, [u16; 3])> = HashMap::new();
         for x in 0..generators.len() {
             for y in 0..generators.len() {
                 if generators[x].axis == generators[y].axis {
@@ -387,10 +433,15 @@ impl Centres {
                 let prints: Vec<u32> = half.iter().map(footprint).collect();
                 for z in 0..generators.len() {
                     let gz = &generators[z];
+                    if middle[y] && middle[z] {
+                        // Two middle slices do not commute on the middle centres: such a
+                        // commutator would leave them turned.
+                        continue;
+                    }
                     let shared: u32 = (0..count)
                         .map(|c| (prints[c] & gz.footprints[c]).count_ones())
                         .sum();
-                    if shared != 1 {
+                    if shared == 0 || shared > SHARED {
                         continue;
                     }
                     let gzi = &generators[inverse_index(z)];
@@ -400,6 +451,22 @@ impl Centres {
                             then(&then(&then(h, &gz.perms[c]), &undo(h)), &gzi.perms[c])
                         })
                         .collect();
+                    if shared > 1 {
+                        // Several 3-cycles at once: kept whole, the shortest for each effect.
+                        let moves: Moves = (0..count)
+                            .flat_map(|c| {
+                                let e = effect[c];
+                                (0..PLACES)
+                                    .filter(move |&p| e[p] as usize != p)
+                                    .map(move |p| (c as u8, p as u8, e[p]))
+                            })
+                            .collect();
+                        let cost = 2 * (2 * length(x) + length(y)) + 2 * length(z);
+                        if combined.get(&moves).is_none_or(|&(l, _)| cost < l) {
+                            combined.insert(moves, (cost, [x as u16, y as u16, z as u16]));
+                        }
+                        continue;
+                    }
                     let moved: Vec<usize> =
                         (0..count).filter(|&c| effect[c] != identity()).collect();
                     let [c] = moved[..] else { continue };
@@ -431,6 +498,19 @@ impl Centres {
                 }
             }
         }
+
+        // In a fixed order, so the same cube always gets the same answers.
+        let mut combined: Vec<Combined> = combined
+            .into_iter()
+            .map(|(moves, (cost, generators))| Combined {
+                moves,
+                cost,
+                generators,
+            })
+            .collect();
+        combined.sort_by(|a, b| (a.cost, &a.moves).cmp(&(b.cost, &b.moves)));
+        self.combined = combined;
+        self.words = generators.iter().map(|g| g.turns.clone()).collect();
 
         // Conjugates: `g⁻¹ S g` cycles the places `g` takes the cycle of `S` to.
         for c in 0..count {
@@ -665,27 +745,42 @@ impl Centres {
         Ok(())
     }
 
-    /// Solves one orbit by 3-cycles: at each step the cycle that places the most pieces, then
-    /// the shortest.
-    fn cycle(
+    /// One step of the centres left after the searches: of every orbit's 3-cycles and every
+    /// combined commutator, the one that puts the most centres on their faces for its length
+    /// (a centre taken off its face counts against it). `false` once every centre is home.
+    fn step(
         &self,
         puzzle: &CompiledPuzzle,
         state: &mut State,
-        c: usize,
         out: &mut Vec<Turn>,
-    ) -> Result<(), SolveError> {
-        let orbit = &self.orbits[c];
-        loop {
-            let pieces = &state.orbits[orbit.orbit].pieces;
-            let colour: [u8; PLACES] = std::array::from_fn(|p| orbit.face[pieces[p] as usize]);
-            let wrong = |p: usize| colour[p] != orbit.face[p];
-            if !(0..PLACES).any(wrong) {
-                return Ok(());
+    ) -> Result<bool, SolveError> {
+        let colours: Vec<[u8; PLACES]> = self
+            .orbits
+            .iter()
+            .map(|orbit| {
+                let pieces = &state.orbits[orbit.orbit].pieces;
+                std::array::from_fn(|p| orbit.face[pieces[p] as usize])
+            })
+            .collect();
+        let wrong = |c: usize, p: usize| colours[c][p] != self.orbits[c].face[p];
+        if !(0..self.orbits.len()).any(|c| (0..PLACES).any(|p| wrong(c, p))) {
+            return Ok(false);
+        }
+        // The best so far: centres gained, length, which.
+        let mut best: Option<(i32, i32, Choice)> = None;
+        let mut offer = |gain: i32, cost: u16, choice: Choice| {
+            let cost = i32::from(cost);
+            let better = best
+                .is_none_or(|(g, l, _)| gain * l > g * cost || (gain * l == g * cost && gain > g));
+            if gain > 0 && better {
+                best = Some((gain, cost, choice));
             }
-            // a → b → c → a: the content of a goes to b, of b to c, of c to a.
-            let mut best: Option<(i32, u16, usize)> = None;
-            for a in (0..PLACES).filter(|&a| wrong(a)) {
-                for b in (0..PLACES).filter(|&b| b != a && wrong(b)) {
+        };
+        for (c, orbit) in self.orbits.iter().enumerate() {
+            let colour = &colours[c];
+            // a → b → d → a: the content of a goes to b, of b to d, of d to a.
+            for a in (0..PLACES).filter(|&a| wrong(c, a)) {
+                for b in (0..PLACES).filter(|&b| b != a && wrong(c, b)) {
                     if orbit.face[b] != colour[a] {
                         continue;
                     }
@@ -693,29 +788,48 @@ impl Centres {
                         let gain = 1
                             + i32::from(orbit.face[d] == colour[b])
                             + i32::from(orbit.face[a] == colour[d])
-                            - i32::from(!wrong(d));
+                            - i32::from(!wrong(c, d));
                         let k = key(a, b, d);
-                        let cost = orbit.cost[k];
-                        if gain <= 0 || cost == NO_CYCLE {
-                            continue;
-                        }
-                        if best.is_none_or(|(g, l, _)| gain > g || (gain == g && cost < l)) {
-                            best = Some((gain, cost, k));
+                        if orbit.cost[k] != NO_CYCLE {
+                            offer(gain, orbit.cost[k], Choice::Cycle(c, k));
                         }
                     }
                 }
             }
-            let Some((_, _, k)) = best else {
-                return Err(SolveError::Failed(
-                    "no 3-cycle places a centre that is out of place".into(),
-                ));
-            };
-            let mut turns = Vec::new();
-            self.sequence(c, k, &mut turns);
-            for t in turns {
-                self.make(puzzle, state, t, out);
+        }
+        for (i, combined) in self.combined.iter().enumerate() {
+            let gain: i32 = combined
+                .moves
+                .iter()
+                .map(|&(c, from, to)| {
+                    let (c, from, to) = (c as usize, from as usize, to as usize);
+                    let colour = colours[c][from];
+                    i32::from(self.orbits[c].face[to] == colour)
+                        - i32::from(self.orbits[c].face[from] == colour)
+                })
+                .sum();
+            offer(gain, combined.cost, Choice::Combined(i));
+        }
+        let Some((_, _, choice)) = best else {
+            return Err(SolveError::Failed(
+                "nothing places a centre that is out of place".into(),
+            ));
+        };
+        let mut turns = Vec::new();
+        match choice {
+            Choice::Cycle(c, k) => self.sequence(c, k, &mut turns),
+            Choice::Combined(i) => {
+                let [x, y, z] = self.combined[i].generators.map(usize::from);
+                let (xi, yi, zi) = (inverse_index(x), inverse_index(y), inverse_index(z));
+                for g in [x, y, xi, z, x, yi, xi, zi] {
+                    turns.extend(&self.words[g]);
+                }
             }
         }
+        for t in turns {
+            self.make(puzzle, state, t, out);
+        }
+        Ok(true)
     }
 
     /// Solves every centre orbit of `state` by look (each face's centres one colour, the home
@@ -730,9 +844,7 @@ impl Centres {
         for searched in &self.searched {
             self.search(puzzle, state, searched, &mut out)?;
         }
-        for c in 0..self.orbits.len() {
-            self.cycle(puzzle, state, c, &mut out)?;
-        }
+        while self.step(puzzle, state, &mut out)? {}
         Ok(out)
     }
 
@@ -805,6 +917,12 @@ mod tests {
                 let before = s.clone();
                 let turns = solver.solve(&p, &mut s).unwrap();
                 assert!(solver.done(&p, &s), "{n}");
+                // An odd cube's middle centres are where they were.
+                for (o, orbit) in p.orbits.iter().enumerate() {
+                    if orbit.pieces.len() == 6 {
+                        assert_eq!(s.orbits[o].pieces, before.orbits[o].pieces, "{n}");
+                    }
+                }
                 let mut again = before;
                 super::super::moves::apply_turns(&p, &mut again, &turns);
                 assert_eq!(again, s, "{n}: the turns returned are the turns made");

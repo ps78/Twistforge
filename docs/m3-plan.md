@@ -467,9 +467,40 @@ instead of 309); none (321); effects of at most 4 wings (327).
 | 7×7×7 | 1.5 s | 0.2 s | 512, 503 |
 | 10×10×10 | 3.4 s | 0.3 s | 1 356, 1 411 |
 
-The WASM build is 1.86 MB (not compressed). Not measured: the solver worker's memory with
+These browser figures are from before "Centres several at a time", below, and were not
+taken again. The WASM build is 1.86 MB (not compressed). Not measured: the solver worker's memory with
 the libraries (a few megabytes an orbit), a real phone, and the bridge check's 7×7×7 sample
 through the server.
+
+### Centres several at a time (2026-11-16)
+
+With the edges paired, the centres were the longest part: about 190 of 309 turns on the
+6×6×6, and more of it on bigger cubes. Two changes in `solve/centres.rs`:
+
+- **Combined commutators.** The same `[x y x⁻¹, z]`, kept where its halves meet in two to
+  four centre places instead of one: a 3-cycle at each, in one orbit or several, for the
+  length of one. A wide turn carries a bar of centres, so this is where "centres by bars"
+  comes in, as more entries in the same library.
+- **One loop over all orbits.** After the searches, each step takes, of every orbit's
+  3-cycles and every combined commutator, the one that puts the most centres on their faces
+  for its length; a centre taken off its face counts against it.
+
+A commutator of two middle slices of an odd cube is left out: it leaves the middle centres
+turned (the 7×7×7 fell back to commutators until it was).
+
+**Measured** (release, HTM, 10 scrambles for 6 and 7, 3 above), every scramble by reduction:
+
+| | Now | 3-cycles only | Staged | First solve, with tables |
+| --- | --- | --- | --- | --- |
+| 6×6×6 | 285 mean, 306 at most | 309 | 683 | 2 s |
+| 7×7×7 | 445 mean, 470 at most | 517 | 905 | 2 s |
+| 8×8×8 | 637 | 775 | 1 348 | 3 s |
+| 9×9×9 | 877 | 1 037 | 1 707 | 3 s |
+| 10×10×10 | 1 134 | 1 390 | 2 210 | 4 s |
+
+Halves meeting in up to eight places give 281, 435, 619, 821, 1 126 at up to twice the
+time, and up to sixteen 277, 435, 622, 847, 1 109 at 17 s for the 10×10×10's first solve:
+four is kept. Not measured again: the browser (WASM).
 
 ### Order
 
@@ -511,8 +542,7 @@ method that applies, with bounds on length (`solve/mod.rs`, `tests/solvers.rs`),
 - **The 6×6×6 and up.** Two wing orbits and more centre orbits each. The 5×5×5's pieces carry
   over: the four-wing table per wing orbit, the pure 3-cycles, the centre sequences found by
   enumeration. Built by another route ("The centres from 6×6×6, built", "The edges from
-  6×6×6, built"). What is left there: the centres are now the longest part (190 of 309 turns
-  on the 6×6×6, and more of it on bigger cubes), so centres by bars would be the next gain;
-  and the browser is not measured.
+  6×6×6, built", "Centres several at a time"). What is left there: conjugates of the
+  combined commutators (a setup turn before a bar), which the library does not hold yet.
 - **Megaminx family.** The same idea (centres, then edges, then a Megaminx) would shorten the
   Gigaminx to Petaminx a lot (m4-plan.md, "Still not done"). It is not part of this plan.
