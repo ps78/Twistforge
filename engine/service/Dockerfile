@@ -17,10 +17,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
  && cp target/release/twistforge-service /usr/local/bin/
 
 FROM debian:trixie-slim
-RUN useradd --system --uid 10001 solver
+RUN useradd --system --uid 10001 solver  && mkdir -p /var/lib/twistforge/tables  && chown solver /var/lib/twistforge/tables
 COPY --from=build /usr/local/bin/twistforge-service /usr/local/bin/
 USER solver
-ENV TWISTFORGE_SOLVER_ADDR=0.0.0.0:8080 RUST_LOG=info
+# The optimal 3×3×3 tables (3.4 GB strong, 180 MB standard): built here at the first start and
+# kept, given a volume.
+ENV TWISTFORGE_SOLVER_ADDR=0.0.0.0:8080 RUST_LOG=info TWISTFORGE_TABLES=/var/lib/twistforge/tables
+VOLUME /var/lib/twistforge/tables
 # Not published: only the host reaches this port, over the internal Docker network.
 EXPOSE 8080
 ENTRYPOINT ["twistforge-service"]

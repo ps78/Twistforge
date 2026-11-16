@@ -40,6 +40,7 @@ pub mod coord;
 pub mod edges;
 pub mod free;
 pub mod moves;
+pub mod optimal;
 pub mod poses;
 pub mod reduce;
 pub mod reduce5;
@@ -71,6 +72,44 @@ use shapes::ShapeSolver;
 use skewb::{SkewbParts, SkewbShape};
 use square::SquareParts;
 use twophase::{CubeParts, TwoPhase};
+
+/// The optimal 3×3×3 solver's tables, once a process has installed them. They are 180 MB or
+/// 3.4 GB and take seconds to a minute to build, so they are not built on demand: the service reads them from a file at
+/// start (or builds and saves them once), and [`Method::Optimal`] on the 3×3×3 answers
+/// "unavailable" until then, as it does in the browser.
+static OPTIMAL_333: std::sync::OnceLock<Arc<optimal::Optimal>> = std::sync::OnceLock::new();
+
+/// Installs the optimal 3×3×3 solver's tables for every solve in this process. Only the first call
+/// counts: the tables never change.
+pub fn install_optimal(tables: Arc<optimal::Optimal>) {
+    let _ = OPTIMAL_333.set(tables);
+}
+
+/// Whether [`install_optimal`] has been called.
+pub fn optimal_installed() -> bool {
+    OPTIMAL_333.get().is_some()
+}
+
+/// Waits for the one optimal search allowed at a time, asking `on_progress` every so often whether
+/// to stop waiting. The guard lets the next one in when it is dropped.
+#[cfg(feature = "threads")]
+fn optimal_turn(
+    on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+) -> Result<std::sync::MutexGuard<'static, ()>, SolveError> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    loop {
+        match ONE_AT_A_TIME.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(std::sync::TryLockError::Poisoned(p)) => return Ok(p.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if on_progress(Progress { depth: 0, nodes: 0 }).is_break() {
+                    return Err(SolveError::Cancelled);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    }
+}
 
 /// The solvers a request may ask for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -162,6 +201,18 @@ pub const TWO_PHASE_BUDGET: u64 = 2_000_000;
 /// The same where the centres' spins show and come home in the same search: a few moves more
 /// are needed, so a solution this short is short enough.
 pub const TWO_PHASE_SPINS_TARGET: u32 = 24;
+
+/// The corners, middle edges and U–D axis of a 3×3×3, as the two-phase and optimal solvers take
+/// them; `None` for any other puzzle.
+pub fn three_by_three_parts(puzzle: &CompiledPuzzle) -> Option<CubeParts> {
+    let shape = CubeShape::of(puzzle).filter(|s| s.n == 3)?;
+    Some(CubeParts {
+        corners: shape.corners,
+        edges: shape.midges?,
+        ud_axis: 1,
+        centres: None,
+    })
+}
 
 /// The parts of a puzzle that make it a cube of side `n`, found from its structure.
 #[derive(Clone, Copy, Debug)]
@@ -844,10 +895,12 @@ impl Solvers {
         let shape = CubeShape::of(puzzle).ok_or(SolveError::Unavailable(
             "optimal solving is for the 2×2×2, the Pyraminx and the Skewbs".into(),
         ))?;
+        if shape.n == 3 {
+            return self.solve_optimal_333(puzzle, state, on_progress);
+        }
         if shape.n != 2 {
             return Err(SolveError::Unavailable(
-                "optimal solving is for the 2×2×2 (the 3×3×3 comes with the server's tables)"
-                    .into(),
+                "optimal solving is for the 2×2×2 and the 3×3×3".into(),
             ));
         }
         let table = self.table(puzzle)?;
@@ -890,6 +943,45 @@ impl Solvers {
         let turns = tp
             .solve(&framed, target, TWO_PHASE_BUDGET, on_progress)
             .map_err(|_| SolveError::Cancelled)?;
+        Ok(self.unframe(puzzle, r, &turns))
+    }
+
+    /// The 3×3×3 optimally, with the tables a process has installed ([`install_optimal`]): the
+    /// state turned so its centres are home, solved on every core where the engine has threads,
+    /// and the turns renamed back.
+    fn solve_optimal_333(
+        &self,
+        puzzle: &CompiledPuzzle,
+        state: &State,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Vec<Turn>, SolveError> {
+        let optimal = OPTIMAL_333.get().ok_or_else(|| {
+            SolveError::Unavailable(
+                "the optimal 3×3×3 solver runs on the server, where its tables are loaded".into(),
+            )
+        })?;
+        let shape = CubeShape::of(puzzle).filter(|s| s.n == 3).ok_or_else(|| {
+            SolveError::Unavailable("the optimal tables are for the 3×3×3".into())
+        })?;
+        let centres = shape.centres.expect("an odd cube has middle centres");
+        let (r, framed) = find_frame(puzzle, self.rotations(puzzle), state, |s| {
+            s.orbits[centres]
+                .pieces
+                .iter()
+                .enumerate()
+                .all(|(i, &p)| p as usize == i)
+        })
+        .expect("some rotation brings the centres home");
+        #[cfg(feature = "threads")]
+        let turns = {
+            // One optimal search at a time: each takes every core.
+            let _turn = optimal_turn(on_progress)?;
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+            optimal.solve_parallel(&framed, threads, on_progress)
+        };
+        #[cfg(not(feature = "threads"))]
+        let turns = optimal.solve(&framed, on_progress);
+        let turns = turns.map_err(|_| SolveError::Cancelled)?;
         Ok(self.unframe(puzzle, r, &turns))
     }
 

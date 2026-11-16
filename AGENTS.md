@@ -7,7 +7,7 @@ conflict.
 
 ## State
 
-**M0 (skeleton), M1 (engine core: cubes), M2 (play a cube) and M3 (solve a cube) are built, and M4 (all families) is started**
+**M0 (skeleton), M1 (engine core: cubes), M2 (play a cube) and M3 (solve a cube) are built, M4 (all families) is mostly built, and M5 (the optimal 3×3×3) is started**
 (2026-11-07): the three toolchains, both bridges, Docker Compose and CI; then the geometry
 compiler, states, notation and Schreier–Sims for N×N×N, with the group-order tests passing for
 2…10 ([docs/m1-plan.md](docs/m1-plan.md)); then the Three.js renderer, drag to turn, animation,
@@ -48,7 +48,12 @@ both 2026-11-16). The same day, the cuboid gaps: a shape its layers have turned 
 whole first, the 2×4×6's colour group is complete, and the 9×10×10 is solved
 ([docs/m4-plan.md](docs/m4-plan.md), "The cuboid gaps"). What is left of M4 is the 2×4×6's dead
 ends (two scrambles in 48), building any cube-shaped cuboid in the app, more bandaged cubes and the even Megaminx sizes
-(Kilominx, Master Kilominx), which need axes other than face axes; see
+(Kilominx, Master Kilominx), which need axes other than face axes. M5 (2026-11-16): the optimal
+3×3×3 solver (`solve/optimal.rs`; phase 1 seen along three axes and the corners, IDA\* on every
+core behind the `threads` feature), its tables built by `twistforge tables` or by the service at
+start (strong, 3.4 GB, by default; standard, 180 MB, with `TWISTFORGE_OPTIMAL=standard`), and
+optimal solves as server jobs from the Play page; random states take 16–60 s on 16 threads
+([docs/m5-plan.md](docs/m5-plan.md)). See
 [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
 Do not settle one silently. Record the outcome in [docs/decisions.md](docs/decisions.md).
 

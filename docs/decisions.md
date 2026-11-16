@@ -1634,3 +1634,54 @@ cuboid gaps".
   engine tests pass, the slow ones included.
 - **Still open**: the 2×4×6's real dead ends (two of 48 scrambles), and whether any other
   puzzle has an orbit too big for the parity stage that is twist-locked the same way.
+
+## 2026-11-16 — M5 started: the optimal 3×3×3, phase 1 seen three ways, on the server
+
+On the owner's "start M5". docs/m5-plan.md.
+
+- **The estimate is Kociemba's phase-1 distance seen along each axis, and the corners.** IDA\*
+  over the eighteen face turns; at each node the largest of four exact lower bounds: the
+  distance to `⟨U, D, R2, L2, F2, B2⟩` and to the same subgroup along R–L and F–B (one table,
+  the state conjugated by a whole-cube rotation, the moves relabelled), and the corners'
+  permutation × twist. Why: it mixes corners and edges in one coordinate and uses it three
+  times, where Korf's edge tables are weaker per byte; H48 is stronger and more intricate, and
+  is what to reach for where this falls short. Not chosen: Korf-style tables (the old solver's).
+- **Folded by the eight rotations that keep U–D**, into 127 166 classes of flip × slice: 278
+  million entries, 139 MB at 4 bits, where unfolded it would be 1.1 GB. The reflections that
+  would halve it again are not compiled turns, so they wait. Conjugating by a rotation is done
+  on the engine's own orbits (the inverse turn, the state as a transform, the turn), and every
+  relabelling and conjugation table is checked, so nothing assumes a cube model.
+- **Oracle**: the corner table's distribution is Korf's, exactly; the phase-1 table read back
+  over all 2 217 093 120 coordinates gives Kociemba's published distribution, exactly.
+- **The core stays without threads.** A `threads` feature (on for the service and the CLI, off
+  for WASM) splits each depth into its two-move beginnings and runs them on every core; the
+  answer is the first in that order, so it is the single-threaded answer whatever the timing.
+  One optimal search at a time per process, since each takes every core; others wait, still
+  cancellable.
+- **Tables are files; the core reads and writes bytes.** A header (what, format, class count,
+  checksum); a file that does not match is refused and built again. The service reads them from
+  `TWISTFORGE_TABLES` at start or builds and saves them there once (25 s on the development
+  machine), and answers "unavailable" meanwhile; `GET /health` says which. Docker keeps them in
+  a volume. `twistforge tables <dir>` builds them ahead.
+- **Optimal 3×3×3 solves are server jobs.** The Play page has an "Optimal" button for the 3×3×3
+  that runs on the service, showing the length being tried; "Solve" stays two-phase in the
+  browser. 180 MB of tables and minutes of search are not for a browser tab.
+
+## 2026-11-16 — The strong optimal table: the slice edges' order too, 3.4 GB, the server's default
+
+On the owner's "build it" (the standard table left random states at minutes). m5-plan.md, "The
+strong table".
+
+- **The phase-1 table also knows the order of the four slice edges** (11 880 slice values instead
+  of 495): 3 044 504 classes, 6.66 billion entries, 3.3 GB at 4 bits. 18-movers on 16 threads
+  went from minutes to 16–60 s (median about 35 s), 16-movers on one thread from 11–16 s to
+  under a second. Kept at 4 bits, not 2: simpler, and the memory is there on the server.
+- **Both strengths stay** (`Strength::Standard`, `Strength::Strong`); the service and the CLI
+  use `strong` unless `TWISTFORGE_OPTIMAL=standard`. Docker's limit for the solver goes from 2 GB
+  to 5 GB by default (`SOLVER_MEMORY_LIMIT`), and `SOLVER_OPTIMAL=standard` keeps a small machine
+  working. Why both: the hosting decision is open, and a 4 GB Pi holds only the standard ones.
+- **Tables fill on every core**, as atomic bytes set only where unset, and are streamed to and
+  from files (format 2, the strength in the header and in the file name). Conjugation by a
+  rotation is precomputed as arrays, checked against conjugating by the turns.
+- **Not yet**: the "seconds" target for random states. Next, by gain per effort: the inverse
+  state's bounds, the reflections, H48's coordinates.

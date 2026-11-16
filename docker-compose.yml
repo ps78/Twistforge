@@ -38,8 +38,14 @@ services:
     # No `ports:` on purpose. The service has no auth and trusts its caller: only the host may reach it.
     environment:
       RUST_LOG: info
-    # Its own memory limit is half the reason it is its own container (optimal solves hold GBs).
-    mem_limit: ${SOLVER_MEMORY_LIMIT:-2g}
+      # The optimal 3×3×3 tables: strong (3.4 GB, minutes to build) or standard (180 MB).
+      TWISTFORGE_OPTIMAL: ${SOLVER_OPTIMAL:-strong}
+    # Its own memory limit is half the reason it is its own container: the strong optimal tables
+    # hold 3.4 GB. With SOLVER_OPTIMAL=standard, 2g is plenty.
+    mem_limit: ${SOLVER_MEMORY_LIMIT:-5g}
+    # The optimal 3×3×3 tables, built at the first start and read at every other.
+    volumes:
+      - solver-tables:/var/lib/twistforge/tables
     networks: [internal]
 
   db:
@@ -65,3 +71,4 @@ networks:
 
 volumes:
   db-data:
+  solver-tables:

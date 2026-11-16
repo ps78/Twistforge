@@ -19,7 +19,7 @@ import { DEFAULT_SAMPLE, SAMPLES } from "./samples";
 
 /** The parts of the host's `/api/health` report this page shows. */
 interface Health {
-  solver: { reachable: boolean; engine: EngineInfo | null };
+  solver: { reachable: boolean; engine: EngineInfo | null; optimal: string | null };
   database: string;
 }
 
@@ -61,6 +61,8 @@ export function StatusPage() {
                 ? `${health.solver.engine.name} ${health.solver.engine.version} (native)`
                 : "unreachable"}
           </dd>
+          <dt>Optimal 3×3×3 tables</dt>
+          <dd>{typeof health === "string" || !health.solver.reachable ? "–" : (health.solver.optimal ?? "–")}</dd>
           <dt>Database</dt>
           <dd>{typeof health === "string" ? "–" : health.database}</dd>
           <dt>Cross-origin isolated</dt>

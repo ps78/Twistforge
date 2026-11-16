@@ -7,7 +7,7 @@ The Rust engine and everything built from it, as one Cargo workspace (root `Carg
 | `core/` (`twistforge-core`) | library | The engine: the geometry compiler, states, notation, Schreier–Sims, the solvers (`solve/`), and `protocol.rs`, the JSON every bridge speaks. No web, no threads, no clock. |
 | `wasm/` (`twistforge-wasm`) | `cdylib` → WASM | Two exports for the browser worker, `engineInfo()` and `runJob(json, onProgress)`, JSON strings in and out. |
 | `service/` (`twistforge-service`) | binary + Docker image | The solver service (axum): `GET /health`, `POST /solve`, `GET /jobs/{id}/events` (SSE), `DELETE /jobs/{id}`. Internal only: no auth, no published port. |
-| `cli/` (`twistforge`) | binary | `twistforge info`, `twistforge run <request.json \| ->`. Later: table generation and benchmarks. |
+| `cli/` (`twistforge`) | binary | `twistforge info`, `twistforge run <request.json \| ->`, `twistforge tables <dir> [standard \| strong]` (builds the optimal 3×3×3 tables). |
 
 ## Commands (from the repository root)
 
@@ -43,11 +43,32 @@ rustup target add wasm32-unknown-unknown
 cargo install --locked wasm-bindgen-cli --version 0.2.130
 ```
 
-Run the service locally on the port the host's Development settings expect:
+Run the service locally on the port the host's Development settings expect. The second argument
+is the directory of the optimal 3×3×3 tables (`TWISTFORGE_TABLES` in the container): read at
+start, or built there once if missing. `TWISTFORGE_OPTIMAL` picks their strength: `strong` (the
+default: 3.4 GB, about a minute to build on every core, 6 s to read) or `standard` (180 MB, a few
+seconds). `GET /health` says `optimal: loading`, `ready` or `unavailable: …`:
 
 ```bash
-cargo run --release -p twistforge-service -- 127.0.0.1:8091
+cargo run --release -p twistforge-service -- 127.0.0.1:8091 target/tables
 ```
+
+Build the optimal tables ahead, for a machine that should not build them itself (the file is
+`optimal333-strong-v2.bin` or `optimal333-standard-v2.bin`, the one the service reads):
+
+```bash
+cargo run --release -p twistforge-cli -- tables target/tables strong
+```
+
+The optimal solver's measurements (tables, their distributions, seeded scrambles solved on
+`THREADS` threads; see [docs/m5-plan.md](../docs/m5-plan.md)):
+
+```bash
+STRENGTH=strong THREADS=16 cargo run --release -p twistforge-core --features threads --example optimal -- target/tables/optimal333-strong-v2.bin 3 40
+```
+
+The core is built without threads for WASM; the `threads` feature (on for the service and the
+CLI) lets the optimal search use every core.
 
 Try a job without a browser or a server:
 

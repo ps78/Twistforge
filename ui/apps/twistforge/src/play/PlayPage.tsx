@@ -25,6 +25,7 @@ import type {
 import { PuzzleView, type ViewStats } from "@twistforge/render";
 import { emptyHistory, invertTurn, record, redo, solutionStep, undo, type History } from "@twistforge/runtime";
 import { engine } from "../engine/session";
+import { runOnServer } from "../engine/serverRunner";
 import { solver } from "../engine/solver";
 import { PuzzleIcon } from "./icons";
 import { SolutionPanel, SolvingNote } from "./SolutionPanel";
@@ -317,7 +318,11 @@ export function PlayPage({ active }: { active: boolean }) {
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<ViewStats | null>(null);
-  const [solving, setSolving] = useState<{ progress?: JobProgress; cancel: () => void } | null>(null);
+  const [solving, setSolving] = useState<{
+    progress?: JobProgress;
+    cancel: () => void;
+    optimal: boolean;
+  } | null>(null);
   const [solution, setSolution] = useState<Solved | null>(null);
   const [playing, setPlaying] = useState(false);
   /** Whether the notation guide is shown, and which of its moves the pointer or focus is on. */
@@ -490,14 +495,17 @@ export function PlayPage({ active }: { active: boolean }) {
     setError(null);
   }, []);
 
-  const onSolve = useCallback(async () => {
+  // Solves in the browser, or with `optimal` the 3×3×3 shortest on the server, where its tables
+  // are; the answer comes back the same way.
+  const onSolve = useCallback(async (optimal = false) => {
     const { spec, scramble, history } = latest.current;
     const turns = [...scramble, ...history.done].map((e) => e.turn);
     const asked = JSON.stringify(turns);
-    const job = solver.run({ kind: "solve", puzzle: spec, turns }, (progress) =>
-      setSolving((s) => s && { ...s, progress }),
-    );
-    setSolving({ cancel: job.cancel });
+    const onProgress = (progress: JobProgress) => setSolving((s) => s && { ...s, progress });
+    const job = optimal
+      ? runOnServer({ kind: "solve", puzzle: spec, turns, method: "optimal" }, onProgress)
+      : solver.run({ kind: "solve", puzzle: spec, turns }, onProgress);
+    setSolving({ cancel: job.cancel, optimal });
     setSolution(null);
     setPlaying(false);
     setError(null);
@@ -791,6 +799,15 @@ export function PlayPage({ active }: { active: boolean }) {
           >
             Solve
           </button>
+          {spec.family === "cube" && spec.size === 3 && (
+            <button
+              onClick={() => void onSolve(true)}
+              disabled={!puzzle || solved || solving !== null}
+              title="A shortest solution, searched on the server: seconds for most scrambles up to 17 moves, up to a minute for the usual 18"
+            >
+              Optimal
+            </button>
+          )}
           <button onClick={onUndo} disabled={history.done.length === 0} title="Ctrl+Z">
             Undo
           </button>
@@ -856,7 +873,9 @@ export function PlayPage({ active }: { active: boolean }) {
           )}
         </section>
 
-        {solving && <SolvingNote progress={solving.progress} onCancel={solving.cancel} />}
+        {solving && (
+          <SolvingNote progress={solving.progress} onCancel={solving.cancel} optimal={solving.optimal} />
+        )}
         {solution && (
           <SolutionPanel
             result={solution.result}

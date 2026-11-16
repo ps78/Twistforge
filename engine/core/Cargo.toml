@@ -7,6 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# The optimal 3×3×3 search on several threads (`solve::optimal`). Off for WASM, where the engine
+# stays single-threaded; on for the service and the CLI.
+threads = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
@@ -14,6 +19,10 @@ serde_json.workspace = true
 [dev-dependencies]
 # No plots or HTML reports: the numbers in the terminal are what is compared.
 criterion = { version = "0.7.0", default-features = false, features = ["cargo_bench_support"] }
+
+[[example]]
+name = "optimal"
+required-features = ["threads"]
 
 [[bench]]
 name = "engine"
