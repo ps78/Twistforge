@@ -312,9 +312,9 @@ impl CentreOrbit {
         for k in 0..3 {
             for (i, &p) in axis_places[k].iter().enumerate() {
                 let (byte, bit) = (p as usize / 8, p as usize % 8);
-                for value in 0..256 {
+                for (value, slot) in compress[k][byte].iter_mut().enumerate() {
                     if value & (1 << bit) != 0 {
-                        compress[k][byte][value] |= 1 << i;
+                        *slot |= 1 << i;
                     }
                 }
             }
@@ -1513,9 +1513,8 @@ impl Reduction5 {
         // last wings never need the parity sequence.
         let side = |i: usize, mask: u32| -> Result<u32, SolveError> {
             let mut m = 0;
-            for p in 0..24 {
+            for (p, &s) in self.centre[i].side_index.iter().enumerate() {
                 if mask & (1 << p) != 0 {
-                    let s = self.centre[i].side_index[p];
                     if s == u8::MAX {
                         return Err(SolveError::Failed("phase 1 left a side colour on y".into()));
                     }

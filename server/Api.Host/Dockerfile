@@ -6,7 +6,7 @@
 # .NET publishes the host that serves it.
 
 # --- 1. The engine as WebAssembly ----------------------------------------------------------------
-FROM rust:1.99-slim-trixie AS wasm
+FROM rust:1.100-slim-trixie AS wasm
 # Must match the `wasm-bindgen` version pinned in engine/wasm/Cargo.toml.
 ARG WASM_BINDGEN_VERSION=0.2.130
 RUN rustup target add wasm32-unknown-unknown

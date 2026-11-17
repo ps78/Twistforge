@@ -1136,9 +1136,9 @@ impl Reduction {
         for k in 0..3 {
             for (i, &p) in axis_places[k].iter().enumerate() {
                 let (byte, bit) = (p as usize / 8, p as usize % 8);
-                for value in 0..256 {
+                for (value, slot) in compress[k][byte].iter_mut().enumerate() {
                     if value & (1 << bit) != 0 {
-                        compress[k][byte][value] |= 1 << i;
+                        *slot |= 1 << i;
                     }
                 }
             }

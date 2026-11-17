@@ -32,12 +32,8 @@ cargo test -p twistforge-wasm --target wasm32-unknown-unknown
 ```
 
 The last one runs the WASM smoke tests in Node through `wasm-bindgen-test-runner`
-(`.cargo/config.toml`). It needs the `wasm32-unknown-unknown` target and the wasm-bindgen CLI at
-exactly the version pinned in `wasm/Cargo.toml`:
-
-```bash
-rustup target add wasm32-unknown-unknown
-```
+(`.cargo/config.toml`). It needs the `wasm32-unknown-unknown` target, which rustup installs with
+the pinned toolchain, and the wasm-bindgen CLI at exactly the version pinned in `wasm/Cargo.toml`:
 
 ```bash
 cargo install --locked wasm-bindgen-cli --version 0.2.130
