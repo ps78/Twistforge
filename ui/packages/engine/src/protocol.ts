@@ -183,6 +183,18 @@ export interface SolveRequest {
   method?: SolveMethod;
 }
 
+/**
+ * Read a puzzle's state off its colours (a scan, M6): one label per sticker, in the compiled
+ * puzzle's sticker order, `null` where nothing was seen. A label is any number the caller uses
+ * for one colour it saw; the engine matches labels to the puzzle's colours by the pieces.
+ * Jamming puzzles are refused.
+ */
+export interface ReadLookRequest {
+  kind: "readLook";
+  puzzle: PuzzleSpec;
+  labels: (number | null)[];
+}
+
 /** A unit of long-running engine work. */
 export type JobRequest =
   | EnumerateRequest
@@ -190,7 +202,8 @@ export type JobRequest =
   | CountStatesRequest
   | AlgorithmRequest
   | ScrambleRequest
-  | SolveRequest;
+  | SolveRequest
+  | ReadLookRequest;
 
 /** A turn as the engine applies it: `amount` steps clockwise seen from the axis tip, of layers `layers[0]..=layers[1]` counted from the tip. */
 export interface Turn {
@@ -403,6 +416,41 @@ export interface SolveResult {
   metrics: Metrics;
 }
 
+/** The kinds of thing that can be wrong with a scan. */
+export type ProblemKind =
+  /** Stickers with no label. */
+  | "unreadable"
+  /** A label used more or less often than a colour is. */
+  | "counts"
+  /** A place whose colours are no piece's. */
+  | "piece"
+  /** A piece seen more often than the puzzle has it. */
+  | "duplicate"
+  /** The twists of one kind of piece do not add up (a corner twisted, an edge flipped). */
+  | "orientation"
+  /** Two pieces swapped: the arrangement cannot be reached. */
+  | "parity";
+
+/** One thing wrong with a scan, with the stickers to point at. */
+export interface ScanProblem {
+  kind: ProblemKind;
+  stickers: number[];
+}
+
+/**
+ * What a scan reads as. When `valid`, the state is given as a setup: moves that make it from
+ * solved, to hold as a scramble; face `f` then shows the colour seen for label `faceLabels[f]`
+ * (the setup may show the puzzle turned whole). When not, `problems` says why.
+ */
+export interface ReadLookResult {
+  kind: "readLook";
+  valid: boolean;
+  moves: string;
+  turns: NamedMove[];
+  faceLabels: number[];
+  problems: ScanProblem[];
+}
+
 /** What a finished job produced. */
 export type JobResult =
   | EnumerateResult
@@ -410,7 +458,8 @@ export type JobResult =
   | CountStatesResult
   | AlgorithmResult
   | ScrambleResult
-  | SolveResult;
+  | SolveResult
+  | ReadLookResult;
 
 /** A progress report while a job runs. */
 export interface JobProgress {
