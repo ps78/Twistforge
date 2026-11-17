@@ -24,6 +24,8 @@
 //! Pocket Cube ([`pocket`]) is the same mechanism off its centre with its cells fused into big
 //! cubes round a corner of small ones. The Square-2 ([`square2`]) is the first Square-1-type
 //! puzzle: twelve wedges on top and below that turn by twelfths, and a slice that never jams.
+//! Since M6, [`read`] turns what a puzzle looks like (one colour label per sticker, from a camera
+//! scan or a hand-painted net) back into a state, or says what is wrong with it.
 //!
 //! The JSON that crosses a bridge is defined in [`protocol`] and nowhere else, so the WASM
 //! exports and the solver service speak exactly the same format.
@@ -50,6 +52,7 @@ pub mod perm;
 pub mod pocket;
 pub mod protocol;
 pub mod pyraminx;
+pub mod read;
 pub mod rng;
 pub mod scramble;
 pub mod skewb;

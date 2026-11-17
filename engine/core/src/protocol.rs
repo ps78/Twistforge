@@ -34,6 +34,7 @@ use crate::octahedron;
 use crate::perm::Permutation;
 use crate::pocket;
 use crate::pyraminx;
+use crate::read;
 use crate::scramble;
 use crate::skewb;
 use crate::solve::{self, Solvers};
@@ -68,6 +69,8 @@ pub enum JobRequest {
     Scramble(ScrambleRequest),
     /// Solve the state a move sequence reaches.
     Solve(SolveRequest),
+    /// Read a puzzle's state off its colours, one label per sticker (a scan, M6).
+    ReadLook(ReadLookRequest),
 }
 
 /// Which puzzle, by family and size. Tagged by `family`: `{"family": "cube", "size": 3}`.
@@ -376,6 +379,21 @@ pub struct SolveRequest {
     pub method: SolveMethod,
 }
 
+/// Read a puzzle's state off what it looks like (docs/m6-plan.md, "The seam: reading a look").
+///
+/// One label per sticker, in the compiled puzzle's sticker order, `null` where nothing was seen.
+/// A label is any number the caller uses for one colour it saw (a camera's colour cluster, a
+/// colour picked on a net): the engine works out which of the puzzle's colours each stands for
+/// from the pieces, so a real puzzle with another colour scheme reads too.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadLookRequest {
+    /// The puzzle. Jamming puzzles are refused: their look depends on their shape.
+    pub puzzle: PuzzleSpec,
+    /// One label per sticker.
+    pub labels: Vec<Option<u16>>,
+}
+
 /// A solver, by name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -474,6 +492,8 @@ pub enum JobResult {
     Scramble(ScrambleResult),
     /// The answer to [`JobRequest::Solve`].
     Solve(SolveResult),
+    /// The answer to [`JobRequest::ReadLook`].
+    ReadLook(ReadLookResult),
 }
 
 /// The two state counts, as decimal strings: they far exceed what JSON numbers hold.
@@ -544,6 +564,73 @@ pub struct SolveResult {
     pub turns: Vec<MoveWire>,
     /// Its length in each metric.
     pub metrics: MetricsWire,
+}
+
+/// What a scan reads as: a state, given as moves from solved, or what is wrong with it.
+///
+/// The state comes as a *setup*: moves that make it from the solved puzzle (the inverse of a
+/// solution, checked by look). A page then holds a scanned puzzle exactly as it holds a scrambled
+/// one, with the setup as its scramble, and every request that takes moves works on it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadLookResult {
+    /// Whether the labels are a state of the puzzle. When not, `problems` says why and the
+    /// other fields are empty.
+    pub valid: bool,
+    /// The setup in the puzzle's notation.
+    pub moves: String,
+    /// The setup as turns.
+    pub turns: Vec<MoveWire>,
+    /// For each face of the compiled puzzle, the label whose colour it shows after the setup:
+    /// a page that draws face `f` in the colour it saw for `faceLabels[f]` shows the puzzle as
+    /// scanned, in its own colours. The setup may show the puzzle turned whole in space.
+    pub face_labels: Vec<u16>,
+    /// What is wrong, when the labels are no state: each with the stickers to point at.
+    pub problems: Vec<ProblemWire>,
+}
+
+/// One thing wrong with a scan ([`crate::read::Problem`]).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemWire {
+    /// What kind of problem.
+    pub kind: ProblemKind,
+    /// The stickers it concerns.
+    pub stickers: Vec<usize>,
+}
+
+/// The kinds of [`ProblemWire`], one per [`crate::read::Problem`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProblemKind {
+    /// Stickers with no label.
+    Unreadable,
+    /// A label used more or less often than a colour is.
+    Counts,
+    /// A place whose colours are no piece's.
+    Piece,
+    /// A piece seen more often than the puzzle has it.
+    Duplicate,
+    /// The twists of one kind of piece do not add up.
+    Orientation,
+    /// Two pieces swapped: the arrangement cannot be reached.
+    Parity,
+}
+
+/// A reader's problem on the wire.
+impl From<read::Problem> for ProblemWire {
+    fn from(p: read::Problem) -> Self {
+        use read::Problem as P;
+        let (kind, stickers) = match p {
+            P::Unreadable { stickers } => (ProblemKind::Unreadable, stickers),
+            P::Counts { stickers } => (ProblemKind::Counts, stickers),
+            P::Piece { stickers } => (ProblemKind::Piece, stickers),
+            P::Duplicate { stickers } => (ProblemKind::Duplicate, stickers),
+            P::Orientation { stickers } => (ProblemKind::Orientation, stickers),
+            P::Parity { stickers } => (ProblemKind::Parity, stickers),
+        };
+        Self { kind, stickers }
+    }
 }
 
 /// A move count in each metric.
@@ -1014,6 +1101,7 @@ pub fn run_job(
         JobRequest::Algorithm(request) => run_algorithm(request),
         JobRequest::Scramble(request) => run_scramble(request),
         JobRequest::Solve(request) => run_solve(request, on_progress),
+        JobRequest::ReadLook(request) => run_read(request, on_progress),
     }
 }
 
@@ -1042,6 +1130,92 @@ fn solvers_for(spec: &PuzzleSpec) -> Arc<Solvers> {
             .entry(spec.clone())
             .or_insert_with(|| Arc::new(Solvers::new())),
     )
+}
+
+/// The readers per puzzle, shared like [`SOLVERS`]: a reader's chain takes from a millisecond (a
+/// 3×3×3) to a tenth of a second (a 10×10×10) to build, and a page reads the same puzzle again
+/// after every correction.
+static READERS: Mutex<Option<HashMap<PuzzleSpec, Arc<read::Reader>>>> = Mutex::new(None);
+
+/// The shared reader for a puzzle, built on first use.
+fn reader_for(spec: &PuzzleSpec, puzzle: &CompiledPuzzle) -> Result<Arc<read::Reader>, JobError> {
+    let mut all = READERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let all = all.get_or_insert_with(HashMap::new);
+    if let Some(reader) = all.get(spec) {
+        return Ok(Arc::clone(reader));
+    }
+    let reader = read::Reader::new(puzzle, &Appearance::plain(puzzle))
+        .map_err(|read::ReadRefused(m)| JobError::Invalid(m))?;
+    let reader = Arc::new(reader);
+    all.insert(spec.clone(), Arc::clone(&reader));
+    Ok(reader)
+}
+
+/// Runs a `readLook` job: reads the labels as a state and, when they are one, makes its setup
+/// and says which label each face shows after it.
+fn run_read(
+    request: &ReadLookRequest,
+    mut on_progress: impl FnMut(Progress) -> ControlFlow<()>,
+) -> Result<JobResult, JobError> {
+    let puzzle = compile_spec(&request.puzzle)?;
+    if request.labels.len() != puzzle.stickers.len() {
+        return Err(JobError::Invalid(format!(
+            "{} has {} stickers, not {}",
+            puzzle.name,
+            puzzle.stickers.len(),
+            request.labels.len()
+        )));
+    }
+    let reader = reader_for(&request.puzzle, &puzzle)?;
+    let reading = match reader.read(&puzzle, &request.labels) {
+        Ok(reading) => reading,
+        Err(problems) => {
+            return Ok(JobResult::ReadLook(ReadLookResult {
+                valid: false,
+                moves: String::new(),
+                turns: Vec::new(),
+                face_labels: Vec::new(),
+                problems: problems.into_iter().map(Into::into).collect(),
+            }));
+        }
+    };
+    let appearance = Appearance::plain(&puzzle);
+    let (turns, renamed) = read::setup(
+        &puzzle,
+        &appearance,
+        &solvers_for(&request.puzzle),
+        &reading.state,
+        &mut on_progress,
+    )
+    .map_err(|e| match e {
+        solve::SolveError::Cancelled => JobError::Cancelled,
+        solve::SolveError::Unavailable(m) | solve::SolveError::Failed(m) => {
+            JobError::Invalid(format!("no setup for the scan: {m}"))
+        }
+    })?;
+    // Face f shows, after the setup, what the scan showed in colour renamed[f], which is the
+    // colour of the label the reading took for it.
+    let face_labels = (0..puzzle.faces.len())
+        .map(|f| {
+            let colour = renamed.get(f).copied().unwrap_or(f as u16);
+            reading
+                .colours
+                .iter()
+                .position(|&c| c == colour)
+                .map(|l| l as u16)
+                .ok_or_else(|| JobError::Invalid(format!("no label reads as colour {colour}")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let named = name_all(&puzzle, &turns)?;
+    Ok(JobResult::ReadLook(ReadLookResult {
+        valid: true,
+        moves: notation::format(&puzzle, &named),
+        turns: named.iter().map(|m| MoveWire::new(&puzzle, m)).collect(),
+        face_labels,
+        problems: Vec::new(),
+    }))
 }
 
 /// Generates and compiles the puzzle a request names, or reuses the last one compiled on this
@@ -1509,6 +1683,101 @@ mod tests {
         let value = serde_json::to_value(&event).unwrap();
         assert_eq!(value["type"], "done", "{request} gave {value}");
         value["result"].clone()
+    }
+
+    /// The look of the 3×3×3 after `moves`, as labels: colour `c` as label `40 - c`, so that a
+    /// label is never its own colour.
+    fn scanned_labels(moves: &str) -> (Rc<CompiledPuzzle>, Vec<u16>) {
+        let puzzle = compile_spec(&PuzzleSpec::Cube { size: 3 }).unwrap();
+        let mut state = State::solved(&puzzle);
+        notation::apply(
+            &puzzle,
+            &mut state,
+            &notation::parse(&puzzle, moves).unwrap(),
+        );
+        let look = state.look(&puzzle, &Appearance::plain(&puzzle)).colours;
+        (puzzle, look.iter().map(|&c| 40 - c).collect())
+    }
+
+    #[test]
+    fn reads_a_scan_as_a_setup_in_its_own_colours() {
+        let (puzzle, labels) = scanned_labels("R U F' L2 D B' y");
+        let result = done(json!({
+            "kind": "readLook", "puzzle": {"family": "cube", "size": 3}, "labels": labels
+        }));
+        assert_eq!(result["kind"], "readLook");
+        assert_eq!(result["valid"], true);
+        assert!(result["problems"].as_array().unwrap().is_empty());
+        // The setup, its faces painted by the labels they show, looks like the scan, up to the
+        // puzzle being turned whole: some rotation of the scan matches it sticker for sticker.
+        let face_labels: Vec<u16> = serde_json::from_value(result["faceLabels"].clone()).unwrap();
+        let mut made = State::solved(&puzzle);
+        let setup = notation::parse(&puzzle, result["moves"].as_str().unwrap()).unwrap();
+        notation::apply(&puzzle, &mut made, &setup);
+        let shown: Vec<u16> = made
+            .look(&puzzle, &Appearance::plain(&puzzle))
+            .colours
+            .iter()
+            .map(|&f| face_labels[f as usize])
+            .collect();
+        assert!(
+            puzzle.rotations.iter().any(|r| {
+                (0..labels.len()).all(|s| shown[r.images()[s] as usize] == labels[s])
+                    || (0..labels.len()).all(|s| shown[s] == labels[r.images()[s] as usize])
+            }),
+            "{shown:?} against {labels:?}"
+        );
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_a_scan() {
+        let (puzzle, mut labels) = scanned_labels("R U");
+        let corner = puzzle
+            .orbits
+            .iter()
+            .find(|o| o.stickers_per_piece == 3)
+            .unwrap();
+        let place = corner
+            .pieces
+            .iter()
+            .copied()
+            .find(|&p| p != puzzle.reference_piece)
+            .unwrap();
+        let s = &puzzle.pieces[place].stickers;
+        let first = labels[s[0]];
+        labels[s[0]] = labels[s[1]];
+        labels[s[1]] = labels[s[2]];
+        labels[s[2]] = first;
+        let result = done(json!({
+            "kind": "readLook", "puzzle": {"family": "cube", "size": 3}, "labels": labels
+        }));
+        assert_eq!(result["valid"], false);
+        assert_eq!(result["problems"][0]["kind"], "orientation");
+        assert_eq!(result["moves"], "");
+
+        let mut unseen: Vec<Option<u16>> = labels.iter().map(|&l| Some(l)).collect();
+        unseen[4] = None;
+        let result = done(json!({
+            "kind": "readLook", "puzzle": {"family": "cube", "size": 3}, "labels": unseen
+        }));
+        assert_eq!(
+            result["problems"],
+            json!([{"kind": "unreadable", "stickers": [4]}])
+        );
+    }
+
+    #[test]
+    fn refuses_to_read_a_jamming_puzzle_or_the_wrong_sticker_count() {
+        for request in [
+            json!({"kind": "readLook", "puzzle": {"family": "cuboid", "size": [2, 2, 3]},
+                   "labels": vec![0; 32]}),
+            json!({"kind": "readLook", "puzzle": {"family": "cube", "size": 3},
+                   "labels": vec![0; 53]}),
+        ] {
+            let event =
+                serde_json::to_value(run_job_json(&request.to_string(), keep_going)).unwrap();
+            assert_eq!(event["type"], "failed", "{request} gave {event}");
+        }
     }
 
     #[test]

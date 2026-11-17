@@ -65,6 +65,10 @@ export function describeResult(result: JobResult): string {
       return `${result.turns.length} moves${result.randomState ? " (random state)" : ""}: ${result.moves}`;
     case "solve":
       return `${result.metrics.htm} HTM, ${METHOD_NAMES[result.method]}${result.optimal ? " (optimal)" : ""}: ${result.moves || "already solved"}`;
+    case "readLook":
+      return result.valid
+        ? `a real state, setup ${result.turns.length} moves`
+        : `not a state: ${result.problems.map((p) => p.kind).join(", ")}`;
   }
 }
 

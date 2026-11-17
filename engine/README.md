@@ -127,6 +127,7 @@ bandaged cubes and the Skewbs.
 | `notation.rs` | WCA/SiGN parse (WCA Pyraminx style, `R++` for fifths), print, invert, simplify, metrics, the canonical name of any turn, and the guide: the moves a person reads a puzzle's notation by (`guide`), which the compiled puzzle carries for the Play page to draw. |
 | `scramble.rs` | Random-move scrambles, seeded by the caller, their length from the definition. |
 | `group.rs`, `count.rs`, `bigint.rs`, `rng.rs` | Schreier–Sims, state counts, big integers, seeded randomness. |
+| `read.rs` | Reading a state off a look (M6, [docs/m6-plan.md](../docs/m6-plan.md)): one label per sticker (a camera's colour groups, a net painted by hand) matched to the puzzle's colours by the pieces (the reference piece pins its labels, the rest by a vote of the pieces that could stand at each place), the puzzle turned whole by each rotation until the reference piece is home, then a state found on the stabiliser chain of the moves that keep it still (`StabiliserChain::element_where`), or what is wrong: unread stickers, a colour's count, a piece that does not exist or shows twice, the twists of one kind of piece (found by letting that kind turn freely), else two pieces swapped. `setup` turns a state into moves from solved (the inverse of a fast solve, checked by look). Group puzzles only. |
 | `enumerate.rs`, `perm.rs` | The M0 brute-force enumeration and its permutation type. |
 | `solve/mod.rs` | Which solver runs, big cubes in stages, the check that every answer looks solved, the fallback to commutators, random states, and the rigid orbits placed one after another (`place_rigid`). |
 | `solve/reduce.rs` | True reduction for the 4×4×4 (`Method::Reduction`, `Auto` there): one pair of centres onto an axis, the others onto the other two, each wing into its set of twelve (so no edge is ever flipped alone), eight edges paired four at a time over a table of four edges' wings with their labels forgotten, the last edges by the last-two-edges sequence turned every way after face-turn setups, the centres by sequences that keep every pair down an exact cost table, OLL and PLL parity, then the cube read as a 3×3×3 and solved by two-phase. About 88 HTM. The sequences and the reading are checked on the solved cube when the tables are built. |
@@ -178,7 +179,7 @@ cargo test --release -p twistforge-core --test solvers --test families --test po
 
 ## The protocol
 
-A request is tagged by `kind`. There are six:
+A request is tagged by `kind`. There are seven:
 
 | `kind` | Request | Result |
 | --- | --- | --- |
@@ -188,6 +189,7 @@ A request is tagged by `kind`. There are six:
 | `algorithm` | `puzzle`, `moves?`, `turns?` | `moves`, `simplified`, `inverse`, `metrics`, `simplifiedMetrics`, `solved`, `state`, `turns` (every move as a turn with its name) |
 | `scramble` | `puzzle`, `seed`, `length?` | `moves`, the same as `turns`, and `randomState` |
 | `solve` | `puzzle`, `moves?`, `turns?`, `method?` | `method`, `optimal`, `moves`, `turns`, `metrics` |
+| `readLook` | `puzzle`, `labels` (one per sticker, `null` where unseen) | `valid`, `moves` and `turns` (the setup: moves from solved that show the scan), `faceLabels` (the label each face shows after the setup), `problems` (each a `kind`, `unreadable`, `counts`, `piece`, `duplicate`, `orientation` or `parity`, and its `stickers`) |
 
 A turn is `{"axis":0,"layers":[0,1],"amount":3}`: `amount` steps clockwise seen from the axis tip,
 of the layers counted from the tip. The `algorithm` job applies `turns` after the text `moves`, so
@@ -202,6 +204,13 @@ checked to look solved before it is sent, and `optimal` is true only when it is 
 short as possible. `scramble` without a `length` scrambles the 2×2×2 and 3×3×3 from a uniformly
 random state (`randomState: true`), everything else by random moves. Solver tables are built the
 first time a puzzle is solved and kept for the life of the process.
+
+`readLook` reads a scan (M6). A label is any number the caller uses for one colour it saw; the
+engine matches labels to colours by the pieces, so a puzzle with another colour scheme reads, and
+turns the puzzle whole when it was held with its reference piece elsewhere. A state comes back as a
+setup the page holds like a scramble, so every other request works on it unchanged. Jamming
+puzzles are refused (their shape is part of their state). Readers are kept per puzzle like the
+solver tables: about a millisecond to build for a 3×3×3, a tenth of a second for a 10×10×10.
 
 A puzzle is named by family: `{"family":"cube","size":3}`, sizes 2 to 10.
 

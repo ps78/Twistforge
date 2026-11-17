@@ -7,7 +7,8 @@ renderer and the solvers. The second ([below](#second-slice-every-size-2026-11-0
 of both: the **Pyraminx from 3 to 10 layers** and the **Megaminx, Gigaminx, Teraminx and
 Petaminx** (3, 5, 7, 9). The third ([below](#third-slice-the-octahedra-and-icosahedra-2026-11-07))
 adds the two Platonic solids that were missing, the **octahedron** and the **icosahedron**, each
-turned about its faces and about its vertices; the octahedra are solved, the icosahedra not yet.
+turned about its faces and about its vertices; the octahedra are solved, and the icosahedra since
+the same day ([below](#solving-the-icosahedra-2026-11-07)).
 The fourth ([below](#fourth-slice-shape-shifting-cuboids-2026-11-08)) is the **shape-shifting
 cuboids**, 2 to 10 cubes per side, played but not yet solved, and the cube-shaped cuboids with
 squashed layers. The fifth ([below](#fifth-slice-bandaged-cubes-2026-11-09)), after a spike on how

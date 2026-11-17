@@ -27,6 +27,7 @@ import { emptyHistory, invertTurn, record, redo, solutionStep, undo, type Histor
 import { engine } from "../engine/session";
 import { runOnServer } from "../engine/serverRunner";
 import { solver } from "../engine/solver";
+import type { ScannedPuzzle } from "../scan/ScanPage";
 import { PuzzleIcon } from "./icons";
 import { SolutionPanel, SolvingNote } from "./SolutionPanel";
 
@@ -287,6 +288,16 @@ interface Solved {
   base: readonly Entry[];
 }
 
+/** A puzzle sent from the Scan page, numbered so that the same one sent twice is taken twice. */
+export interface Incoming {
+  scan: ScannedPuzzle;
+  id: number;
+}
+
+/** The compiled puzzle with its faces in other colours: how a scanned puzzle is drawn in its own. */
+const recoloured = (p: CompiledPuzzle, colours: readonly string[] | null): CompiledPuzzle =>
+  colours ? { ...p, faces: p.faces.map((f, i) => ({ ...f, colour: colours[i] ?? f.colour })) } : p;
+
 /** Moves animated one by one up to this many; more jump at once. */
 const ANIMATE_UP_TO = 60;
 /** A jump through a solution plays in about this long. */
@@ -296,9 +307,10 @@ const JUMP_MS = 1200;
  * The Play page: the puzzle picker, the 3D view, the move controls and the solver.
  *
  * `active` is false while another page is showing: this page stays mounted to keep its state, so
- * it must leave the keyboard alone then.
+ * it must leave the keyboard alone then. `incoming` is the last puzzle sent from the Scan page: a
+ * new one replaces what is on the page, held as a scramble (its setup) in the colours scanned.
  */
-export function PlayPage({ active }: { active: boolean }) {
+export function PlayPage({ active, incoming }: { active: boolean; incoming: Incoming | null }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<PuzzleView | null>(null);
   const [spec, setSpec] = useState<PuzzleSpec>(storedSpec);
@@ -328,6 +340,12 @@ export function PlayPage({ active }: { active: boolean }) {
   /** Whether the notation guide is shown, and which of its moves the pointer or focus is on. */
   const [showNotation, setShowNotation] = useState(false);
   const [notationFocus, setNotationFocus] = useState<string | null>(null);
+  /** The face colours of a puzzle sent from Scan, while it is drawn in them; null for the app's. */
+  const [faceColours, setFaceColours] = useState<string[] | null>(null);
+  /** Whether the scramble is a scanned puzzle's setup. */
+  const [fromScan, setFromScan] = useState(false);
+  /** A scanned puzzle waiting for its puzzle to compile. */
+  const pendingScan = useRef<ScannedPuzzle | null>(null);
 
   const step =
     solution && solution.scramble === scramble
@@ -370,7 +388,36 @@ export function PlayPage({ active }: { active: boolean }) {
   }, [puzzle, showNotation, notationFocus]);
   useEffect(() => setNotationFocus(null), [puzzle]);
 
-  // A new puzzle: compile it and start solved.
+  /** Puts a scanned puzzle on the page: drawn in its colours, its setup held as the scramble. */
+  const takeScan = useCallback((scan: ScannedPuzzle, p: CompiledPuzzle) => {
+    const entries = scan.setup.map(entry);
+    view.current?.setPuzzle(recoloured(p, scan.faceColours));
+    view.current?.jump(entries.map((e) => e.turn));
+    setPuzzle(p);
+    setScramble(entries);
+    setHistory(emptyHistory());
+    setSolution(null);
+    setPlaying(false);
+    setSolved(entries.length === 0);
+    setFaceColours(scan.faceColours);
+    setFromScan(true);
+    setError(null);
+  }, []);
+
+  // A puzzle sent from Scan: taken at once if it is the one on the page, else once it compiles.
+  useEffect(() => {
+    if (!incoming) return;
+    const { spec, puzzle } = latest.current;
+    if (puzzle && sameSpec(spec, incoming.scan.spec)) {
+      takeScan(incoming.scan, puzzle);
+      return;
+    }
+    pendingScan.current = incoming.scan;
+    choose(incoming.scan.spec);
+    // Keyed on the scan alone: `choose` only reads refs and setters.
+  }, [incoming, takeScan]);
+
+  // A new puzzle: compile it and start solved, or as a scan sent while it compiled.
   useEffect(() => {
     let current = true;
     setPuzzle(null);
@@ -379,11 +426,19 @@ export function PlayPage({ active }: { active: boolean }) {
     engine.compile({ kind: "compile", puzzle: spec }).then(
       (p) => {
         if (!current) return;
+        const scan = pendingScan.current;
+        if (scan && sameSpec(scan.spec, spec)) {
+          pendingScan.current = null;
+          takeScan(scan, p);
+          return;
+        }
         view.current?.setPuzzle(p);
         setPuzzle(p);
         setScramble([]);
         setHistory(emptyHistory());
         setSolved(true);
+        setFaceColours(null);
+        setFromScan(false);
         setError(null);
       },
       (e: unknown) => current && setError(String(e)),
@@ -391,7 +446,7 @@ export function PlayPage({ active }: { active: boolean }) {
     return () => {
       current = false;
     };
-  }, [spec]);
+  }, [spec, takeScan]);
 
   // After every move: ask the engine whether the puzzle looks solved, and for the names of moves
   // that came from drags. Keyed on the turns alone, so filling in names does not ask again.
@@ -477,6 +532,7 @@ export function PlayPage({ active }: { active: boolean }) {
       if (fresh) view.current?.reset();
       view.current?.playSteadily(entries.map((e) => e.turn));
       setScramble(fresh ? entries : [...now.scramble, ...now.history.done, ...entries]);
+      setFromScan(false);
       setHistory(emptyHistory());
       setSolution(null);
       setPlaying(false);
@@ -489,6 +545,7 @@ export function PlayPage({ active }: { active: boolean }) {
   const onReset = useCallback(() => {
     view.current?.reset();
     setScramble([]);
+    setFromScan(false);
     setHistory(emptyHistory());
     setSolution(null);
     setPlaying(false);
@@ -497,6 +554,15 @@ export function PlayPage({ active }: { active: boolean }) {
 
   // Solves in the browser, or with `optimal` the 3×3×3 shortest on the server, where its tables
   // are; the answer comes back the same way.
+  /** Draws the puzzle in the app's colours again, keeping where it is. */
+  const onAppColours = useCallback(() => {
+    const { puzzle, scramble, history } = latest.current;
+    if (!puzzle) return;
+    view.current?.setPuzzle(puzzle);
+    view.current?.jump([...scramble, ...history.done].map((e) => e.turn));
+    setFaceColours(null);
+  }, []);
+
   const onSolve = useCallback(async (optimal = false) => {
     const { spec, scramble, history } = latest.current;
     const turns = [...scramble, ...history.done].map((e) => e.turn);
@@ -611,7 +677,9 @@ export function PlayPage({ active }: { active: boolean }) {
         ? `Solved in ${history.done.length} ${history.done.length === 1 ? "move" : "moves"}`
         : "Solved"
       : scrambled
-        ? "Scrambled"
+        ? fromScan
+          ? "Scanned"
+          : "Scrambled"
         : "Not solved";
 
   return (
@@ -788,6 +856,14 @@ export function PlayPage({ active }: { active: boolean }) {
           {puzzle && <span className="puzzle-name">{puzzle.name} · </span>}
           {status}
         </p>
+        {faceColours && (
+          <p className="hint">
+            In your puzzle&apos;s own colours, as scanned.{" "}
+            <button className="link" onClick={onAppColours}>
+              Use the app&apos;s colours
+            </button>
+          </p>
+        )}
 
         <div className="row">
           <button className="primary" onClick={() => void onScramble()} disabled={!puzzle}>
@@ -895,7 +971,7 @@ export function PlayPage({ active }: { active: boolean }) {
 
         {scrambled && (
           <section>
-            <h3>Scramble</h3>
+            <h3>{fromScan ? "Setup from Scan" : "Scramble"}</h3>
             <p className="moves">{scramble.map((e) => e.text ?? "…").join(" ")}</p>
           </section>
         )}
