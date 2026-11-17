@@ -1,8 +1,8 @@
 //! The optimal 3×3×3 solver's tables: read from a file at start, or built and saved there once.
 //!
-//! Of the strength `TWISTFORGE_OPTIMAL` names ([`Strength`]): `strong` by default (3.4 GB, a few
-//! minutes to build on a desktop with every core), `standard` where memory is short (180 MB, half a
-//! minute). The service builds them in the background at start and every solve that asks for them
+//! Of the strength `TWISTFORGE_OPTIMAL` names ([`Strength`]): `strong` by default (1.7 GB, about a
+//! minute to build on a desktop with every core), `standard` where memory is short (115 MB, a few
+//! seconds). The service builds them in the background at start and every solve that asks for them
 //! meanwhile answers "unavailable", as it would without them. The file is the one `twistforge
 //! tables` writes, so a machine can be given tables built elsewhere. A file the engine refuses
 //! (another format, a bad checksum) is built again and replaced. Files are streamed, never held

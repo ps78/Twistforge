@@ -3,7 +3,7 @@
 //! Configuration is by environment, so the container needs no files:
 //! `TWISTFORGE_SOLVER_ADDR` (default `0.0.0.0:8080`), `TWISTFORGE_TABLES` (the directory of the
 //! optimal 3×3×3 tables, read at start or built there once; default `tables`),
-//! `TWISTFORGE_OPTIMAL` (their strength: `strong`, 3.4 GB, the default, or `standard`, 180 MB) and
+//! `TWISTFORGE_OPTIMAL` (their strength: `strong`, 1.7 GB, the default, or `standard`, 115 MB) and
 //! `RUST_LOG`
 //! (default `info`). A local run may pass the address and the tables directory as arguments
 //! instead: `twistforge-service 127.0.0.1:8091 target/tables`.

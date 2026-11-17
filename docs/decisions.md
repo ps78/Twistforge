@@ -1715,3 +1715,22 @@ for five merges none of the engine's tests ran in CI.
   upgrading is by hand, in this file, the workflow and both Dockerfiles, with an entry here.
 - The three loops iterate their arrays with `enumerate` instead of a range; nothing they compute
   changed.
+
+## 2026-11-17 — The optimal table is folded by reflections too: sixteen symmetries, half the memory
+
+On the owner's choice (memory, knowing it would not bring speed). m5-plan.md, "The reflections".
+
+- **Sixteen symmetries keep the U–D axis**: the eight rotations, each with or without the
+  reflection in a plane through it. The strong tables go from 3.4 GB to 1.7 GB, the standard from
+  180 MB to 115 MB; the distances are the same (a single-threaded search visits exactly the same
+  nodes), so the search is as fast as before.
+- **The reflection is found from the compiled puzzle, not written by hand**: positions from the
+  pieces' layers, the twist and flip offsets as the one way that takes every face turn to a face
+  turn. It keeps "nothing here is a hand-written cube", and its oracle is Kociemba's 64 430 classes
+  and that reflecting a state is making the reflected moves.
+- **Table format 3** (`optimal333-*-v3.bin`): format-2 files are refused and built again at the
+  service's next start, a minute for the strong ones. The Docker volume's old file stays beside
+  the new one until removed.
+- **Docker's default memory limit for the solver: 3 GB** (was 5 GB), since the strong tables need
+  about 2 GB while they are built.
+- Why it matters: the hosting decision. The strong tables now fit a 4 GB Pi, not yet measured there.

@@ -73,8 +73,8 @@ use skewb::{SkewbParts, SkewbShape};
 use square::SquareParts;
 use twophase::{CubeParts, TwoPhase};
 
-/// The optimal 3×3×3 solver's tables, once a process has installed them. They are 180 MB or
-/// 3.4 GB and take seconds to a minute to build, so they are not built on demand: the service reads them from a file at
+/// The optimal 3×3×3 solver's tables, once a process has installed them. They are 115 MB or
+/// 1.7 GB and take seconds to a minute to build, so they are not built on demand: the service reads them from a file at
 /// start (or builds and saves them once), and [`Method::Optimal`] on the 3×3×3 answers
 /// "unavailable" until then, as it does in the browser.
 static OPTIMAL_333: std::sync::OnceLock<Arc<optimal::Optimal>> = std::sync::OnceLock::new();
