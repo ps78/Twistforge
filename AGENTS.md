@@ -51,7 +51,7 @@ ends (two scrambles in 48), building any cube-shaped cuboid in the app, more ban
 (Kilominx, Master Kilominx), which need axes other than face axes. M5 (2026-11-16): the optimal
 3×3×3 solver (`solve/optimal.rs`; phase 1 seen along three axes and the corners, IDA\* on every
 core behind the `threads` feature), its tables built by `twistforge tables` or by the service at
-start (strong, 3.4 GB, by default; standard, 180 MB, with `TWISTFORGE_OPTIMAL=standard`), and
+start (strong, 1.7 GB since the reflections, by default; standard, 115 MB, with `TWISTFORGE_OPTIMAL=standard`), and
 optimal solves as server jobs from the Play page; random states take 14–48 s on 16 threads with the dual lookup (the inverse state's bounds too, 2026-11-17)
 ([docs/m5-plan.md](docs/m5-plan.md)). See
 [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.

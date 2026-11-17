@@ -190,3 +190,50 @@ fast as before.
 **Still open**: the "seconds" target. The dual lookup was the cheapest step and gives a fifth;
 what is left needs fewer lookups per node, not fewer nodes: the reflections (a table twice as
 strong in the same memory), then H48's coordinates.
+
+### The reflections (2026-11-17)
+
+On the owner's choice, after the dual lookup: fold the phase-1 table by the sixteen symmetries that
+keep the U–D axis (the eight rotations, each with or without a reflection) instead of the eight
+rotations. The aim is memory, not speed: the same distances, each held once instead of twice.
+
+**The reflection is found, not written.** No turn of the puzzle is a reflection, so it cannot be
+read off whole-cube turns as the rotations are (`Optimal::mirror`). Each position goes to the one
+whose piece lies in the mirrored layer across the plane's axis and the same layers along the other
+two (read off the compiled pieces); the twist and flip it adds are searched for over the 3⁷ and 2¹¹
+ways, and exactly one way takes every face turn to a face turn. A reflection reverses the order of
+a corner's stickers, so `Conj` gained a sign on the twist, and a composition (`Conj::then`) for the
+sixteen. The table indexes the twist conjugated on its own, which is right only if what the
+reflection adds does not depend on where the corners are; it does not (checked below). The table
+format is 3: a file of format 2 is refused and built again.
+
+**Oracle**:
+
+- the standard flip × slice coordinate folds into **64 430 classes, Kociemba's published count**
+  for the same sixteen symmetries, and the table read back over all 2.2 × 10⁹ coordinates still
+  gives his phase-1 distribution;
+- the reflection is its own inverse, takes R to L' and U to U' (each turn the other way, about the
+  same axis), and reflecting a state is making the reflected moves (30 random sequences);
+- composing two symmetries is conjugating twice; every state's sixteen images share one entry, of
+  either strength (50 and 30 random states);
+- a single-threaded search visits **exactly as many nodes** as with the eight-way tables, on both
+  strengths (seven solves, 228 629 to 1 440 043 nodes each, all equal): the same distances.
+
+**Measured** (i7-11800H, release):
+
+| | Standard | Strong |
+| --- | --- | --- |
+| Classes | 64 430 (was 127 166) | 1 523 864 (was 3 044 504) |
+| File | 115 MB (was 183 MB) | 1.71 GB (was 3.37 GB) |
+| Built and written, every core | about 2.5 s | 62 s (was 118 s) |
+| Read | | 3.7 s (was 6 s) |
+| 18-movers, 16 threads | | 13–48 s, as before |
+
+Speed is unchanged, as expected: the same lookups into a smaller table that is just as far out of
+the cache. Docker's default memory limit for the solver goes from 5 GB to 3 GB.
+
+**What it changes for hosting** (open decision 3): the strong tables now need about 2 GB, so a 4 GB
+Pi could hold them. Not measured on a Pi; the search there will be slower by its cores and memory.
+
+**Still open**: the "seconds" target. Neither the dual lookup nor the reflections make a lookup
+stronger; that is H48's coordinates, or a bigger table in the memory the reflections freed.

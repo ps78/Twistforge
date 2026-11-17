@@ -42,7 +42,7 @@ cargo install --locked wasm-bindgen-cli --version 0.2.130
 Run the service locally on the port the host's Development settings expect. The second argument
 is the directory of the optimal 3×3×3 tables (`TWISTFORGE_TABLES` in the container): read at
 start, or built there once if missing. `TWISTFORGE_OPTIMAL` picks their strength: `strong` (the
-default: 3.4 GB, about a minute to build on every core, 6 s to read) or `standard` (180 MB, a few
+default: 1.7 GB, about a minute to build on every core, 4 s to read) or `standard` (115 MB, a few
 seconds). `GET /health` says `optimal: loading`, `ready` or `unavailable: …`:
 
 ```bash
@@ -50,7 +50,7 @@ cargo run --release -p twistforge-service -- 127.0.0.1:8091 target/tables
 ```
 
 Build the optimal tables ahead, for a machine that should not build them itself (the file is
-`optimal333-strong-v2.bin` or `optimal333-standard-v2.bin`, the one the service reads):
+`optimal333-strong-v3.bin` or `optimal333-standard-v3.bin`, the one the service reads):
 
 ```bash
 cargo run --release -p twistforge-cli -- tables target/tables strong
@@ -60,7 +60,7 @@ The optimal solver's measurements (tables, their distributions, seeded scrambles
 `THREADS` threads; see [docs/m5-plan.md](../docs/m5-plan.md)):
 
 ```bash
-STRENGTH=strong THREADS=16 cargo run --release -p twistforge-core --features threads --example optimal -- target/tables/optimal333-strong-v2.bin 3 40
+STRENGTH=strong THREADS=16 cargo run --release -p twistforge-core --features threads --example optimal -- target/tables/optimal333-strong-v3.bin 3 40
 ```
 
 `DUAL=off` leaves out the inverse state's bounds (the dual lookup), to measure what they gain.

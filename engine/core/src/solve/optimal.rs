@@ -19,15 +19,20 @@
 //! child the inverse cuts off has already paid for the state's (docs/m5-plan.md).
 //!
 //! **Two strengths** ([`Strength`]). The standard table's slice coordinate is which four positions
-//! hold the middle-layer edges (495 values, 139 MB). The strong one also says in which order (11 880
-//! values, 3.3 GB): the distance to `G1` with the slice edges home, which is longer, so the search
+//! hold the middle-layer edges (495 values, 70 MB). The strong one also says in which order (11 880
+//! values, 1.7 GB): the distance to `G1` with the slice edges home, which is longer, so the search
 //! cuts off more. Everything else is the same.
 //!
-//! **Symmetry.** The phase-1 table is folded by the eight rotations that keep the U–D axis where it
-//! is (they map `G1` onto itself and face turns onto face turns, so they keep every distance): the
-//! flip × slice coordinate is replaced by its class and the rotation that reaches the class's
-//! representative, and the twist is conjugated by that rotation. A class whose representative some
-//! rotation fixes has its entry under each such rotation's twist filled alike.
+//! **Symmetry.** The phase-1 table is folded by the sixteen symmetries that keep the U–D axis where
+//! it is: the eight rotations, each with or without the reflection in a plane through that axis.
+//! They map `G1` onto itself and face turns onto face turns (a reflection turns each the other way),
+//! so they keep every distance: the flip × slice coordinate is replaced by its class (Kociemba's
+//! 64 430 for the standard strength) and the symmetry that reaches the class's representative, and
+//! the twist is conjugated by that symmetry. A class whose representative some symmetry fixes has
+//! its entry under each such symmetry's twist filled alike. A reflection is no turn of the puzzle,
+//! so it is found rather than read off turns (`Optimal::mirror`): positions from the compiled
+//! pieces' layers, and the twist and flip it adds as the one way that takes every face turn to a
+//! face turn.
 //!
 //! As everywhere in the engine, nothing here is a hand-written cube: the coordinates are read off the
 //! compiled orbits, every move table comes from applying the compiled turns, and conjugating by a
@@ -35,7 +40,7 @@
 //! those orbits. Each relabelling of the moves is checked to be one, and each conjugation table is
 //! checked against conjugating random states in the tests.
 //!
-//! The tables are large (180 MB or 3.4 GB) and take a while to fill, so they are streamed out and
+//! The tables are large (115 MB or 1.7 GB) and take a while to fill, so they are streamed out and
 //! back in ([`Optimal::write_to`], [`Optimal::read_from`]); the files are the caller's. With the
 //! `threads` feature the tables fill and the search runs on several threads
 //! ([`Optimal::solve_parallel`]).
@@ -66,7 +71,7 @@ const CORNER_PERMS: usize = 40_320;
 /// The face turns: six faces by three amounts.
 const MOVES: usize = 18;
 /// The rotations that keep the U–D axis.
-const SYMS: usize = 8;
+const SYMS: usize = 16;
 /// The three axes a state is seen along.
 const FRAMES: usize = 3;
 /// A table entry not yet filled.
@@ -78,16 +83,16 @@ const NODES_PER_REPORT: u64 = 1 << 16;
 /// The bytes' first eight: what they are.
 const MAGIC: &[u8; 8] = b"TFOPT333";
 /// The layout the bytes have; another is refused.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 /// Bytes copied at a time when the tables are streamed.
 const CHUNK: usize = 1 << 20;
 
 /// How much the phase-1 table knows about the four middle-layer edges.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Strength {
-    /// Which positions they hold: 495 values, a 139 MB table built in seconds.
+    /// Which positions they hold: 495 values, a 70 MB table built in seconds.
     Standard,
-    /// Which positions, and in which order: 11 880 values, a 3.3 GB table built in minutes, whose
+    /// Which positions, and in which order: 11 880 values, a 1.7 GB table built in a minute, whose
     /// distances are longer, so the search looks at far fewer positions.
     Strong,
 }
@@ -216,11 +221,15 @@ impl Nibbles {
     }
 }
 
-/// Conjugation by a rotation, as arrays: where it takes each position, and what it adds to the
-/// twist there, for the rotation and its inverse. What [`conjugate`] does by applying transforms,
-/// without allocating: the symmetry classes of the strong table need it 195 million times.
-#[derive(Clone, Debug)]
+/// Conjugation by a symmetry, as arrays: where it takes each position, and what it adds to the
+/// twist there, for the symmetry and its inverse. For a rotation, what [`conjugate`] does by
+/// applying transforms, without allocating: the symmetry classes of the strong table need it
+/// hundreds of millions of times. A reflection reverses the order of a corner's stickers, so it
+/// also turns each twist back (`twist_sign`); an edge's flip is its own reverse.
+#[derive(Clone, PartialEq, Eq, Debug)]
 struct Conj {
+    /// 1, or 2 (that is −1 modulo 3) for a reflection.
+    twist_sign: u8,
     corner_to: [u8; 8],
     corner_twist: [u8; 8],
     corner_back_twist: [u8; 8],
@@ -253,6 +262,7 @@ impl Conj {
         let arr8 = |v: &[u32]| std::array::from_fn(|i| v[i] as u8);
         let arr12 = |v: &[u32]| std::array::from_fn(|i| v[i] as u8);
         Self {
+            twist_sign: 1,
             corner_to: arr8(&fc.targets),
             corner_twist: std::array::from_fn(|i| fc.twists[i]),
             corner_back_twist: std::array::from_fn(|i| bc.twists[i]),
@@ -286,9 +296,57 @@ impl Conj {
             let q = self.corner_to[p] as usize;
             let h = self.corner_to[pieces[p] as usize];
             out_p[q] = h;
-            out_t[q] = (twists[p] + self.corner_twist[p] + self.corner_back_twist[h as usize]) % 3;
+            out_t[q] = (self.twist_sign * twists[p]
+                + self.corner_twist[p]
+                + self.corner_back_twist[h as usize])
+                % 3;
         }
         (out_p, out_t)
+    }
+
+    /// This conjugation, then `next`: one of the same form. Each position goes where both take
+    /// it; the twist added at a position is this one's, turned by `next`'s sign, plus `next`'s at
+    /// the position it was taken to, and likewise for what is added by piece.
+    fn then(&self, next: &Conj) -> Conj {
+        let sign = next.twist_sign;
+        Conj {
+            twist_sign: self.twist_sign * sign % 3,
+            corner_to: std::array::from_fn(|p| next.corner_to[self.corner_to[p] as usize]),
+            corner_twist: std::array::from_fn(|p| {
+                (sign * self.corner_twist[p] + next.corner_twist[self.corner_to[p] as usize]) % 3
+            }),
+            corner_back_twist: std::array::from_fn(|h| {
+                // Indexed by the piece's final name: find the name this one gave it.
+                let mid = (0..8)
+                    .find(|&x| next.corner_to[x] as usize == h)
+                    .expect("a permutation");
+                (sign * self.corner_back_twist[mid] + next.corner_back_twist[h]) % 3
+            }),
+            edge_to: std::array::from_fn(|p| next.edge_to[self.edge_to[p] as usize]),
+            edge_flip: std::array::from_fn(|p| {
+                (self.edge_flip[p] + next.edge_flip[self.edge_to[p] as usize]) % 2
+            }),
+            edge_back_flip: std::array::from_fn(|h| {
+                let mid = (0..12)
+                    .find(|&x| next.edge_to[x] as usize == h)
+                    .expect("a permutation");
+                (self.edge_back_flip[mid] + next.edge_back_flip[h]) % 2
+            }),
+        }
+    }
+
+    /// Whether this conjugation changes nothing: every position kept, and what it adds by
+    /// position and by piece cancelling everywhere (one constant added and taken back).
+    fn is_identity(&self) -> bool {
+        let still = |to: &[u8]| to.iter().enumerate().all(|(p, &q)| p == q as usize);
+        let cancels = |a: &[u8], b: &[u8], k: u8| {
+            a.iter().all(|&x| x == a[0]) && b.iter().all(|&y| (a[0] + y) % k == 0)
+        };
+        self.twist_sign == 1
+            && still(&self.corner_to)
+            && still(&self.edge_to)
+            && cancels(&self.corner_twist, &self.corner_back_twist, 3)
+            && cancels(&self.edge_flip, &self.edge_back_flip, 2)
     }
 }
 
@@ -354,6 +412,9 @@ struct Inverse {
     flips: [u8; 12],
 }
 
+/// A state's corners and edges as arrays: pieces and twists, pieces and flips.
+type Arrays = ([u8; 8], [u8; 8], [u8; 12], [u8; 12]);
+
 /// A move as arrays: where it takes each position and what it adds to the twist or flip there.
 #[derive(Clone, Copy, Debug)]
 struct MoveArrays {
@@ -411,9 +472,10 @@ pub struct Optimal {
     conj: [[u8; MOVES]; FRAMES],
     /// Per frame, the rotation that takes its axis to U–D.
     frames: Vec<Rotation>,
-    /// The eight rotations that keep the U–D axis, the first none.
+    /// The eight rotations that keep the U–D axis, the first none: the first half of the
+    /// symmetries, kept as turns for the tests that check their arrays against turning.
     syms: Vec<Rotation>,
-    /// The same, as arrays.
+    /// The sixteen symmetries as arrays: the rotations, then each followed by the reflection.
     sym_conj: Vec<Conj>,
     twist_move: Vec<u16>,
     flip_move: Vec<u16>,
@@ -422,8 +484,8 @@ pub struct Optimal {
     /// Per flip × slice coordinate: its class and the rotation that takes it to the class's
     /// representative, in one word (class · 8 + rotation), so the search reads one entry.
     fs_packed: Vec<u32>,
-    /// Per class: the rotations other than none that fix its representative, as a bit set.
-    class_stab: Vec<u8>,
+    /// Per class: the symmetries other than none that fix its representative, as a bit set.
+    class_stab: Vec<u16>,
     /// Per class: its representative.
     class_rep: Vec<u32>,
     /// Per rotation and twist: the twist of the state conjugated by it.
@@ -660,10 +722,146 @@ impl Optimal {
                 return Err("a symmetry does not keep the U–D axis".into());
             }
         }
-        o.sym_conj = syms.iter().map(Conj::of).collect();
+        // And each of them followed by the reflection across `other`, which keeps U–D too: sixteen.
+        let (mirror, mirrored) = o.mirror(puzzle, other)?;
+        if (0..MOVES).any(|m| (o.moves[m].axis == ud) != (o.moves[mirrored[m] as usize].axis == ud))
+        {
+            return Err("the reflection does not keep the U–D axis".into());
+        }
+        let rotations: Vec<Conj> = syms.iter().map(Conj::of).collect();
+        o.sym_conj = rotations
+            .iter()
+            .cloned()
+            .chain(rotations.iter().map(|r| r.then(&mirror)))
+            .collect();
         o.syms = syms;
         o.build_symmetry();
         Ok(o)
+    }
+
+    /// The reflection in the plane across `axis` through the cube's middle, as a conjugation, and
+    /// the move each move becomes under it. No turn of the puzzle is a reflection, so it is not
+    /// read off turns as the rotations are: each position goes to the one whose piece lies in the
+    /// mirrored layer along `axis` and the same layers along the others (read off the compiled
+    /// pieces), and what it adds to the twist and flip at each position is searched for (3⁷ and
+    /// 2¹¹ ways, the first position's fixed, since a constant added and taken back changes
+    /// nothing): the one way for which every face turn, conjugated, is a face turn. An error if
+    /// there is no such way, or more than one.
+    fn mirror(&self, puzzle: &CompiledPuzzle, axis: usize) -> Result<(Conj, [u8; MOVES]), String> {
+        let n = puzzle.axes[axis].layer_count();
+        let image = |orbit: usize| -> Result<Vec<u8>, String> {
+            let pieces = &puzzle.orbits[orbit].pieces;
+            pieces
+                .iter()
+                .map(|&piece| {
+                    let mut want = puzzle.pieces[piece].layers.clone();
+                    want[axis] = n - 1 - want[axis];
+                    pieces
+                        .iter()
+                        .position(|&q| puzzle.pieces[q].layers == want)
+                        .map(|q| q as u8)
+                        .ok_or_else(|| "a piece has no mirror image".to_owned())
+                })
+                .collect()
+        };
+        let corner_to: [u8; 8] = image(self.parts.corners)?
+            .try_into()
+            .map_err(|_| "eight corners")?;
+        let edge_to: [u8; 12] = image(self.parts.edges)?
+            .try_into()
+            .map_err(|_| "twelve edges")?;
+        // Each move as a state reached from solved, as arrays.
+        let moved: Vec<Arrays> = self
+            .effects
+            .iter()
+            .map(|(c, e)| {
+                let mut cs = OrbitState::solved(8);
+                let mut es = OrbitState::solved(12);
+                cs.apply(c, 3);
+                es.apply(e, 2);
+                (
+                    std::array::from_fn(|i| cs.pieces[i] as u8),
+                    std::array::from_fn(|i| cs.orientations[i]),
+                    std::array::from_fn(|i| es.pieces[i] as u8),
+                    std::array::from_fn(|i| es.orientations[i]),
+                )
+            })
+            .collect();
+        // Offsets `c` added at each position and taken back by piece: `c[μ(x)]` from the piece
+        // that was at `x`.
+        let back = |c: &[u8], to: &[u8], k: u8| -> Vec<u8> {
+            let mut b = vec![0u8; c.len()];
+            for (x, &q) in to.iter().enumerate() {
+                b[q as usize] = (k - c[x]) % k;
+            }
+            b
+        };
+        let mut corner_ways = Vec::new();
+        for code in 0..3u32.pow(7) {
+            let mut c = [0u8; 8];
+            let mut rest = code;
+            for slot in c.iter_mut().skip(1) {
+                *slot = (rest % 3) as u8;
+                rest /= 3;
+            }
+            let b = back(&c, &corner_to, 3);
+            let conj = Conj {
+                twist_sign: 2,
+                corner_to,
+                corner_twist: c,
+                corner_back_twist: b.clone().try_into().expect("eight"),
+                edge_to,
+                edge_flip: [0; 12],
+                edge_back_flip: [0; 12],
+            };
+            if moved.iter().all(|m| {
+                let img = conj.corners(&m.0, &m.1);
+                moved.iter().any(|o| (o.0, o.1) == img)
+            }) {
+                corner_ways.push(conj);
+            }
+        }
+        let mut edge_ways = Vec::new();
+        for code in 0..1u32 << 11 {
+            let mut f = [0u8; 12];
+            for (i, slot) in f.iter_mut().enumerate().skip(1) {
+                *slot = ((code >> (i - 1)) & 1) as u8;
+            }
+            let b = back(&f, &edge_to, 2);
+            let probe = Conj {
+                edge_flip: f,
+                edge_back_flip: b.try_into().expect("twelve"),
+                ..corner_ways
+                    .first()
+                    .cloned()
+                    .ok_or("no reflection of the corners")?
+            };
+            if moved.iter().all(|m| {
+                let img = probe.edges(&m.2, &m.3);
+                moved.iter().any(|o| (o.2, o.3) == img)
+            }) {
+                edge_ways.push(probe);
+            }
+        }
+        if corner_ways.len() != 1 || edge_ways.len() != 1 {
+            return Err(format!(
+                "{} ways to reflect the corners and {} the edges, not one each",
+                corner_ways.len(),
+                edge_ways.len()
+            ));
+        }
+        let conj = edge_ways.remove(0);
+        let mut map = [0u8; MOVES];
+        for (m, slot) in map.iter_mut().enumerate() {
+            let (cp, ct) = conj.corners(&moved[m].0, &moved[m].1);
+            let (ep, ef) = conj.edges(&moved[m].2, &moved[m].3);
+            *slot = moved
+                .iter()
+                .position(|o| *o == (cp, ct, ep, ef))
+                .ok_or_else(|| format!("move {m} reflected is not a face turn"))?
+                as u8;
+        }
+        Ok((conj, map))
     }
 
     /// The move each move becomes when conjugated by `r`: the face turn whose effect on the corners
@@ -761,18 +959,13 @@ impl Optimal {
         }
         self.twist_conj = twist_conj;
 
-        // Which rotation undoes each: the class's representative is reached by the inverse of the
-        // rotation that made the coordinate from it.
-        let probe = (
-            [3u8, 0, 1, 2, 4, 6, 5, 7, 9, 8, 11, 10],
-            [1u8, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0],
-        );
+        // Which symmetry undoes each: the class's representative is reached by the inverse of the
+        // symmetry that made the coordinate from it.
         let inverse: Vec<u8> = (0..SYMS)
             .map(|s| {
-                let once = self.sym_conj[s].edges(&probe.0, &probe.1);
                 (0..SYMS)
-                    .find(|&t| self.sym_conj[t].edges(&once.0, &once.1) == probe)
-                    .expect("the rotations keeping U–D form a group") as u8
+                    .find(|&t| self.sym_conj[s].then(&self.sym_conj[t]).is_identity())
+                    .expect("the symmetries keeping U–D form a group") as u8
             })
             .collect();
 
@@ -788,7 +981,7 @@ impl Optimal {
             }
             let class = class_rep.len() as u32;
             class_rep.push(fs as u32);
-            let mut stab = 0u8;
+            let mut stab = 0u16;
             self.edges_with(fs, &mut pieces, &mut flips);
             for (s, c) in self.sym_conj.iter().enumerate() {
                 let (p2, f2) = c.edges(&pieces, &flips);
@@ -1025,7 +1218,7 @@ impl Optimal {
         Ok(table)
     }
 
-    /// How many flip × slice classes the eight rotations make.
+    /// How many flip × slice classes the sixteen symmetries make.
     pub fn classes(&self) -> usize {
         self.class_rep.len()
     }
@@ -1403,7 +1596,7 @@ impl Optimal {
     }
 
     /// The tables as one vector of bytes, as [`Self::write_to`] streams them: for the standard
-    /// strength, whose 180 MB fit anywhere.
+    /// strength, whose 115 MB fit anywhere.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         self.write_to(&mut out)
@@ -1606,6 +1799,88 @@ mod tests {
         s
     }
 
+    /// A state's corners and edges as arrays: pieces and twists, pieces and flips.
+    fn arrays(state: &State, c: usize, e: usize) -> Arrays {
+        let (co, eo) = (&state.orbits[c], &state.orbits[e]);
+        (
+            std::array::from_fn(|i| co.pieces[i] as u8),
+            std::array::from_fn(|i| co.orientations[i]),
+            std::array::from_fn(|i| eo.pieces[i] as u8),
+            std::array::from_fn(|i| eo.orientations[i]),
+        )
+    }
+
+    #[test]
+    #[ignore = "conjugates every flip × slice coordinate sixteen times: run in release"]
+    fn the_reflection_is_its_own_inverse_and_swaps_turns_for_turns() {
+        let (p, o) = skeleton();
+        let other = (o.parts.ud_axis + 1) % 3;
+        let (mirror, map) = o.mirror(&p, other).unwrap();
+        assert!(mirror.then(&mirror).is_identity());
+        assert!(!mirror.is_identity());
+        for m in 0..MOVES {
+            assert_eq!(map[map[m] as usize] as usize, m, "move {m}");
+            // About the axis the plane is across, a turn keeps its sense about the axis and moves
+            // to the mirrored layer (R becomes L'); about the two in the plane, it keeps its layer
+            // and turns the other way (U becomes U').
+            let (a, b) = (&o.moves[m], &o.moves[map[m] as usize]);
+            assert_eq!(a.axis, b.axis, "move {m}");
+            if a.axis == other {
+                assert_eq!(a.amount, b.amount, "move {m}");
+                assert_ne!(a.layers, b.layers, "move {m}");
+            } else {
+                assert_eq!((a.amount + b.amount) % 4, 0, "move {m}");
+                assert_eq!(a.layers, b.layers, "move {m}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "conjugates every flip × slice coordinate sixteen times: run in release"]
+    fn reflecting_a_state_is_making_the_reflected_moves() {
+        // The reflection's arrays must be what making each move's reflection does: the oracle a
+        // reflection has instead of the turns a rotation is made of.
+        let (p, o) = skeleton();
+        let other = (o.parts.ud_axis + 1) % 3;
+        let (mirror, map) = o.mirror(&p, other).unwrap();
+        let (c, e) = (o.parts.corners, o.parts.edges);
+        let mut seed = 12_345u64;
+        for _ in 0..30 {
+            let (mut here, mut there) = (State::solved(&p), State::solved(&p));
+            for _ in 0..25 {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                let m = (seed >> 33) as usize % MOVES;
+                for (state, k) in [(&mut here, m), (&mut there, map[m] as usize)] {
+                    let t = &o.moves[k];
+                    state.apply_turn(&p, t.axis, t.layers.clone(), t.amount);
+                }
+            }
+            let (cp, ct, ep, ef) = arrays(&here, c, e);
+            let (cp2, ct2) = mirror.corners(&cp, &ct);
+            let (ep2, ef2) = mirror.edges(&ep, &ef);
+            assert_eq!((cp2, ct2, ep2, ef2), arrays(&there, c, e));
+        }
+    }
+
+    #[test]
+    #[ignore = "conjugates every flip × slice coordinate sixteen times: run in release"]
+    fn composing_conjugations_is_conjugating_twice() {
+        let (p, o) = skeleton();
+        let (c, e) = (o.parts.corners, o.parts.edges);
+        for seed in 0..10 {
+            let (cp, ct, ep, ef) = arrays(&scrambled(&p, seed, 25), c, e);
+            for a in &o.sym_conj {
+                for b in &o.sym_conj {
+                    let ab = a.then(b);
+                    let (cp1, ct1) = a.corners(&cp, &ct);
+                    let (ep1, ef1) = a.edges(&ep, &ef);
+                    assert_eq!(ab.corners(&cp, &ct), b.corners(&cp1, &ct1));
+                    assert_eq!(ab.edges(&ep, &ef), b.edges(&ep1, &ef1));
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_inverse_carried_is_the_scramble_undone() {
         // The dual lookup is sound only if what the node carries as the inverse is the state the
@@ -1689,7 +1964,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "conjugates every flip × slice coordinate eight times: run in release"]
+    #[ignore = "conjugates every flip × slice coordinate sixteen times: run in release"]
     fn every_frame_follows_the_state_move_by_move() {
         // The coordinates the search carries, moved by the relabelled moves, must be those read off
         // the state itself after the same move.
@@ -1715,63 +1990,71 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "conjugates every flip × slice coordinate eight times: run in release"]
+    #[ignore = "conjugates every flip × slice coordinate sixteen times: run in release"]
     fn a_state_and_its_symmetric_images_share_a_table_entry() {
-        // Folding by symmetry is right only if every image of a state under the eight rotations
+        // Folding by symmetry is right only if every image of a state under the sixteen symmetries
         // lands on the same entry; that checks the classes, the symmetry each coordinate gets, and
-        // the twist conjugation together.
+        // the twist conjugation together (which must not depend on where the corners are).
         let (p, o) = skeleton();
         let (c, e) = (o.parts.corners, o.parts.edges);
         for seed in 0..50 {
             let state = scrambled(&p, seed, 25);
             let here = o.node(&state).frames[0];
-            for r in &o.syms {
-                let (c2, e2) = conjugate(&state.orbits[c], &state.orbits[e], r);
+            let (cp, ct, ep, ef) = arrays(&state, c, e);
+            for (s, sym) in o.sym_conj.iter().enumerate() {
+                let (_, ct2) = sym.corners(&cp, &ct);
+                let (ep2, ef2) = sym.edges(&ep, &ef);
                 let image = Phase1 {
-                    twist: encode_orientation(&c2.orientations, 3) as u16,
-                    flip: encode_orientation(&e2.orientations, 2) as u16,
-                    slice: o.slice_of(&e2),
+                    twist: encode_orientation(&ct2, 3) as u16,
+                    flip: encode_orientation(&ef2, 2) as u16,
+                    slice: o.slice_of_array(&ep2),
                 };
-                assert_eq!(o.phase1_index(image), o.phase1_index(here), "seed {seed}");
+                assert_eq!(
+                    o.phase1_index(image),
+                    o.phase1_index(here),
+                    "seed {seed} symmetry {s}"
+                );
             }
         }
     }
 
     #[test]
-    #[ignore = "conjugates 24 million coordinates eight times: run in release"]
-    fn the_strong_table_folds_by_the_same_rotations() {
+    #[ignore = "conjugates 24 million coordinates sixteen times: run in release"]
+    fn the_strong_table_folds_by_the_same_symmetries() {
         // The symmetric images of a state share an entry of the strong table too.
         let (p, o) = skeleton_of(Strength::Strong);
         let (c, e) = (o.parts.corners, o.parts.edges);
         for seed in 0..30 {
             let state = scrambled(&p, seed, 25);
             let here = o.node(&state).frames[0];
-            for r in &o.syms {
-                let (c2, e2) = conjugate(&state.orbits[c], &state.orbits[e], r);
+            let (cp, ct, ep, ef) = arrays(&state, c, e);
+            for (s, sym) in o.sym_conj.iter().enumerate() {
+                let (_, ct2) = sym.corners(&cp, &ct);
+                let (ep2, ef2) = sym.edges(&ep, &ef);
                 let image = Phase1 {
-                    twist: encode_orientation(&c2.orientations, 3) as u16,
-                    flip: encode_orientation(&e2.orientations, 2) as u16,
-                    slice: o.slice_of(&e2),
+                    twist: encode_orientation(&ct2, 3) as u16,
+                    flip: encode_orientation(&ef2, 2) as u16,
+                    slice: o.slice_of_array(&ep2),
                 };
-                assert_eq!(o.phase1_index(image), o.phase1_index(here), "seed {seed}");
+                assert_eq!(
+                    o.phase1_index(image),
+                    o.phase1_index(here),
+                    "seed {seed} symmetry {s}"
+                );
             }
         }
     }
 
     #[test]
-    #[ignore = "conjugates every flip × slice coordinate eight times: run in release"]
-    fn the_eight_rotations_fold_flip_and_slice_into_about_an_eighth() {
+    #[ignore = "conjugates every flip × slice coordinate sixteen times: run in release"]
+    fn the_sixteen_symmetries_fold_flip_and_slice_into_kociembas_classes() {
+        // Kociemba's FlipUDSlice coordinate under the same sixteen symmetries has 64 430 classes.
         let (_, o) = skeleton();
-        let classes = o.classes();
-        let flipslices = FLIPS * SLICES;
-        assert!(
-            (flipslices / SYMS..flipslices / SYMS + 2_000).contains(&classes),
-            "{classes}"
-        );
+        assert_eq!(o.classes(), 64_430);
     }
 
     #[test]
-    #[ignore = "conjugates every flip × slice coordinate eight times: run in release"]
+    #[ignore = "conjugates every flip × slice coordinate sixteen times: run in release"]
     fn bytes_from_another_engine_are_refused() {
         let (p, o) = skeleton();
         let parts = o.parts;

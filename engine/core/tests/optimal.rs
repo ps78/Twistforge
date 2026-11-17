@@ -72,10 +72,11 @@ fn the_corner_table_has_korfs_distribution() {
 #[test]
 #[ignore = "builds the optimal tables, half a minute: run in release"]
 fn the_phase_one_table_unfolds_to_kociembas_distribution() {
-    // Folded by the eight rotations that keep the U–D axis, into 127 166 classes; read back over
-    // every one of the 2 217 093 120 coordinates it must give the published counts.
+    // Folded by the sixteen symmetries that keep the U–D axis (eight rotations, each with or
+    // without a reflection), into Kociemba's 64 430 classes; read back over every one of the
+    // 2 217 093 120 coordinates it must give the published counts.
     let (_, o) = solver();
-    assert_eq!(o.classes(), 127_166);
+    assert_eq!(o.classes(), 64_430);
     assert_eq!(
         o.phase1_unfolded(),
         [
