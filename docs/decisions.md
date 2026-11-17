@@ -1685,3 +1685,16 @@ strong table".
   rotation is precomputed as arrays, checked against conjugating by the turns.
 - **Not yet**: the "seconds" target for random states. Next, by gain per effort: the inverse
   state's bounds, the reflections, H48's coordinates.
+
+## 2026-11-17 — The optimal search also bounds by the inverse state (dual lookup)
+
+On the owner's pick of the first M5 speed step. m5-plan.md, "The dual lookup".
+
+- **The inverse is carried whole**, as arrays in each of the three frames, and looked up only for
+  a child the state's own bounds keep; at the leaves the state alone decides. No new table, no
+  change to the file format. `Optimal::set_dual(false)` (`DUAL=off` in the example) leaves it out,
+  for measuring only; the service and the CLI always have it on.
+- **Kept although the gain is a fifth, not the half the nodes suggest** (random 18-movers 14–48 s
+  on 16 threads, from 16–58 s): it costs no memory and nothing measurable when it does not cut, and
+  it is checked by its own tests. The search's cost is its lookups, so the next steps are the ones
+  that make each lookup stronger (the reflections, H48's coordinates), not ones that cut nodes.

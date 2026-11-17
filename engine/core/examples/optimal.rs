@@ -9,7 +9,8 @@
 //!
 //! The arguments: a file for the tables (read if it exists, else built and written), how many
 //! scrambles, and how many random moves each. `STRENGTH` is `standard` (the default) or `strong`;
-//! `THREADS` the search's threads (the tables always fill on every core).
+//! `THREADS` the search's threads (the tables always fill on every core); `DUAL=off` leaves out the
+//! inverse state's bounds, to measure what they gain.
 
 use std::ops::ControlFlow;
 use std::time::Instant;
@@ -39,7 +40,7 @@ fn main() {
         .unwrap_or(Strength::Standard);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let started = Instant::now();
-    let optimal = match std::fs::File::open(&path) {
+    let mut optimal = match std::fs::File::open(&path) {
         Ok(file) => Optimal::read_from(&p, parts, strength, &mut std::io::BufReader::new(file))
             .expect("the tables read back"),
         Err(_) => {
@@ -59,10 +60,14 @@ fn main() {
             o
         }
     };
+    // `DUAL=off` measures the search without the inverse state's bounds.
+    let dual = std::env::var("DUAL").as_deref() != Ok("off");
+    optimal.set_dual(dual);
     println!(
-        "tables: {:.2?}, {} classes",
+        "tables: {:.2?}, {} classes, dual lookup {}",
         started.elapsed(),
-        optimal.classes()
+        optimal.classes(),
+        if dual { "on" } else { "off" }
     );
     println!("corners by depth: {:?}", optimal.corner_distribution());
     println!(

@@ -67,6 +67,8 @@ The optimal solver's measurements (tables, their distributions, seeded scrambles
 STRENGTH=strong THREADS=16 cargo run --release -p twistforge-core --features threads --example optimal -- target/tables/optimal333-strong-v2.bin 3 40
 ```
 
+`DUAL=off` leaves out the inverse state's bounds (the dual lookup), to measure what they gain.
+
 The core is built without threads for WASM; the `threads` feature (on for the service and the
 CLI) lets the optimal search use every core.
 

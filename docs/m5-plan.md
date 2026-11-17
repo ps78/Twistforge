@@ -144,3 +144,49 @@ of gain per effort: the inverse state's bounds beside the state's (Korf's dual l
 reflections (half the table again, or the same memory for more), and H48's coordinates. And the
 target hardware: the strong tables need about 4 GB of memory; a 4 GB Pi would take the
 standard ones.
+
+### The dual lookup (2026-11-17)
+
+On the owner's pick of the first of those steps. A state and its inverse are equally far from
+solved, so the four bounds read off the inverse bound the state as well (Korf). No coordinate's move
+table follows the inverse (a move on the state is a move on the inverse from the other side), so
+the search carries it whole, as arrays in each of the three frames, twenty bytes moved per move
+(`Inverse::after`), and looks it up only for a child the state's own bounds keep. The table format
+is unchanged.
+
+**Oracle**: the inverse carried is the state the scramble undone reaches, in every frame and after
+every move (`the_inverse_carried_is_the_scramble_undone`, `every_frame_follows_the_state_move_by_move`);
+with the lookup off the answers are as long and the nodes no fewer
+(`the_dual_lookup_changes_the_nodes_not_the_lengths`); every answer is checked by look as before.
+
+**Measured** (i7-11800H, release, strong tables, 16 threads, the eight seeded 40-move scrambles of
+the strong table's measurement; `DUAL=off` in the example for the second column):
+
+| Seed | Length | Dual lookup | Without | Nodes with / without |
+| --- | --- | --- | --- | --- |
+| 0 | 18 | 13.8 s | 15.8 s | 41 M / 79 M |
+| 1 | 18 | 36.7 s | 48.2 s | 109 M / 244 M |
+| 2 | 18 | 37.0 s | 43.7 s | 105 M / 215 M |
+| 3 | 18 | 18.0 s | 23.1 s | 51 M / 110 M |
+| 4 | 18 | 47.7 s | 58.2 s | 148 M / 293 M |
+| 5 | 17 | 1.4 s | 1.7 s | 3.5 M / 6.6 M |
+| 6 | 17 | 4.0 s | 4.6 s | 12 M / 22 M |
+| 7 | 18 | 22.7 s | 29.2 s | 52 M / 108 M |
+
+Half the nodes, but a fifth less time in all (181 s against 225 s): 18-movers now 14–48 s, median
+about 30 s. On one thread with the standard table the gain is smaller still (5–10 %).
+
+**Why so little for half the nodes.** The search's time is its table lookups, about 30–40 ns
+each (counted with temporary probes, then removed), not its nodes. The children the inverse cuts
+off have each already paid for the state's own four lookups before the inverse's, and the subtrees
+they would have grown are small: the state's own bounds would have cut them a level or two later.
+So lookups fall by about 30 % where nodes fall by half. Tried and dropped, none measurably better:
+looking the inverse up only where the state's bound is at the limit, or only with seven or more
+moves left (the strong table leaves hardly any node below that); issuing the three frames' loads
+together so that their misses overlap; only the first frame's inverse (fewer lookups, more nodes,
+slower). Moving the inverse costs nothing measurable: carried and never looked up, the search is as
+fast as before.
+
+**Still open**: the "seconds" target. The dual lookup was the cheapest step and gives a fifth;
+what is left needs fewer lookups per node, not fewer nodes: the reflections (a table twice as
+strong in the same memory), then H48's coordinates.

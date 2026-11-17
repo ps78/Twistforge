@@ -11,6 +11,13 @@
 //!   of move tables serves the three *frames*, each with its own relabelling of the moves.
 //! - **The corners**: permutation × twist, an exact table over all 88 179 840.
 //!
+//! **The dual lookup.** A state and its inverse are equally far from solved, so the same four
+//! bounds read off the inverse bound the state too. The inverse is carried through the search as
+//! arrays (a move on the state is a move on the inverse from the other side, which no move table
+//! follows) and looked up only for children the state's own bounds keep. It halves the nodes
+//! searched but saves only a fifth of the time: the search's cost is its table lookups, and each
+//! child the inverse cuts off has already paid for the state's (docs/m5-plan.md).
+//!
 //! **Two strengths** ([`Strength`]). The standard table's slice coordinate is which four positions
 //! hold the middle-layer edges (495 values, 139 MB). The strong one also says in which order (11 880
 //! values, 3.3 GB): the distance to `G1` with the slice edges home, which is longer, so the search
@@ -325,12 +332,55 @@ struct Phase1 {
     slice: u16,
 }
 
-/// Everything the search carries per node: the phase-1 coordinates in each frame and the corner
-/// permutation.
+/// Everything the search carries per node: the phase-1 coordinates in each frame, the corner
+/// permutation, and the inverse state in each frame for the dual lookup.
 #[derive(Clone, Copy, Debug)]
 struct Node {
     frames: [Phase1; FRAMES],
     corners: u16,
+    inverse: [Inverse; FRAMES],
+}
+
+/// The inverse of a node's state, seen in one frame, as arrays: per position the piece there and
+/// its twist or flip. A move made on the state is made on the inverse from the other side
+/// (`(s·m)⁻¹ = m⁻¹·s⁻¹`), which no coordinate's move table can follow, so the inverse is carried
+/// whole, twenty bytes moved per move, and its coordinates are read off it only where the state's
+/// own bounds have not already cut the node off.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Inverse {
+    corners: [u8; 8],
+    twists: [u8; 8],
+    edges: [u8; 12],
+    flips: [u8; 12],
+}
+
+/// A move as arrays: where it takes each position and what it adds to the twist or flip there.
+#[derive(Clone, Copy, Debug)]
+struct MoveArrays {
+    corner_to: [u8; 8],
+    twist: [u8; 8],
+    edge_to: [u8; 12],
+    flip: [u8; 12],
+}
+
+impl Inverse {
+    /// The inverse after move `m` was made on the state: the move's inverse made first, which
+    /// renames each piece by where the move takes it and takes back what the move adds to it.
+    #[inline]
+    fn after(&self, m: &MoveArrays) -> Self {
+        let mut out = *self;
+        for h in 0..8 {
+            let i = self.corners[h] as usize;
+            out.corners[h] = m.corner_to[i];
+            out.twists[h] = (self.twists[h] + 3 - m.twist[i]) % 3;
+        }
+        for h in 0..12 {
+            let i = self.edges[h] as usize;
+            out.edges[h] = m.edge_to[i];
+            out.flips[h] = self.flips[h] ^ m.flip[i];
+        }
+        out
+    }
 }
 
 /// The optimal solver's tables, built once per puzzle.
@@ -343,6 +393,12 @@ pub struct Optimal {
     face: [u8; MOVES],
     /// Per move, what it does to the corners and to the edges.
     effects: Vec<(OrbitTransform, OrbitTransform)>,
+    /// The same, as arrays, for moving the inverse state.
+    move_arrays: [MoveArrays; MOVES],
+    /// Whether the search also bounds by the inverse state (on unless measuring without).
+    dual: bool,
+    /// Per edge piece: its index among the four slice edges, or `u8::MAX`.
+    slice_index: [u8; 12],
     /// How much the phase-1 table knows about the slice edges.
     strength: Strength,
     /// How many values the slice coordinate has: 495, or 11 880 with the order.
@@ -392,6 +448,18 @@ fn transform_of(o: &OrbitState) -> OrbitTransform {
         twists[h as usize] = o.orientations[p];
     }
     OrbitTransform::new(targets, twists)
+}
+
+/// The inverse of an orbit's state: the piece at position `p` is the one whose home is `p` in the
+/// state, there where the state has its home piece, twisted back by as much. Which way twists are
+/// taken back is checked against the scramble undone, in the tests.
+fn invert(o: &OrbitState, k: u8) -> OrbitState {
+    let mut out = o.clone();
+    for (p, &h) in o.pieces.iter().enumerate() {
+        out.pieces[h as usize] = p as u16;
+        out.orientations[h as usize] = (k - o.orientations[p]) % k;
+    }
+    out
 }
 
 /// FNV-1a's starting value.
@@ -492,19 +560,37 @@ impl Optimal {
             backward: turns.iter().map(|&(a, k)| whole(a, 4 - k)).collect(),
         };
 
+        let effects_cut: Vec<(OrbitTransform, OrbitTransform)> = effects
+            .iter()
+            .map(|m| {
+                (
+                    m.orbits[parts.corners].clone(),
+                    m.orbits[parts.edges].clone(),
+                )
+            })
+            .collect();
+        let move_arrays = std::array::from_fn(|m| {
+            let (c, e) = &effects_cut[m];
+            MoveArrays {
+                corner_to: std::array::from_fn(|i| c.targets[i] as u8),
+                twist: std::array::from_fn(|i| c.twists[i]),
+                edge_to: std::array::from_fn(|i| e.targets[i] as u8),
+                flip: std::array::from_fn(|i| e.twists[i]),
+            }
+        });
+        let mut slice_index = [u8::MAX; 12];
+        for (i, &p) in slice_positions.iter().enumerate() {
+            slice_index[p as usize] = i as u8;
+        }
+
         let mut o = Self {
             parts,
             moves,
             face,
-            effects: effects
-                .iter()
-                .map(|m| {
-                    (
-                        m.orbits[parts.corners].clone(),
-                        m.orbits[parts.edges].clone(),
-                    )
-                })
-                .collect(),
+            effects: effects_cut,
+            move_arrays,
+            dual: true,
+            slice_index,
             strength,
             slices: strength.slices(),
             slice_positions,
@@ -787,12 +873,7 @@ impl Optimal {
 
     /// The slice coordinate of edges given as an array of pieces.
     fn slice_of_array(&self, pieces: &[u8; 12]) -> u16 {
-        let mut at = [u8::MAX; 12];
-        for (p, &piece) in pieces.iter().enumerate() {
-            if let Some(i) = self.slice_positions.iter().position(|&s| s == piece) {
-                at[p] = i as u8;
-            }
-        }
+        let at: [u8; 12] = std::array::from_fn(|p| self.slice_index[pieces[p] as usize]);
         self.slice_of_pieces(&at)
     }
 
@@ -997,10 +1078,62 @@ impl Optimal {
             };
         }
         let arrangement: Vec<u8> = corners.pieces.iter().map(|&p| p as u8).collect();
+        let (ic, ie) = (invert(corners, 3), invert(edges, 2));
+        let inverse = std::array::from_fn(|f| {
+            let (c, e) = conjugate(&ic, &ie, &self.frames[f]);
+            Inverse {
+                corners: std::array::from_fn(|i| c.pieces[i] as u8),
+                twists: std::array::from_fn(|i| c.orientations[i]),
+                edges: std::array::from_fn(|i| e.pieces[i] as u8),
+                flips: std::array::from_fn(|i| e.orientations[i]),
+            }
+        });
         Node {
             frames,
             corners: rank_permutation(&arrangement) as u16,
+            inverse,
         }
+    }
+
+    /// The phase-1 coordinates of an inverse state in its frame.
+    #[inline]
+    fn dual_frame(&self, inv: &Inverse) -> Phase1 {
+        Phase1 {
+            twist: encode_orientation(&inv.twists, 3) as u16,
+            flip: encode_orientation(&inv.flips, 2) as u16,
+            slice: self.slice_of_array(&inv.edges),
+        }
+    }
+
+    /// The bound the inverse state gives: a state and its inverse are equally far from solved
+    /// (reverse the moves and invert each), so every bound on the inverse bounds the state too,
+    /// and the two often differ by a move or two. The largest of the four, stopping early once one
+    /// exceeds `limit`; zero when the dual lookup is off.
+    #[inline]
+    fn dual_bound(&self, n: &Node, limit: u8) -> u8 {
+        if !self.dual {
+            return 0;
+        }
+        let first = self.dual_frame(&n.inverse[0]);
+        let mut h = self.phase1.get(self.phase1_index(first));
+        if h > limit {
+            return h;
+        }
+        let corners = rank_permutation(&n.inverse[0].corners) as usize;
+        h = h.max(self.corners.get(corners * TWISTS + first.twist as usize));
+        for inv in &n.inverse[1..] {
+            if h > limit {
+                return h;
+            }
+            h = h.max(self.phase1.get(self.phase1_index(self.dual_frame(inv))));
+        }
+        h
+    }
+
+    /// Turns the dual lookup off or on (on by default): for measuring what it gains. The answers
+    /// are optimal either way; only the nodes searched differ.
+    pub fn set_dual(&mut self, on: bool) {
+        self.dual = on;
     }
 
     /// The node after move `m`, every bound unlooked at: the parallel search's prefixes, and the
@@ -1015,13 +1148,26 @@ impl Optimal {
             c.slice = self.slice_move[c.slice as usize * MOVES + k];
         }
         out.corners = self.corner_move[n.corners as usize * MOVES + m];
+        for (f, inv) in out.inverse.iter_mut().enumerate() {
+            *inv = inv.after(&self.move_arrays[self.conj[f][m] as usize]);
+        }
         out
     }
 
-    /// The estimate: the largest of the four lower bounds, stopping early once one exceeds
-    /// `limit`.
+    /// The estimate: the largest of the eight lower bounds (four on the state, four on its
+    /// inverse), stopping early once one exceeds `limit`.
     #[inline]
     fn bound(&self, n: &Node, limit: u8) -> u8 {
+        let h = self.own_bound(n, limit);
+        if h > limit {
+            return h;
+        }
+        h.max(self.dual_bound(n, limit))
+    }
+
+    /// The state's own four bounds, stopping early once one exceeds `limit`.
+    #[inline]
+    fn own_bound(&self, n: &Node, limit: u8) -> u8 {
         let mut h = self
             .corners
             .get(n.corners as usize * TWISTS + n.frames[0].twist as usize);
@@ -1039,14 +1185,14 @@ impl Optimal {
 
     /// The node after move `m` if its estimate is at most `limit`, else `None`. Each bound is
     /// looked at as soon as its coordinates are moved, cheapest first, so that the children cut
-    /// off (most of them) cost one or two lookups rather than all four and every frame moved.
+    /// off (most of them) cost one or two lookups rather than all four and every frame moved. The
+    /// inverse is moved, and its bounds looked at, only for a child the state's own bounds keep.
     #[inline]
     fn child(&self, n: &Node, m: usize, limit: u8) -> Option<Node> {
-        let mut out = *n;
-        out.corners = self.corner_move[n.corners as usize * MOVES + m];
-        for f in 0..FRAMES {
+        let mut frames = n.frames;
+        let corners = self.corner_move[n.corners as usize * MOVES + m];
+        for (f, c) in frames.iter_mut().enumerate() {
             let k = self.conj[f][m] as usize;
-            let c = &mut out.frames[f];
             c.twist = self.twist_move[c.twist as usize * MOVES + k];
             c.flip = self.flip_move[c.flip as usize * MOVES + k];
             c.slice = self.slice_move[c.slice as usize * MOVES + k];
@@ -1056,11 +1202,21 @@ impl Optimal {
             if f == 0
                 && self
                     .corners
-                    .get(out.corners as usize * TWISTS + c.twist as usize)
+                    .get(corners as usize * TWISTS + c.twist as usize)
                     > limit
             {
                 return None;
             }
+        }
+        let out = Node {
+            frames,
+            corners,
+            inverse: std::array::from_fn(|f| {
+                n.inverse[f].after(&self.move_arrays[self.conj[f][m] as usize])
+            }),
+        };
+        if self.dual_bound(&out, limit) > limit {
+            return None;
         }
         Some(out)
     }
@@ -1380,7 +1536,8 @@ impl<'a> Search<'a> {
         }
         let o = self.optimal;
         if left == 0 {
-            return o.bound(&node, 0) == 0 && self.solves();
+            // The state itself decides; its inverse's bounds would only repeat the answer.
+            return o.own_bound(&node, 0) == 0 && self.solves();
         }
         for m in 0..MOVES {
             if !o.allowed(last, m) {
@@ -1425,7 +1582,7 @@ mod tests {
     use super::*;
     use crate::compile::compile;
     use crate::cube::cube;
-    use crate::notation::apply;
+    use crate::notation::{apply, invert as undo};
     use crate::scramble::scramble;
     use crate::solve::three_by_three_parts;
 
@@ -1447,6 +1604,33 @@ mod tests {
         let mut s = State::solved(p);
         apply(p, &mut s, &scramble(p, seed, length));
         s
+    }
+
+    #[test]
+    fn the_inverse_carried_is_the_scramble_undone() {
+        // The dual lookup is sound only if what the node carries as the inverse is the state the
+        // scramble undone reaches, in every frame.
+        let (p, o) = skeleton();
+        for seed in 0..20 {
+            let moves = scramble(&p, seed, 25);
+            let mut state = State::solved(&p);
+            apply(&p, &mut state, &moves);
+            let mut back = State::solved(&p);
+            apply(&p, &mut back, &undo(&p, &moves));
+            let (node, read) = (o.node(&state), o.node(&back));
+            for f in 0..FRAMES {
+                assert_eq!(
+                    o.dual_frame(&node.inverse[f]),
+                    read.frames[f],
+                    "seed {seed} frame {f}"
+                );
+            }
+            assert_eq!(
+                rank_permutation(&node.inverse[0].corners) as u16,
+                read.corners,
+                "seed {seed}"
+            );
+        }
     }
 
     #[test]
@@ -1525,6 +1709,7 @@ mod tests {
                 let stepped = o.step(&node, m);
                 assert_eq!(stepped.frames, read.frames, "seed {seed} move {m}");
                 assert_eq!(stepped.corners, read.corners, "seed {seed} move {m}");
+                assert_eq!(stepped.inverse, read.inverse, "seed {seed} move {m}");
             }
         }
     }
