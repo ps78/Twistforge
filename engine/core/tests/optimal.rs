@@ -186,3 +186,40 @@ fn threads_find_the_answer_one_thread_finds() {
         assert_eq!(one, many, "seed {seed}");
     }
 }
+
+#[test]
+#[ignore = "builds the optimal tables, half a minute: run in release"]
+fn the_dual_lookup_changes_the_nodes_not_the_lengths() {
+    // A state and its inverse are equally far from solved, so bounding by both keeps every answer
+    // optimal; it may only search fewer nodes.
+    let (p, o) = solver();
+    let parts = three_by_three_parts(p).unwrap();
+    let mut without = Optimal::from_bytes(p, parts, Strength::Standard, &o.to_bytes()).unwrap();
+    without.set_dual(false);
+    let (mut with_nodes, mut without_nodes) = (0, 0);
+    for seed in 0..8 {
+        let mut state = State::solved(p);
+        apply(p, &mut state, &scramble(p, 200 + seed, 13));
+        let (mut a, mut b) = (0, 0);
+        let with = o
+            .solve(&state, &mut |pr| {
+                a = pr.nodes;
+                ControlFlow::Continue(())
+            })
+            .unwrap();
+        let plain = without
+            .solve(&state, &mut |pr| {
+                b = pr.nodes;
+                ControlFlow::Continue(())
+            })
+            .unwrap();
+        assert_eq!(with.len(), plain.len(), "seed {seed}");
+        assert_eq!(solve(&state), with.len(), "seed {seed}");
+        with_nodes += a;
+        without_nodes += b;
+    }
+    assert!(
+        with_nodes <= without_nodes,
+        "{with_nodes} > {without_nodes}"
+    );
+}
