@@ -82,7 +82,8 @@ Each toolchain's folder README has its commands: [engine/](engine/README.md),
 
 ## Conventions
 
-- **Engine (`engine/`)**: Rust, stable toolchain. `cargo fmt` clean and `cargo clippy` with
+- **Engine (`engine/`)**: Rust, pinned in `rust-toolchain.toml` (rustup installs it on first use),
+  the same in CI and in both Dockerfiles; a newer Rust is a change of its own. `cargo fmt` clean and `cargo clippy` with
   warnings denied. `///` doc comments on every public item that explain *why* as well as *what*
   (`#![warn(missing_docs)]`). Keep it plain: index-based arenas instead of reference graphs, owned
   data and no lifetimes at public boundaries. Speed-critical code has a `criterion` benchmark.

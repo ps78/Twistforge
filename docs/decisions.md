@@ -1698,3 +1698,20 @@ On the owner's pick of the first M5 speed step. m5-plan.md, "The dual lookup".
   on 16 threads, from 16–58 s): it costs no memory and nothing measurable when it does not cut, and
   it is checked by its own tests. The search's cost is its lookups, so the next steps are the ones
   that make each lookup stronger (the reflections, H48's coordinates), not ones that cut nodes.
+
+## 2026-11-17 — The Rust toolchain is pinned (1.100.0), the same locally, in CI and in Docker
+
+CI had failed on `main` since 2026-11-15: it installed the current stable, 1.100.0, whose clippy
+flags `needless_range_loop` where the index is also used otherwise (three loops in
+`solve/reduce.rs` and `solve/reduce5.rs`), while the development machine was still on 1.99.1,
+where the same `cargo clippy -D warnings` passed. Clippy is the second step of the engine job, so
+for five merges none of the engine's tests ran in CI.
+
+- **`rust-toolchain.toml` pins 1.100.0** with clippy, rustfmt and the WASM target; rustup installs
+  it on first use. CI asks for the same version (`dtolnay/rust-toolchain@1.100.0`) and both
+  Dockerfiles build on `rust:1.100-slim-trixie`.
+- **Why pin rather than follow stable:** a new stable must not fail `main` on code that passed on
+  the owner's machine, and a lint that changes is a change to review, not a surprise. The cost:
+  upgrading is by hand, in this file, the workflow and both Dockerfiles, with an entry here.
+- The three loops iterate their arrays with `enumerate` instead of a range; nothing they compute
+  changed.
