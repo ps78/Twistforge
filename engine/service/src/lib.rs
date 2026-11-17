@@ -7,7 +7,8 @@
 //!
 //! The API, in the JSON of `twistforge_core::protocol`:
 //!
-//! - `GET /health`: liveness and the engine version (later also which tables are loaded);
+//! - `GET /health`: liveness, the engine version, and whether the optimal 3×3×3 tables are loaded
+//!   (`optimal`: `loading`, `ready`, or `unavailable: …`; [`tables`]);
 //! - `POST /solve` with a `JobRequest`: starts a job, answers `202 {"jobId": ...}`;
 //! - `GET /jobs/{id}/events`: server-sent events, `progress` any number of times, then one of
 //!   `done`, `failed` or `cancelled`, after which the stream ends;
@@ -34,6 +35,10 @@ use tokio::sync::{Semaphore, watch};
 use tokio_stream::{Stream, StreamExt};
 use twistforge_core::protocol::{self, EngineInfo, JobEvent, JobProgress, JobRequest};
 use uuid::Uuid;
+
+pub mod tables;
+
+use tables::TablesStatus;
 
 /// Tunables of a running service.
 #[derive(Clone, Debug)]
@@ -71,6 +76,8 @@ struct Shared {
     config: ServiceConfig,
     jobs: Mutex<HashMap<Uuid, Job>>,
     slots: Semaphore,
+    /// Where the optimal 3×3×3 tables stand.
+    tables: Arc<Mutex<TablesStatus>>,
 }
 
 /// The service's state: the job table and the limit on running jobs.
@@ -85,7 +92,22 @@ impl AppState {
             config,
             jobs: Mutex::new(HashMap::new()),
             slots,
+            tables: Arc::new(Mutex::new(TablesStatus::Unavailable(
+                "no tables directory configured".into(),
+            ))),
         }))
+    }
+
+    /// Reads or builds the optimal 3×3×3 tables of `strength` in `dir` on a thread of their own, so the service
+    /// answers at once; `GET /health` says when they are ready.
+    pub fn load_tables(
+        &self,
+        dir: std::path::PathBuf,
+        strength: twistforge_core::solve::optimal::Strength,
+    ) {
+        *self.0.tables.lock().expect("tables status") = TablesStatus::Loading;
+        let status = self.0.tables.clone();
+        std::thread::spawn(move || tables::load_or_build(&dir, strength, &status));
     }
 }
 
@@ -105,14 +127,17 @@ pub fn router(state: AppState) -> Router {
 struct Health {
     status: &'static str,
     engine: EngineInfo,
+    /// The optimal 3×3×3 tables: `loading`, `ready`, or `unavailable: …`.
+    optimal: String,
 }
 
-/// `GET /health`: answers that the service is up and which engine it runs, so the host can show
-/// it on its status page.
-async fn health() -> Json<Health> {
+/// `GET /health`: answers that the service is up, which engine it runs and where the optimal
+/// tables stand, so the host can show it on its status page.
+async fn health(State(state): State<AppState>) -> Json<Health> {
     Json(Health {
         status: "ok",
         engine: twistforge_core::engine_info(),
+        optimal: state.0.tables.lock().expect("tables status").label(),
     })
 }
 

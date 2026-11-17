@@ -101,14 +101,28 @@ export function SolutionPanel({ result, step, playing, onGoTo, onTogglePlay, onC
   );
 }
 
-/** What the panel shows while a solver runs. */
-export function SolvingNote({ progress, onCancel }: { progress?: JobProgress; onCancel: () => void }) {
+/**
+ * What is shown while a solve runs: positions searched and time so far, with Cancel. An optimal
+ * search on the server also shows the length it is trying, which grows by one each time no
+ * solution of the length before was found.
+ */
+export function SolvingNote({
+  progress,
+  onCancel,
+  optimal = false,
+}: {
+  progress?: JobProgress;
+  onCancel: () => void;
+  optimal?: boolean;
+}) {
   return (
     <section className="solving" aria-live="polite">
       <p>
-        Solving…{" "}
+        {optimal ? "Searching for a shortest solution on the server…" : "Solving…"}{" "}
         <span className="count">
-          {progress ? `${progress.nodes.toLocaleString()} positions · ${(progress.elapsedMs / 1000).toFixed(1)} s` : ""}
+          {progress
+            ? `${optimal && progress.depth > 0 ? `trying ${progress.depth} moves · ` : ""}${progress.nodes.toLocaleString()} positions · ${(progress.elapsedMs / 1000).toFixed(1)} s`
+            : ""}
         </span>
       </p>
       <button onClick={onCancel}>Cancel</button>

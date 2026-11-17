@@ -70,7 +70,7 @@ export function describeResult(result: JobResult): string {
 
 /** How each solver is named to a person. */
 export const METHOD_NAMES: Record<SolveResult["method"], string> = {
-  optimal: "optimal table",
+  optimal: "optimal search",
   twoPhase: "two-phase",
   staged: "corners first, then commutators",
   reduction: "reduction: centres, edges, then two-phase",

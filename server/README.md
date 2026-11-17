@@ -7,7 +7,7 @@ The engine is not in this process: solves go to the Rust solver service over HTT
 | --- | --- |
 | `Api.Host/Program.cs` | Composition: cross-origin isolation, static files, `/api`, the SPA fallback. |
 | `Api.Host/Solver/` | `/api/solve`, `/api/solve/jobs/{id}/events`, `/api/solve/jobs/{id}`: forwarded verbatim to the service, the event stream unbuffered. Unreachable service → 502. |
-| `Api.Host/Health/` | `/api/health`: the host, the solver (and its engine version), the database. Always 200. |
+| `Api.Host/Health/` | `/api/health`: the host, the solver (its engine version, and whether its optimal 3×3×3 tables are `loading`, `ready` or `unavailable: …`), the database. Always 200. |
 | `Api.Host/CrossOriginIsolation.cs` | COOP/COEP on every response, which threads in the WASM engine will need. |
 | `Api.Host.Tests/` | In-memory host (`WebApplicationFactory`) with a fake solver service. |
 

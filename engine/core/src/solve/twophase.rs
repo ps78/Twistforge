@@ -789,7 +789,7 @@ impl TwoPhase {
 }
 
 /// Orientation digits of every position but the last, base `k`; the last makes the sum zero.
-fn encode_orientation(ori: &[u8], k: u8) -> u32 {
+pub(super) fn encode_orientation(ori: &[u8], k: u8) -> u32 {
     ori[..ori.len() - 1]
         .iter()
         .rev()
@@ -798,7 +798,7 @@ fn encode_orientation(ori: &[u8], k: u8) -> u32 {
 
 /// The orientations a coordinate stands for: base-`k` digits for all but the last piece, whose
 /// orientation makes the sum zero.
-fn decode_orientation(mut coord: u32, k: u8, out: &mut [u8]) {
+pub(super) fn decode_orientation(mut coord: u32, k: u8, out: &mut [u8]) {
     let k32 = u32::from(k);
     let n = out.len();
     let mut sum = 0u32;

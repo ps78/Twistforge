@@ -5,7 +5,8 @@
       "name": "solver",
       "runtimeExecutable": "target/release/twistforge-service.exe",
       "runtimeArgs": [
-        "127.0.0.1:8091"
+        "127.0.0.1:8091",
+        "target/tables"
       ],
       "port": 8091
     },

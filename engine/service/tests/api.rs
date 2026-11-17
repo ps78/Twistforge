@@ -62,6 +62,27 @@ async fn health_reports_the_engine() {
     let health: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(health["status"], "ok");
     assert_eq!(health["engine"]["name"], "twistforge-engine");
+    // No tables directory was given: the optimal 3×3×3 is unavailable, and says why.
+    let optimal = health["optimal"].as_str().unwrap();
+    assert!(optimal.starts_with("unavailable"), "{optimal}");
+}
+
+#[tokio::test]
+async fn an_optimal_three_by_three_without_tables_fails_with_a_reason() {
+    let app = app();
+    let id = start(
+        &app,
+        json!({"kind": "solve", "puzzle": {"family": "cube", "size": 3},
+               "moves": "R U F'", "method": "optimal"}),
+    )
+    .await;
+    let events = events(&app, &id).await;
+    let (name, last) = events.last().unwrap();
+    assert_eq!(name, "failed", "{last}");
+    assert!(
+        last["message"].as_str().unwrap().contains("tables"),
+        "{last}"
+    );
 }
 
 #[tokio::test]

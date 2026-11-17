@@ -12,7 +12,7 @@ name = "twistforge"
 path = "src/main.rs"
 
 [dependencies]
-twistforge-core.workspace = true
+twistforge-core = { workspace = true, features = ["threads"] }
 serde_json.workspace = true
 
 [lints]

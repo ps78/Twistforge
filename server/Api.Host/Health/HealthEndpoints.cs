@@ -43,14 +43,20 @@ public static class HealthEndpoints
             using var response = await client.GetAsync(new Uri("health", UriKind.Relative), timeout.Token);
             if (!response.IsSuccessStatusCode)
             {
-                return new SolverHealth(false, null);
+                return new SolverHealth(false, null, null);
             }
             using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
-            return new SolverHealth(true, json.RootElement.TryGetProperty("engine", out var engine) ? engine.Clone() : null);
+            var root = json.RootElement;
+            return new SolverHealth(
+                true,
+                root.TryGetProperty("engine", out var engine) ? engine.Clone() : null,
+                root.TryGetProperty("optimal", out var optimal) && optimal.ValueKind == JsonValueKind.String
+                    ? optimal.GetString()
+                    : null);
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException)
         {
-            return new SolverHealth(false, null);
+            return new SolverHealth(false, null, null);
         }
     }
 
@@ -88,4 +94,8 @@ public sealed record HealthReport(string Status, SolverHealth Solver, string Dat
 /// <summary>What the solver service said about itself.</summary>
 /// <param name="Reachable">Whether it answered its health check.</param>
 /// <param name="Engine">The engine's name and version as the service reported them, passed through untouched.</param>
-public sealed record SolverHealth(bool Reachable, JsonElement? Engine);
+/// <param name="Optimal">
+/// Where the optimal 3×3×3 tables stand (<c>loading</c>, <c>ready</c>, <c>unavailable: …</c>), as the
+/// service said; <c>null</c> from a service too old to say.
+/// </param>
+public sealed record SolverHealth(bool Reachable, JsonElement? Engine, string? Optimal);
