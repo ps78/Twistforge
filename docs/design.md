@@ -423,7 +423,7 @@ Twistforge/
 ├── docs/
 │   ├── design.md             this file
 │   ├── decisions.md          append-only decision log
-│   └── m1-plan.md … m4-plan.md one plan per milestone, from M1 on
+│   └── m1-plan.md … m6-plan.md one plan per milestone, from M1 on
 ├── engine/                   Rust crates
 │   ├── core/                 model, geometry compiler, state, notation, group theory; the JSON protocol;
 │   │                         solve/: commutator solver, distance tables, two-phase (a module, not a crate:
@@ -488,7 +488,7 @@ Each one ships something usable.
 | **M3** | Solve a cube | Generic commutator solver; 2×2 optimal; 3×3 two-phase; solution playback. Then N×N reduction. **Built 2026-11-06 except true reduction** (big cubes are solved in stages meanwhile); **the 4×4×4 and the 5×5×5 reduced 2026-11-15**, about 88 HTM against 232 staged and 147 against 373, see [m3-plan.md](m3-plan.md). |
 | **M4** | All families | Cuboids, Pyraminx sizes, Megaminx sizes, bandaged cubes in engine, renderer and solvers. **Started 2026-11-06: the classic Pyraminx (optimal solver) and Megaminx (commutators), in engine, both bridges, renderer and Play page; 2026-11-07: every Pyraminx from 3 to 10 layers and the Megaminx at 3, 5, 7, 9 (commutators); then the octahedra and icosahedra, each by faces and by vertices, all solved by commutators; 2026-11-08: the shape-shifting cuboids, 2 to 10 per side, played but not yet solved; 2026-11-09: the owner's bandaged cube, solved optimally, then the cuboid solver (shape first, then colours); 2026-11-14: the Skewb and Skewb Ultimate, solved optimally, Mirror Blocks, and Meffert's Pocket Cube, solved optimally; 2026-11-16: the cuboid gaps, the 9×10×10 solved**, see [m4-plan.md](m4-plan.md). |
 | **M5** | Optimal 3×3 | Table generation (CLI), server solve jobs with progress and cancel; measure on target hardware. **Started 2026-11-16: the solver (phase 1 seen along three axes, and the corners), its tables built by the CLI or by the service at start (strong: 3.4 GB in about a minute on every core, 1.7 GB since folded by reflections too (2026-11-17); standard: 180 MB, now 115 MB), optimal solves as server jobs from the Play page**; random states take 16–60 s on 16 threads of the development machine, 14–48 s with the dual lookup (2026-11-17), short of the "seconds" target, see [m5-plan.md](m5-plan.md). |
-| **M6** | Camera scan | Guided capture, colour classification, validation, correction UI — cubes first. |
+| **M6** | Camera scan | Guided capture, colour classification, validation, correction UI — cubes first. **Started 2026-11-17: reading a state off its colours in the engine (`readLook`), the Scan page (a net painted by hand or filled by the camera, corrected, sent to Play in its own colours); not yet tried on a real camera**, see [m6-plan.md](m6-plan.md). |
 | **M7** | Builder studio | Shape mods, cut-plane offsets, image projection, appearance-derived solved state, projects. |
 | **M8** | *(optional)* Mechanisms + printing | Custom axes/cuts, mechanism validation, printable piece export. |
 

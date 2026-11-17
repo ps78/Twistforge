@@ -7,7 +7,7 @@ conflict.
 
 ## State
 
-**M0 (skeleton), M1 (engine core: cubes), M2 (play a cube) and M3 (solve a cube) are built, M4 (all families) is mostly built, and M5 (the optimal 3×3×3) is started**
+**M0 (skeleton), M1 (engine core: cubes), M2 (play a cube) and M3 (solve a cube) are built, M4 (all families) is mostly built, M5 (the optimal 3×3×3) and M6 (camera scan) are started**
 (2026-11-07): the three toolchains, both bridges, Docker Compose and CI; then the geometry
 compiler, states, notation and Schreier–Sims for N×N×N, with the group-order tests passing for
 2…10 ([docs/m1-plan.md](docs/m1-plan.md)); then the Three.js renderer, drag to turn, animation,
@@ -53,7 +53,11 @@ ends (two scrambles in 48), building any cube-shaped cuboid in the app, more ban
 core behind the `threads` feature), its tables built by `twistforge tables` or by the service at
 start (strong, 1.7 GB since the reflections, by default; standard, 115 MB, with `TWISTFORGE_OPTIMAL=standard`), and
 optimal solves as server jobs from the Play page; random states take 14–48 s on 16 threads with the dual lookup (the inverse state's bounds too, 2026-11-17)
-([docs/m5-plan.md](docs/m5-plan.md)). See
+([docs/m5-plan.md](docs/m5-plan.md)). M6 (camera scan) is started (2026-11-17): `read.rs` and the
+`readLook` request turn one colour label per sticker into a state (as a setup) or say what is
+wrong; the Scan page (`ui/apps/twistforge/src/scan/`) fills a flat net by hand or by the camera
+(guided capture, classification under the colour counts), corrects it, and sends it to Play in
+its own colours; not yet tried on a real camera ([docs/m6-plan.md](docs/m6-plan.md)). See
 [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
 Do not settle one silently. Record the outcome in [docs/decisions.md](docs/decisions.md).
 

@@ -1734,3 +1734,64 @@ On the owner's choice (memory, knowing it would not bring speed). m5-plan.md, "T
 - **Docker's default memory limit for the solver: 3 GB** (was 5 GB), since the strong tables need
   about 2 GB while they are built.
 - Why it matters: the hosting decision. The strong tables now fit a 4 GB Pi, not yet measured there.
+
+## 2026-11-17 — M6 is planned: a scanned state is read by the engine from labels and returned as a setup
+
+On the owner's "plan M6", after they declared the Square-1 not needed and the optimal solver fast
+enough. [m6-plan.md](m6-plan.md) has the plan; nothing is built yet.
+
+- **The browser sends one colour label per sticker, not colours.** Its labels are its own colour
+  clusters; the engine finds which label is which of the puzzle's colours from the pieces (a
+  corner's labels must be some corner's colours in its cyclic order). So a real puzzle with another
+  colour scheme reads, a mirrored scheme is reported as such, and the browser never has to name a
+  colour. Pixels and colour work stay in the browser (principle: camera images never leave the
+  device); judging a state stays in the engine, with tests.
+- **A state is read with the stabiliser chain** (`StabiliserChain::element_where`), as the cuboid
+  solver already reads a shape: one search that respects parity and alike pieces, on the same chain
+  the group-order tests build. No per-puzzle reader.
+- **The read state is returned as a setup** (the inverse of a fast solve, checked by look), not as
+  orbits on the wire. The Play page then holds a scanned puzzle as it holds a scrambled one, and
+  `SolveRequest`, history, undo and the optimal jobs stay as they are. Revisited if the fast solve
+  is too slow on the big cubes.
+- **Hand entry (a net editor) comes before the camera**: useful alone, testable without a device,
+  and it is the correction screen the camera needs.
+- **Jamming puzzles are not scanned in M6**: their look depends on a shape that a face-by-face
+  overlay cannot see.
+- **Left open for the owner**: keeping some photos in the repository for tuning, the user's own
+  colours in Play, and whether Scan is a page or a button on Play.
+
+## 2026-11-17 — M6: the owner's three decisions
+
+- **Photos of real puzzles are kept in the repository, downscaled** (640 px on the long side,
+  JPEG), beside the sampled colours and the truth, for tuning the sampling. The app itself still
+  sends no image anywhere.
+- **The Play page shows a scanned puzzle in its real colours**, the ones the camera saw, not the
+  app's palette. So `ReadLook` answers with the colour each label stands for, and the Play page
+  takes face colours from the scan.
+- **Scan is a page of its own**; a scanned puzzle is *sent to Play*, where it is solved like any
+  scrambled one.
+
+## 2026-11-17 — M6, steps 1 to 6 built: what changed from the plan
+
+m6-plan.md, "Built so far".
+
+- **No `Mirrored` problem.** Labels are matched to colours freely, and the mirror image of a state
+  with two opposite colours swapped is itself a state, so a scan taken in a mirrored order cannot
+  be told from a real puzzle. It reads, as the mirror image; the plan's promise to report it was
+  wrong.
+- **The read turns the puzzle whole** by each rotation until the reference piece is home: on a
+  4×4×4 renaming colours is not enough, since its wings are mirror pairs.
+- **One result shape on the wire** (`valid`, `moves`, `turns`, `faceLabels`, `problems`) rather
+  than two: `faceLabels` is what a page needs to draw the scanned colours, and one shape is simpler
+  to mirror in TypeScript.
+- **The balanced assignment is exact** (successive shortest paths over the colour clusters): the
+  first version, greedy then pair swaps, stopped short of the best on small cases checked by brute
+  force.
+- **No frame worker and no scan lab yet**: a face is read from one captured frame on the page,
+  which is cheap; the worker is for work on every frame (steady-frame capture, detection), not yet
+  built. The Scan page with **Keep for the test set** stands in for the lab.
+- **`pnpm dev:https`** (`vite --mode https`, `@vitejs/plugin-basic-ssl` 2.3.0, a new dev
+  dependency) serves the dev server over https on the LAN, since a phone on plain http gets no
+  camera. The `/__scans` endpoint that keeps test scans exists on the dev server only.
+- **Not yet tried on a device**: the camera has been checked in pieces only.
+
