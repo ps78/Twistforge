@@ -9,7 +9,7 @@ $LocalHostPort = 5180
 $LocalSolverPort = 8091
 $LocalSolverExe = Join-Path $Root 'target\release\twistforge-service.exe'
 $LocalHostDir = Join-Path $Root 'server\Api.Host'
-$LocalHostExe = Join-Path $LocalHostDir 'bin\Debug\net10.0\Twistforge.Api.Host.exe'
+$LocalHostExe = Join-Path $LocalHostDir 'bin\Debug\net11.0\Twistforge.Api.Host.exe'
 
 function Write-Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
 function Write-Fail([string]$Text) { Write-Host "ERROR: $Text" -ForegroundColor Red }

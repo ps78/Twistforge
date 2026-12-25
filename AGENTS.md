@@ -96,7 +96,7 @@ Each toolchain's folder README has its commands: [engine/](engine/README.md),
   internal Rust types into either API.
 - **The solver service is internal only.** No published port, no auth of its own. Only the host
   reaches it, over the Docker network. Never expose it directly.
-- **Host (`server/`)**: C# / .NET 10, nullable enabled, async throughout, XML doc comments on public
+- **Host (`server/`)**: C# / .NET 11, nullable enabled, async throughout, XML doc comments on public
   members that explain *why*. The build stays at zero warnings.
 - **Front end (`ui/`)**: React + TypeScript + Vite in a pnpm workspace.
 - **Every function, type and class has a header comment**, private ones and test helpers too,

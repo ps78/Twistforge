@@ -40,7 +40,7 @@ COPY --from=wasm /pkg packages/engine/pkg
 RUN pnpm --filter twistforge build
 
 # --- 3. The host ---------------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS host
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS host
 WORKDIR /src/server
 COPY server/Directory.Build.props ./
 COPY server/Api.Host/Api.Host.csproj Api.Host/
@@ -49,7 +49,7 @@ COPY server/Api.Host Api.Host
 COPY --from=ui /src/server/Api.Host/wwwroot Api.Host/wwwroot
 RUN dotnet publish Api.Host/Api.Host.csproj -c Release --no-restore -o /app
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 WORKDIR /app
 COPY --from=host /app .
 # The image's default user is the unprivileged `app`, and it listens on 8080.
