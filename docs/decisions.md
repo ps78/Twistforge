@@ -1795,3 +1795,9 @@ m6-plan.md, "Built so far".
   camera. The `/__scans` endpoint that keeps test scans exists on the dev server only.
 - **Not yet tried on a device**: the camera has been checked in pieces only.
 
+
+## 2026-12-25 — The host moves to .NET 11
+
+- **Everything .NET moves together**: the target framework, CI's SDK, both Docker images,
+  `Microsoft.AspNetCore.Mvc.Testing` and Npgsql, and the build output path in `tools/run/common.ps1`.
+  A newer runtime image alone fails: an app built for .NET 10 does not start on .NET 11.
