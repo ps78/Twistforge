@@ -40,7 +40,7 @@ COPY --from=wasm /pkg packages/engine/pkg
 RUN pnpm --filter twistforge build
 
 # --- 3. The host ---------------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS host
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS host
 WORKDIR /src/server
 COPY server/Directory.Build.props ./
 COPY server/Api.Host/Api.Host.csproj Api.Host/
