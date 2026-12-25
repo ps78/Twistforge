@@ -25,7 +25,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 
 # --- 2. The PWA ----------------------------------------------------------------------------------
 FROM node:26-trixie-slim AS ui
-RUN corepack enable
+# Node no longer ships corepack since version 25.
+RUN npm install -g corepack && corepack enable
 WORKDIR /src/ui
 COPY ui/package.json ui/pnpm-lock.yaml ui/pnpm-workspace.yaml ui/tsconfig.base.json ./
 COPY ui/apps/twistforge/package.json apps/twistforge/
