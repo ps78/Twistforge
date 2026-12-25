@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
  && wasm-bindgen --target web --out-dir /pkg target/wasm32-unknown-unknown/release/twistforge_wasm.wasm
 
 # --- 2. The PWA ----------------------------------------------------------------------------------
-FROM node:24-trixie-slim AS ui
+FROM node:26-trixie-slim AS ui
 RUN corepack enable
 WORKDIR /src/ui
 COPY ui/package.json ui/pnpm-lock.yaml ui/pnpm-workspace.yaml ui/tsconfig.base.json ./
