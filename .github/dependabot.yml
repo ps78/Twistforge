@@ -1,0 +1,47 @@
+# Dependabot version updates: one entry per ecosystem, pointed at where its manifests live.
+# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+
+version: 2
+updates:
+  # the Rust workspace: the root Cargo.toml and every crate under engine/.
+  # A wasm-bindgen bump also needs WASM_BINDGEN_VERSION changed in ci.yml and in the host's Dockerfile.
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  # the .NET solution under server/
+  - package-ecosystem: "nuget"
+    directory: "/server"
+    schedule:
+      interval: "weekly"
+
+  # the pnpm workspace; Dependabot reads pnpm-lock.yaml through the npm ecosystem
+  - package-ecosystem: "npm"
+    directory: "/ui"
+    schedule:
+      interval: "weekly"
+
+  # the base images of the solver's and the host's Dockerfiles
+  - package-ecosystem: "docker"
+    directories:
+      - "/engine/service"
+      - "/server/Api.Host"
+    schedule:
+      interval: "weekly"
+
+  # the database image in docker-compose.yml. A new major version of Postgres cannot read the old
+  # one's data directory, and CI starts from an empty volume, so it would not notice.
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+
+  # the actions in the workflows
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
