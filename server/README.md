@@ -1,6 +1,6 @@
 # server/
 
-The ASP.NET Core host (.NET 10). It serves the PWA from `Api.Host/wwwroot` and owns `/api`.
+The ASP.NET Core host (.NET 11). It serves the PWA from `Api.Host/wwwroot` and owns `/api`.
 The engine is not in this process: solves go to the Rust solver service over HTTP.
 
 | Path | What |

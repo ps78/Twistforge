@@ -403,7 +403,7 @@ deployment shape apply here too, as designs to follow. The code is written fresh
 | 3D | **Three.js** (possibly via react-three-fiber) | PBR, shadows and environment lighting off the shelf. MultiSudoku hand-writes WebGL, which is fine for cells but not for realistic plastic. |
 | CSG / meshes | **manifold-3d** (WASM) | Robust boolean operations for pieces, shape mods and printable STL output. |
 | Camera | `getUserMedia` + a worker, no ML at first | Classical colour work is enough for guided capture. |
-| Server | **ASP.NET Core** (.NET 10) minimal APIs, serves the PWA same-origin | Serves the app, forwards solves to the solver service, and later stores designs and handles login. |
+| Server | **ASP.NET Core** (.NET 11) minimal APIs, serves the PWA same-origin | Serves the app, forwards solves to the solver service, and later stores designs and handles login. |
 | Storage | IndexedDB on the device; **PostgreSQL** + EF Core on the server when designs need syncing | |
 | Hosting | Docker Compose; the Pi + Cloudflare Tunnel shape of the other projects, or a VPS | Depends on what the optimal 3×3 tables need, see open decision 3. |
 | CI | GitHub Actions: `cargo fmt/clippy/test`, the WASM build, `dotnet build/test`, `pnpm typecheck/test/build` | Three toolchains, one pipeline. |
@@ -433,7 +433,7 @@ Twistforge/
 │   └── cli/                  table generation, benchmarks, batch solving
 ├── server/                   .NET
 │   ├── Twistforge.sln
-│   ├── Directory.Build.props shared C# settings (net10.0, nullable, zero warnings)
+│   ├── Directory.Build.props shared C# settings (net11.0, nullable, zero warnings)
 │   ├── Api.Host/             ASP.NET host: PWA, /api, forwards solve jobs to the service; its Dockerfile
 │   └── Api.Host.Tests/
 ├── ui/                       pnpm workspace
