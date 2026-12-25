@@ -1,6 +1,6 @@
 # server/
 
-The ASP.NET Core host (.NET 10). It serves the PWA from `Api.Host/wwwroot` and owns `/api`.
+The ASP.NET Core host (.NET 11). It serves the PWA from `Api.Host/wwwroot` and owns `/api`.
 The engine is not in this process: solves go to the Rust solver service over HTTP.
 
 | Path | What |
@@ -19,6 +19,9 @@ An unknown `/api/...` path is a 404, never the PWA shell.
 | --- | --- | --- |
 | `Solver:BaseUrl` | `http://solver:8080` (Development: `http://127.0.0.1:8091`) | The service has no published port; only the host reaches it. |
 | `ConnectionStrings:Db` | unset | Optional until designs are stored; without it the health report says `not configured`. |
+
+`global.json` names the .NET SDK. Dependabot installs the one it asks for; without it, it cannot read
+projects that target a newer .NET than its own, and closes their updates as "no longer a dependency".
 
 ## Commands
 

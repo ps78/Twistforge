@@ -24,8 +24,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
  && wasm-bindgen --target web --out-dir /pkg target/wasm32-unknown-unknown/release/twistforge_wasm.wasm
 
 # --- 2. The PWA ----------------------------------------------------------------------------------
-FROM node:24-trixie-slim AS ui
-RUN corepack enable
+FROM node:26-trixie-slim AS ui
+# Node no longer ships corepack since version 25.
+RUN npm install -g corepack && corepack enable
 WORKDIR /src/ui
 COPY ui/package.json ui/pnpm-lock.yaml ui/pnpm-workspace.yaml ui/tsconfig.base.json ./
 COPY ui/apps/twistforge/package.json apps/twistforge/
@@ -40,7 +41,7 @@ COPY --from=wasm /pkg packages/engine/pkg
 RUN pnpm --filter twistforge build
 
 # --- 3. The host ---------------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS host
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS host
 WORKDIR /src/server
 COPY server/Directory.Build.props ./
 COPY server/Api.Host/Api.Host.csproj Api.Host/
@@ -49,7 +50,7 @@ COPY server/Api.Host Api.Host
 COPY --from=ui /src/server/Api.Host/wwwroot Api.Host/wwwroot
 RUN dotnet publish Api.Host/Api.Host.csproj -c Release --no-restore -o /app
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 WORKDIR /app
 COPY --from=host /app .
 # The image's default user is the unprivileged `app`, and it listens on 8080.
