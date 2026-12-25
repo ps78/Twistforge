@@ -20,6 +20,9 @@ An unknown `/api/...` path is a 404, never the PWA shell.
 | `Solver:BaseUrl` | `http://solver:8080` (Development: `http://127.0.0.1:8091`) | The service has no published port; only the host reaches it. |
 | `ConnectionStrings:Db` | unset | Optional until designs are stored; without it the health report says `not configured`. |
 
+`global.json` names the .NET SDK. Dependabot installs the one it asks for; without it, it cannot read
+projects that target a newer .NET than its own, and closes their updates as "no longer a dependency".
+
 ## Commands
 
 ```bash
