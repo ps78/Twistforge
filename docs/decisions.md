@@ -1801,3 +1801,12 @@ m6-plan.md, "Built so far".
 - **Everything .NET moves together**: the target framework, CI's SDK, both Docker images,
   `Microsoft.AspNetCore.Mvc.Testing` and Npgsql, and the build output path in `tools/run/common.ps1`.
   A newer runtime image alone fails: an app built for .NET 10 does not start on .NET 11.
+
+## 2026-12-26 — The licence: PolyForm Noncommercial 1.0.0
+
+- **[LICENSE.md](../LICENSE.md), the same as GrooveVault**, so that the repository can go public. Why
+  (owner's choice): anyone may use, change and share it for non-commercial purposes. It makes the
+  source available but is not an open-source licence in the OSI sense, since it rules out commercial use.
+- **The dependencies allow it**: permissive, but for one MPL-2.0 build tool (lightningcss) and CC-BY
+  browser data (caniuse-lite), both used unmodified and only to build.
+- **CI's token is read-only**, since a public repository also runs CI on outside pull requests.

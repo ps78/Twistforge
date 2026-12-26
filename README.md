@@ -77,3 +77,7 @@ repository's own processes; anything else on port 5180 or 8091 is reported and l
 To check a running Compose stack end to end, as CI does, run `tools/smoke/compose-smoke.sh` from Git
 Bash. For working on one part at a time (the Vite dev server, a single test suite), see the READMEs
 of [engine/](engine/README.md), [server/](server/README.md) and [ui/](ui/README.md).
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): free for personal and other non-commercial use.

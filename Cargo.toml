@@ -6,7 +6,7 @@ members = ["engine/core", "engine/wasm", "engine/service", "engine/cli"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
-license = "UNLICENSED"
+license = "PolyForm-Noncommercial-1.0.0"
 publish = false
 
 [workspace.dependencies]

@@ -1,6 +1,7 @@
 {
   "name": "@twistforge/engine",
   "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "description": "The Rust engine as WebAssembly, plus the TypeScript types of its JSON protocol.",
   "exports": {

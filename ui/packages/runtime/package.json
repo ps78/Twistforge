@@ -1,6 +1,7 @@
 {
   "name": "@twistforge/runtime",
   "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "description": "The puzzle runtime: states, applying compiled moves, undo and redo. Tiny, no search, no notation.",
   "exports": {
