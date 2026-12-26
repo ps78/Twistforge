@@ -507,3 +507,6 @@ node_modules/
 
 # Local-mode logs from start.ps1 -Local
 /.run/
+
+# The optimal solver's tables, built on its first local start
+/tables/
