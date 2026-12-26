@@ -1,6 +1,7 @@
 {
   "name": "@twistforge/render",
   "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "description": "The Three.js renderer: piece meshes from the compiled cells, the scene, turn animation, drag to turn.",
   "exports": {

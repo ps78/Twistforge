@@ -107,6 +107,9 @@ Each toolchain's folder README has its commands: [engine/](engine/README.md),
   and an entry in `docs/decisions.md` for every decision.
 - `docs/decisions.md` is append-only: newest entry at the bottom, dated, with the reason.
 - Commit or push only when asked. Split unrelated work into separate commits.
+- **Licence.** Twistforge is PolyForm Noncommercial 1.0.0 ([LICENSE.md](LICENSE.md)). A new
+  dependency needs a licence that allows publishing it under that: permissive (MIT, BSD, Apache-2.0,
+  ISC), or MPL-2.0 used unmodified. No GPL or AGPL code is linked or copied in.
 - **Everything is written from scratch.** Do not copy code from any earlier project.
   `../PermutationPuzzleSolver`, `../PermutationPuzzle` and `../RubiksCube-TwophaseSolver` (GPL) are
   earlier solver attempts. `../MultiSudoku` and `../SabaiThai` share the host, front-end and

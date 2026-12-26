@@ -542,8 +542,7 @@ the server as its own service, and all code is written from scratch.*
    measurements (M5).
 4. **Accounts.** Not needed until designs sync to a server. The one-time-code login of
    MultiSudoku/SabaiThai is the design to follow, rewritten here rather than copied.
-5. **License**: decided when the repository goes public. Until then it stays private and
-   unlicensed.
+5. **License**: decided, PolyForm Noncommercial 1.0.0 ([LICENSE.md](../LICENSE.md)).
 6. **Third-party libraries.** "From scratch" covers puzzle and solver code. General-purpose
    libraries (Three.js, manifold-3d, axum, serde, …) are used, not rewritten. Whether a
    puzzle-specific library such as cubing.js is ever a dependency is decided case by case, and its
