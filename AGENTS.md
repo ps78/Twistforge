@@ -58,7 +58,7 @@ optimal solves as server jobs from the Play page; random states take 14–48 s o
 wrong; the Scan page (`ui/apps/twistforge/src/scan/`) fills a flat net by hand or by the camera
 (guided capture, classification under the colour counts), corrects it, and sends it to Play in
 its own colours; a cube's faces are found by themselves while it is turned (`detect.ts`, `collect.ts`,
-and `assembleFaces` in the engine, 2027-01-02), not yet tried on a real camera ([docs/m6-plan.md](docs/m6-plan.md)). See
+and `assembleFaces` in the engine, 2027-01-02), tried once on a real camera ([docs/m6-plan.md](docs/m6-plan.md)). See
 [docs/design.md#milestones](docs/design.md#milestones). Open decisions are listed in the design.
 Do not settle one silently. Record the outcome in [docs/decisions.md](docs/decisions.md).
 

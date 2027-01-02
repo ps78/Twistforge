@@ -54,7 +54,7 @@ pnpm build
 `pnpm wasm` builds the engine to WebAssembly and needs the Rust toolchain described in
 `engine/README.md`. Run it before `typecheck` and `test`: the app's types import the generated
 glue, and the runtime and render tests run against the real engine.
-`pnpm build` runs it too. `pnpm dev` serves on `http://localhost:5173` with the same COOP/COEP
+`pnpm build` runs it too, and `pnpm dev` and `pnpm dev:https` when the engine's sources are newer than what was built. `pnpm dev` serves on `http://localhost:5173` with the same COOP/COEP
 headers as the host, and proxies `/api` to the host on port 5180, which in turn needs the solver
 service on 8091 for the server half of the page. `pnpm dev:https` serves the same over https on every
 interface with a self-signed certificate (`@vitejs/plugin-basic-ssl`), so a phone on the LAN can

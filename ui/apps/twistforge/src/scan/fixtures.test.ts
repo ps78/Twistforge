@@ -27,7 +27,8 @@ describe("the classifier on kept scans", () => {
   it.skipIf(scans.length === 0)("reads at least nine in ten with no correction", () => {
     const report = scans.map(([file, scan]) => {
       const sizes = [...new Set(scan.truth)].map((t) => scan.truth.filter((x) => x === t).length);
-      return { file, wrong: misread(classify(scan.samples, sizes, anchorsOf(compileSync(scan.puzzle))).labels, scan.truth) };
+      const puzzle = compileSync(scan.puzzle);
+      return { file, wrong: misread(classify(scan.samples, sizes, anchorsOf(puzzle), puzzle.stickers.map((s) => s.face)).labels, scan.truth) };
     });
     for (const { file, wrong } of report) console.log(`${file}: ${wrong} stickers misread`);
     const right = report.filter((r) => r.wrong === 0).length;

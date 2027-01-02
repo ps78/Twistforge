@@ -9,8 +9,9 @@
   },
   "scripts": {
     "wasm": "pnpm --filter @twistforge/engine build:wasm",
-    "dev": "pnpm --filter twistforge dev",
-    "dev:https": "pnpm --filter twistforge dev:https",
+    "wasm:stale": "pnpm --filter @twistforge/engine build:wasm:stale",
+    "dev": "pnpm wasm:stale && pnpm --filter twistforge dev",
+    "dev:https": "pnpm wasm:stale && pnpm --filter twistforge dev:https",
     "build": "pnpm wasm && pnpm --filter twistforge build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test"

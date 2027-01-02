@@ -11,7 +11,7 @@ import type { CompiledPuzzle, PuzzleSpec } from "@twistforge/engine";
 import { solver } from "../engine/solver";
 import { CameraNote, smallJpeg, useCamera } from "./camera";
 import type { Classified, Rgb } from "./classify";
-import { arranged, Collector, putTogether, type Collected, type PutTogether } from "./collect";
+import { arranged, Collector, putTogether, sidesOf, type Collected, type PutTogether } from "./collect";
 import { EDGE_LEVELS, type FoundFace } from "./detect";
 import type { LookAnswer, LookRequest } from "./detect.worker";
 import type { Net } from "./net";
@@ -166,17 +166,25 @@ export function AutoCapture({
     };
   }, [on, collector, puzzle, spec, net, n, video]);
 
-  /** Forgets a face, to be looked at again. */
+  const count = puzzle.faces.length;
+  // As the user sees them: one tile a side, and never more than the puzzle has. What else was taken
+  // for a side is kept for trying, but seen least.
+  const sides = sidesOf(faces, count, n);
+  const least = sides.map((s) => s[0]!.seen).sort((a, b) => b - a)[count - 1] ?? 0;
+  const shown = sides.filter((s) => s[0]!.seen >= least).slice(0, count);
+
+  /** Forgets a side, every reading of it, to be looked at again. */
   const drop = (id: number) => {
-    collector.drop(id);
-    photos.current.delete(id);
+    for (const face of sides.find((s) => s[0]!.id === id) ?? []) {
+      collector.drop(face.id);
+      photos.current.delete(face.id);
+    }
     setFaces(collector.collected());
   };
 
-  const count = puzzle.faces.length;
   const prompt =
     error ??
-    (faces.length >= count
+    (shown.length >= count
       ? "These sides do not fit together yet. Keep turning: every look makes the colours surer. Tap a side that looks wrong to take it again."
       : lost
         ? "No side found. Turn one side to the camera, all of it in the picture, in good light and with few fingers on it."
@@ -197,14 +205,14 @@ export function AutoCapture({
       <div className="capture-controls automatic">
         <div className="capture-top">
           <h2 aria-live="polite">
-            {Math.min(faces.length, count)} of {count} sides found
+            {shown.length} of {count} sides found
           </h2>
           {controls}
         </div>
         <p className={`capture-prompt${error ? " error" : ""}`}>{prompt}</p>
         <div className="face-tiles">
-          {[...Array(Math.max(count, faces.length)).keys()].map((i) => (
-            <FaceTile key={faces[i]?.id ?? `empty-${i}`} face={faces[i]} n={n} onDrop={drop} />
+          {[...Array(count).keys()].map((i) => (
+            <FaceTile key={shown[i]?.[0]!.id ?? `empty-${i}`} face={shown[i]?.[0]} n={n} onDrop={drop} />
           ))}
         </div>
         <div className="capture-nav">

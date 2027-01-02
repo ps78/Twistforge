@@ -194,7 +194,7 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
       setCapturing(null);
       setWays(null);
       const sizes = puzzle.faces.map((_, f) => puzzle.stickers.filter((s) => s.face === f).length);
-      const classified = classify(captured.samples, sizes, anchorsOf(puzzle));
+      const classified = classify(captured.samples, sizes, anchorsOf(puzzle), puzzle.stickers.map((s) => s.face));
       setScan({ samples: captured.samples, photos: captured.photos, classified });
       setTool({ kind: "next" });
       setSaved(null);

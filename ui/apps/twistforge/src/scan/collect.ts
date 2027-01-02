@@ -64,6 +64,9 @@ const VIEWS = 9;
 /** How far apart, in Lab with lightness counting a third, two stickers may look and be one colour in other light. */
 const SAME = 22;
 
+/** The same for faces of one colour all over, which do not tell the light: less than red and orange are apart. */
+const SAME_PLAIN = 14;
+
 /** The cells of an `n`×`n` face turned a quarter clockwise `times` times: what lies at each place then. */
 export function spin<T>(cells: readonly T[], n: number, times: number): T[] {
   let out = [...cells];
@@ -76,25 +79,73 @@ function unlike(p: Lab, q: Lab): number {
   return Math.hypot((p[0] - q[0]) / 3, p[1] - q[1], p[2] - q[2]);
 }
 
+/** How far apart two looks' exposures may be, and how far a channel may stray from the exposure, as logarithms of linear light. */
+const EXPOSURE = 1;
+const TINT = 0.25;
+/** An sRGB channel in linear light, roughly, and back. */
+const toLight = (v: number) => (v / 255) ** 2.2;
+const fromLight = (v: number) => 255 * Math.min(1, v) ** (1 / 2.2);
+/** A colour in light `gain` times as strong, channel by channel. */
+const inLight = (c: Rgb, gain: Rgb): Rgb => c.map((v, k) => fromLight(toLight(v) * gain[k]!)) as Rgb;
+
+/** The middle value of some numbers. */
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return (sorted[(sorted.length - 1) >> 1]! + sorted[sorted.length >> 1]!) / 2;
+}
+
 /**
- * Whether two views show one face, and how `b` must be turned to lie as `a`: the turn with the
- * least difference, when no more than one sticker in nine differs by more than light explains,
- * and not the middle one, which on a puzzle with fixed centres no other face shares. Only
- * stickers clearly seen in both are compared (a finger is no sticker), and there must be enough.
+ * The change of light that best makes the colours `b` those of `a`: the median over the stickers,
+ * so that one under a finger does not count, and no more than a camera's own settings change. A
+ * tint is allowed little, or an orange face would pass for a red one.
  */
-export function sameFace(a: Seen, b: Seen, n: number): number | null {
-  const [p, q] = [a.cells.map(labOf), b.cells.map(labOf)];
-  let best: { turn: number; total: number; off: number; middle: number } | null = null;
+function gainOf(a: readonly Rgb[], b: readonly Rgb[]): Rgb {
+  // The floor keeps near-black channels, all noise, from counting for much.
+  const shift = [0, 1, 2].map((k) => median(a.map((c, i) => Math.log((toLight(c[k]!) + 0.03) / (toLight(b[i]![k]!) + 0.03)))));
+  const exposure = Math.max(-EXPOSURE, Math.min(EXPOSURE, median(shift)));
+  return shift.map((s) => Math.exp(exposure + Math.max(-TINT, Math.min(TINT, s - exposure)))) as Rgb;
+}
+
+/**
+ * Whether two views show one face, and how `b` must be turned, and in what light it must be seen,
+ * to be as `a`: the turn with the least difference once the light is evened out, when hardly any
+ * sticker differs still. Where there is a middle sticker it must agree, since on a puzzle with
+ * fixed centres no other face shares it, and then a few more others may differ. Only stickers
+ * clearly seen in both are compared (a finger is no sticker), and there must be enough.
+ *
+ * A face of one colour all over could be any other in the right light, so its light is left as it is.
+ */
+function match(a: Seen, b: Seen, n: number): { turn: number; gain: Rgb } | null {
+  const p = a.cells.map(labOf);
+  /** Whether all the stickers seen clearly look alike. */
+  const plain = (s: Seen) => {
+    const labs = s.cells.filter((_, i) => s.sure[i]).map(labOf);
+    return labs.every((c) => unlike(labs[0]!, c) < SAME_PLAIN);
+  };
+  const same = plain(a) || plain(b) ? SAME_PLAIN : SAME;
+  let best: { turn: number; gain: Rgb; total: number; off: number; middle: number } | null = null;
   for (let turn = 0; turn < 4; turn++) {
     const sure = spin(b.sure, n, turn);
-    const gaps = spin(q, n, turn).map((c, i) => unlike(p[i]!, c));
-    const clear = gaps.filter((_, i) => sure[i] && a.sure[i]);
+    const cells = spin(b.cells, n, turn);
+    const clear = [...cells.keys()].filter((i) => sure[i] && a.sure[i]);
     if (clear.length < 0.45 * n * n) continue;
-    const total = clear.reduce((s, g) => s + Math.min(g, 60), 0) / clear.length;
-    if (!best || total < best.total) best = { turn, total, off: clear.filter((g) => g > SAME).length, middle: n % 2 ? gaps[(n * n - 1) / 2]! : 0 };
+    const gain: Rgb = same === SAME_PLAIN ? [1, 1, 1] : gainOf(clear.map((i) => a.cells[i]!), clear.map((i) => cells[i]!));
+    const gaps = cells.map((c, i) => unlike(p[i]!, labOf(inLight(c, gain))));
+    const total = clear.reduce((s, i) => s + Math.min(gaps[i]!, 60), 0) / clear.length;
+    if (!best || total < best.total) best = { turn, gain, total, off: clear.filter((i) => gaps[i]! > same).length, middle: n % 2 ? gaps[(n * n - 1) / 2]! : 0 };
   }
-  return best && best.off <= Math.floor((n * n) / 9) && best.middle <= SAME ? best.turn : null;
+  return best && best.off <= Math.floor((n * n) / (n % 2 ? 4 : 9)) && best.middle <= same ? best : null;
 }
+
+/** Whether two views show one face, and how `b` must be turned to lie as `a`, or null. */
+export const sameFace = (a: Seen, b: Seen, n: number): number | null => match(a, b, n)?.turn ?? null;
+
+/** A view turned, and in light evened out, as `onto` says. */
+const laid = (view: View, { turn, gain }: { turn: number; gain: Rgb }, n: number): View => ({
+  cells: spin(view.cells, n, turn).map((c) => inLight(c, gain)),
+  sure: spin(view.sure, n, turn),
+  quality: view.quality,
+});
 
 /** The faces collected so far, fed one picture at a time. */
 export class Collector {
@@ -116,9 +167,9 @@ export class Collector {
     let run = null;
     let view: View = { cells: found.cells, sure: found.sure, quality: found.quality };
     for (const r of this.runs) {
-      const turn = sameFace(r.views.at(-1)!, found, this.n);
-      if (turn === null) continue;
-      view = { cells: spin(found.cells, this.n, turn), sure: spin(found.sure, this.n, turn), quality: found.quality };
+      const onto = match(r.views.at(-1)!, found, this.n);
+      if (!onto) continue;
+      view = laid(view, onto, this.n);
       run = r;
       break;
     }
@@ -127,17 +178,30 @@ export class Collector {
     run.at = time;
     if (run.views.length < STEADY) return { kind: "unsure" };
     for (const face of this.faces) {
-      const onto = sameFace(merged(face.views), view, this.n);
-      if (onto === null) continue;
+      const onto = match(merged(face.views), view, this.n);
+      if (!onto) continue;
       face.seen++;
       const better = view.quality > face.views[0]!.quality;
-      face.views = [...face.views, { cells: spin(view.cells, this.n, onto), sure: spin(view.sure, this.n, onto), quality: view.quality }].sort((a, b) => b.quality - a.quality);
-      face.views = trimmed(face.views);
+      face.views = trimmed([...face.views, laid(view, onto, this.n)]);
+      this.absorb(face);
       return { kind: "known", id: face.id, better };
     }
     const id = this.nextId++;
     this.faces.push({ id, views: [...run.views].sort((a, b) => b.quality - a.quality), seen: run.views.length });
     return { kind: "new", id };
+  }
+
+  /** Takes into `face` every other one that, now that it is better known, turns out to be the same. */
+  private absorb(face: { id: number; views: View[]; seen: number }) {
+    for (const other of this.faces) {
+      const onto = other === face ? null : match(merged(face.views), merged(other.views), this.n);
+      if (!onto) continue;
+      face.views = trimmed([...face.views, ...other.views.map((v) => laid(v, onto, this.n))]);
+      face.seen += other.seen;
+      // The one found first keeps its place and number.
+      face.id = Math.min(face.id, other.id);
+      this.faces = this.faces.filter((f) => f !== other).sort((a, b) => a.id - b.id);
+    }
   }
 
   /** The faces collected, in the order they were found. */
@@ -171,12 +235,12 @@ function merged(views: View[]): { cells: Rgb[]; sure: boolean[] } {
 }
 
 /**
- * The views worth keeping, out of some sorted best first: the best few, and any other that
+ * The views worth keeping, best first: the best few, and any other that
  * clearly saw a sticker which those kept before it saw at most twice.
  */
 function trimmed(views: View[]): View[] {
   const kept: View[] = [];
-  for (const view of views)
+  for (const view of [...views].sort((a, b) => b.quality - a.quality))
     if (kept.length < VIEWS || view.sure.some((s, i) => s && kept.filter((k) => k.sure[i]).length < 3)) kept.push(view);
   return kept;
 }
@@ -239,19 +303,58 @@ export function labellings(classified: Classified, most: number): number[][] {
   return out;
 }
 
-/** Which faces to try as the puzzle's when more were collected than it has: those seen most first. */
-export function choices(collected: readonly Collected[], faces: number, most: number): Collected[][] {
+/** How alike two middle stickers are, in whatever light, when they are surely one; and when they may be, if there are too many. */
+const ONE_CENTRE = 11;
+const MAYBE_ONE_CENTRE = 24;
+
+/**
+ * The collected faces as the puzzle's sides: several readings of one side, which differ by more
+ * than light (a finger, a glint), come together, the one seen most first. On an odd cube the middle
+ * stickers tell: two alike are one side, and while there are more sides than the puzzle has, so
+ * are the two most alike. An even cube has none, so there each face is a side.
+ *
+ * It is for counting and showing them, and for what to try first. No reading is lost by it: red and
+ * orange middles can be taken for one.
+ */
+export function sidesOf(collected: readonly Collected[], faces: number, n: number): Collected[][] {
+  const sides = collected.map((c) => [c]);
+  if (n % 2 === 0) return sides;
+  const middle = (c: Collected) => labOf(c.cells[(n * n - 1) / 2]!);
+  for (;;) {
+    let best: { a: number; b: number; gap: number } | null = null;
+    for (let a = 0; a < sides.length; a++)
+      for (let b = a + 1; b < sides.length; b++) {
+        const gap = Math.min(...sides[a]!.flatMap((p) => sides[b]!.map((q) => unlike(middle(p), middle(q)))));
+        if (!best || gap < best.gap) best = { a, b, gap };
+      }
+    if (!best || best.gap > (sides.length > faces ? MAYBE_ONE_CENTRE : ONE_CENTRE)) return sides;
+    sides[best.a] = [...sides[best.a]!, ...sides[best.b]!].sort((p, q) => q.seen - p.seen);
+    sides.splice(best.b, 1);
+  }
+}
+
+/**
+ * Which faces to try as the puzzle's when more were collected than it has: those seen most first,
+ * and choices with one reading of each side before any with two of the same.
+ */
+export function choices(collected: readonly Collected[], faces: number, most: number, sides: readonly Collected[][] = collected.map((c) => [c])): Collected[][] {
   const byCount = [...collected].sort((a, b) => b.seen - a.seen);
+  const side = new Map(sides.flatMap((s, i) => s.map((c) => [c.id, i] as const)));
   const out: Collected[][] = [];
+  let apart = true;
   /** Extends a choice by faces from `from` on. */
   const extend = (chosen: Collected[], from: number) => {
     if (out.length >= most) return;
     if (chosen.length === faces) {
-      out.push(chosen);
+      // The second time round, only those the first left out.
+      if (apart || new Set(chosen.map((c) => side.get(c.id))).size < faces) out.push(chosen);
       return;
     }
-    for (let i = from; i < byCount.length; i++) extend([...chosen, byCount[i]!], i + 1);
+    for (let i = from; i < byCount.length; i++)
+      if (!apart || chosen.every((c) => side.get(c.id) !== side.get(byCount[i]!.id))) extend([...chosen, byCount[i]!], i + 1);
   };
+  extend([], 0);
+  apart = false;
   extend([], 0);
   return out;
 }
@@ -295,9 +398,9 @@ export async function putTogether(
   const middle = anchorsOf(puzzle)?.find((s) => puzzle.stickers[s]!.face === 0);
   const ofFirst = stickersByCell(puzzle, net, 0, n).sort((a, b) => a - b);
   const anchors = middle === undefined ? null : [...Array(count).keys()].map((f) => f * per + ofFirst.indexOf(middle));
-  for (const faces of choices(collected, count, CHOICES)) {
+  for (const faces of choices(collected, count, CHOICES, sidesOf(collected, count, n))) {
     const samples = samplesOf(faces.map((f) => f.cells), puzzle, net, n);
-    const classified = classify(samples, puzzle.faces.map(() => per), anchors);
+    const classified = classify(samples, puzzle.faces.map(() => per), anchors, samples.map((_, i) => Math.floor(i / per)));
     // Something else than stickers was read: too much of it, and what fits may fit by chance. One
     // such sticker is known from the rest, since every colour appears a fixed number of times.
     if (classified.misfit.filter((d) => d > NO_STICKER).length > 1) continue;

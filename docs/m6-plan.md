@@ -351,5 +351,19 @@ coloured light, noise, blur) and not on a real camera:
   time round, without a click. In the 4×4×4's film a 4×4 grid of tiles hangs on the wall and was counted
   as a side for a while: the count then runs ahead and the page says that the sides do not fit yet.
 
-**Open**: real cameras and real hands; the other puzzles' faces (the grid is square by construction);
+**The first try on a real camera** (the owner, 2027-01-02). All six sides were read, and then:
+
+- *The page ran against an old engine* ("unknown variant"): the built engine is not in git, and the
+  dev server did not build it. It now does, when the sources are newer.
+- *One side was listed as several, and red came out as two reds.* A phone sets its exposure and white
+  balance anew for every side, which the drawn films did not show. Views are now evened out for
+  light before they are compared (`gainOf`; not for a side of one colour, which says nothing about the
+  light); on an odd cube two readings with one middle colour count as one side (`sidesOf`), and no
+  more sides are shown than the puzzle has; and the classifier evens out the sides against each other
+  (`looks`), in both captures. Measured on made-up colours, 30 cubes each, red and orange close and
+  the light strongly different from side to side: right at once for 26 instead of 19 of the 3×3×3s and
+  23 instead of 15 of the 5×5×5s; a scrambled 3×3×3 comes out as six sides. A *solved* cube whose red
+  and orange are close can still have those two sides taken for one.
+
+**Open**: more real cameras and hands; the other puzzles' faces (the grid is square by construction);
 which of several ways, from seeing how the puzzle is turned from one face to the next.

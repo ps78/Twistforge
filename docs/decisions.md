@@ -1844,3 +1844,15 @@ It was listed as not in M6.
   ways remain, the user is shown them rather than given one in silence.
 - **Cubes only, by the shape of the faces** (square grids), and the side-by-side capture stays: for the
   other puzzles, and for when the automatic one fails.
+
+## 2027-01-02 — M6: every look at a side has light of its own
+
+After the owner's first automatic scan: a side was listed several times, and red came out as two.
+
+- **Light is evened out per side**, when views are compared and when colours are classified, because a
+  phone sets exposure and white balance anew as the cube turns. Bounded, the tint most, or orange
+  would pass for red.
+- **On an odd cube the centre says which side it is.** Readings are grouped for counting and showing,
+  none is thrown away: red and orange centres can be taken for one, and the engine still decides.
+- **The dev server builds the engine when its sources are newer.** The page and the engine change
+  together, and only one of them was in git.

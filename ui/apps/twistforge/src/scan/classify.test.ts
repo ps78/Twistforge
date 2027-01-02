@@ -57,6 +57,15 @@ function samePartition(labels: number[], truth: number[]): boolean {
 }
 
 describe("classification", () => {
+  it("tells red from orange when the camera's light changed from side to side", () => {
+    const { samples, truth } = stickers(9, [255, 255, 255], 0.03, 4, 3);
+    // Sides of nine stickers of mixed colours, each in an exposure and a tint of its own.
+    const light = [[1, 1, 1], [0.62, 0.66, 0.6], [0.85, 0.78, 0.8], [0.55, 0.52, 0.58], [0.95, 0.9, 1], [0.7, 0.74, 0.68]];
+    const looks = samples.map((_, i) => (Math.floor(i / 9) * 5 + i) % 6);
+    const seen = samples.map((c, i) => c.map((v, k) => v * light[looks[i]!]![k]!) as Rgb);
+    expect(samePartition(classify(seen, Array<number>(6).fill(9), null, looks).labels, truth)).toBe(true);
+  });
+
   it.each([
     ["daylight", [255, 255, 255] as Rgb],
     ["a warm lamp", [255, 215, 160] as Rgb],

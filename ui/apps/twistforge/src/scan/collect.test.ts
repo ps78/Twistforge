@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { compileSync, resultSync } from "@twistforge/engine/node";
 import type { AssembleFacesResult, PuzzleSpec } from "@twistforge/engine";
 import type { Rgb } from "./classify";
-import { Collector, gridSize, putTogether, sameFace, spin, stickersByCell, type PutTogether } from "./collect";
+import { choices, Collector, gridSize, putTogether, sameFace, sidesOf, spin, stickersByCell, type PutTogether } from "./collect";
 import { EDGE_LEVELS, findFace, type FoundFace } from "./detect";
 import { layoutNet } from "./net";
 import { film, REAL, scrambled } from "./testFilm";
@@ -89,6 +89,11 @@ describe("collecting faces", () => {
     expect(sameFace(seen(face), seen(later), 3)).toBe(3);
     const other = face.map((c, i): Rgb => (i === 4 ? BLUE : c));
     expect(sameFace(seen(face), seen(other), 3)).toBeNull();
+    // The camera's exposure and white balance have changed.
+    const brighter = face.map(([r, g, b]): Rgb => [r * 0.72, g * 0.68, b * 0.8]);
+    expect(sameFace(seen(face), seen(brighter), 3)).toBe(0);
+    // A plain red side is not a plain orange one.
+    expect(sameFace(seen(face.map(() => RED)), seen(face.map(() => ORANGE)), 3)).toBeNull();
     // Three stickers under a finger.
     const held = face.map((c, i): Rgb => (i % 3 === 0 ? [205, 150, 120] : c));
     expect(sameFace(seen(face), seen(held), 3)).toBeNull();
@@ -104,6 +109,18 @@ describe("collecting faces", () => {
     const wall: Rgb[] = face.map(() => [150, 140, 125]);
     const kinds = [face, wall, face, wall, face, wall, face].map((cells, i) => collector.add(view(cells), i * 100).kind);
     expect(kinds).toEqual(["unsure", "unsure", "unsure", "unsure", "new", "new", "known"]);
+  });
+
+  it("counts two readings of a side with one centre once, and tries them apart first", () => {
+    // A face of a 3×3×3 by its centre, the rest of it `rest`, seen so many times.
+    const reading = (id: number, centre: Rgb, rest: Rgb, seen: number) => ({ id, cells: [...Array(9).keys()].map((i) => (i === 4 ? centre : rest)), sure: Array<boolean>(9).fill(true), seen, quality: 0.8 });
+    const all = Object.values(REAL).map((c, i) => reading(i + 1, c, BLUE, 5));
+    const again = reading(7, REAL.F!.map((v) => v * 0.9) as Rgb, RED, 9);
+    const sides = sidesOf([...all, again], 6, 3);
+    expect(sides.map((s) => s.map((c) => c.id)).sort()).toEqual([[1], [2], [3], [4], [6], [7, 5]].sort());
+    const [first, second] = choices([...all, again], 6, 28, sides);
+    expect(first!.map((c) => c.id).sort()).toEqual([1, 2, 3, 4, 6, 7]);
+    expect(second!.map((c) => c.id).sort()).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
   it("orders a face's cells as the net shows them", () => {

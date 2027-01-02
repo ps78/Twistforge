@@ -171,17 +171,26 @@ export function balancedAssign(cost: number[][], sizes: number[]): number[] {
  * `anchors`, when known, are one sticker of each colour (an odd cube's fixed centres,
  * `anchorsOf`): the groups start from them and each keeps its own, which tells red from orange
  * where their stickers alone would run together.
+ *
+ * `looks`, when given, says for each sticker which look of the camera it was seen in. A camera sets
+ * its exposure and white balance anew for every face, so that one red comes out as two: the looks
+ * are evened out against each other before the last word.
  */
-export function classify(samples: Rgb[], sizes: number[], anchors: readonly number[] | null = null, seed = 1): Classified {
+export function classify(samples: Rgb[], sizes: number[], anchors: readonly number[] | null = null, looks: readonly number[] | null = null, seed = 1): Classified {
   const k = sizes.length;
   const perColour = Math.round(samples.length / k);
-  const balanced = whiteBalance(samples, perColour);
-  const labs = balanced.map(labOfLinear);
+  let balanced = whiteBalance(samples, perColour);
+  let labs = balanced.map(labOfLinear);
   // A few starts from different seeds; the one whose stickers sit closest to their colours wins.
   let best: { labels: number[]; centres: Lab[]; total: number } | null = null;
   for (let start = 0; start < (anchors ? 1 : RESTARTS); start++) {
     const run = cluster(labs, sizes, seed + start * 7919, anchors);
     if (!best || run.total < best.total) best = run;
+  }
+  for (let round = 0; looks && round < LEVELLINGS; round++) {
+    balanced = levelled(balanced, best!.labels, looks);
+    labs = balanced.map(labOfLinear);
+    best = cluster(labs, sizes, seed, anchors, best!.labels);
   }
   const { labels, centres } = best!;
 
@@ -205,6 +214,30 @@ export function classify(samples: Rgb[], sizes: number[], anchors: readonly numb
 
 /** How many k-means starts a classification tries. */
 const RESTARTS = 4;
+/** How many times the looks are evened out and the stickers grouped again. */
+const LEVELLINGS = 6;
+/** How many stickers' worth of doubt there is that a look's light differed at all: a few odd stickers should not move it. */
+const LEVEL_DOUBT = 1;
+
+/**
+ * The stickers' linear colours with each look's light evened out: every channel of a look is scaled
+ * so that its stickers come, on average, to the mean colours of the groups they are in.
+ */
+function levelled(colours: [number, number, number][], labels: readonly number[], looks: readonly number[]): [number, number, number][] {
+  // Logarithms, in which a change of light is a shift; the floor keeps near-black channels from counting for much.
+  const logs = colours.map((c) => c.map((v) => Math.log(Math.max(v, 0) + 0.02)));
+  /** The mean of some stickers' logarithms, channel by channel. */
+  const mean = (of: number[]) => [0, 1, 2].map((d) => of.reduce((s, i) => s + logs[i]![d]!, 0) / Math.max(1, of.length));
+  const all = [...labels.keys()];
+  const groups = [...Array(Math.max(...labels) + 1).keys()].map((g) => mean(all.filter((i) => labels[i] === g)));
+  const shifts = new Map(
+    [...new Set(looks)].map((look) => {
+      const of = all.filter((i) => looks[i] === look);
+      return [look, [0, 1, 2].map((d) => of.reduce((s, i) => s + groups[labels[i]!]![d]! - logs[i]![d]!, 0) / (of.length + LEVEL_DOUBT))] as const;
+    }),
+  );
+  return colours.map((c, i) => c.map((v, d) => v * Math.exp(shifts.get(looks[i]!)![d]!)) as [number, number, number]);
+}
 
 /**
  * One sticker of each colour, where the puzzle has them for certain: the stickers of pieces no turn
@@ -222,15 +255,20 @@ export function anchorsOf(puzzle: CompiledPuzzle): number[] | null {
 const PINNED = 1e6;
 
 /**
- * One k-means run under the counts, from the anchors or else k-means++ seeds: the labels, the
- * centres, and the total distance of the stickers from their centres.
+ * One k-means run under the counts, from an earlier grouping, the anchors or else k-means++ seeds:
+ * the labels, the centres, and the total distance of the stickers from their centres.
  */
-function cluster(labs: Lab[], sizes: number[], seed: number, anchors: readonly number[] | null): { labels: number[]; centres: Lab[]; total: number } {
+function cluster(labs: Lab[], sizes: number[], seed: number, anchors: readonly number[] | null, from: readonly number[] | null = null): { labels: number[]; centres: Lab[]; total: number } {
   const k = sizes.length;
   const next = random(seed);
 
   // k-means++ seeds.
-  const centres: Lab[] = anchors ? anchors.map((a) => labs[a]!) : [labs[Math.floor(next() * labs.length)]!];
+  const centres: Lab[] = from
+    ? sizes.map((_, c) => {
+        const members = labs.filter((_, i) => from[i] === c);
+        return [0, 1, 2].map((d) => members.reduce((s, m) => s + m[d]!, 0) / Math.max(1, members.length)) as Lab;
+      })
+    : anchors ? anchors.map((a) => labs[a]!) : [labs[Math.floor(next() * labs.length)]!];
   while (centres.length < k) {
     const d = labs.map((p) => Math.min(...centres.map((c) => distance(p, c))) ** 2);
     const total = d.reduce((s, v) => s + v, 0);
