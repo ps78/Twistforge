@@ -179,7 +179,7 @@ cargo test --release -p twistforge-core --test solvers --test families --test po
 
 ## The protocol
 
-A request is tagged by `kind`. There are seven:
+A request is tagged by `kind`. There are eight:
 
 | `kind` | Request | Result |
 | --- | --- | --- |
@@ -190,6 +190,7 @@ A request is tagged by `kind`. There are seven:
 | `scramble` | `puzzle`, `seed`, `length?` | `moves`, the same as `turns`, and `randomState` |
 | `solve` | `puzzle`, `moves?`, `turns?`, `method?` | `method`, `optimal`, `moves`, `turns`, `metrics` |
 | `readLook` | `puzzle`, `labels` (one per sticker, `null` where unseen) | `valid`, `moves` and `turns` (the setup: moves from solved that show the scan), `faceLabels` (the label each face shows after the setup), `problems` (each a `kind`, `unreadable`, `counts`, `piece`, `duplicate`, `orientation` or `parity`, and its `stickers`) |
+| `assembleFaces` | `puzzle`, `faces` (each face's labels in the order of face 0's stickers, in any order and held any way round), `scheme?` (the label expected on each solved face), `limit?` | `ways` (each way they fit: per sticker, which of the given stickers lies there, counted through `faces`), `complete`, `inScheme` |
 
 A turn is `{"axis":0,"layers":[0,1],"amount":3}`: `amount` steps clockwise seen from the axis tip,
 of the layers counted from the tip. The `algorithm` job applies `turns` after the text `moves`, so
@@ -204,6 +205,12 @@ checked to look solved before it is sent, and `optimal` is true only when it is 
 short as possible. `scramble` without a `length` scrambles the 2×2×2 and 3×3×3 from a uniformly
 random state (`randomState: true`), everything else by random moves. Solver tables are built the
 first time a puzzle is solved and kept for the life of the process.
+
+`assembleFaces` puts a puzzle together from faces seen on their own (M6, a camera watching the
+puzzle being turned): a seen face can lie on the puzzle as the whole-puzzle rotations carry face 0,
+and the search keeps the placements whose pieces can exist and that read as a state. Ways that keep
+`scheme` come first, others only when there are none; more than one way means the faces alone do not
+say (about one scrambled 3×3×3 in forty).
 
 `readLook` reads a scan (M6). A label is any number the caller uses for one colour it saw; the
 engine matches labels to colours by the pieces, so a puzzle with another colour scheme reads, and

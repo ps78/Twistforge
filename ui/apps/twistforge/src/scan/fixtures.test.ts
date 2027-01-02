@@ -4,7 +4,8 @@
 // first scans are kept, there is nothing to measure and the test is skipped.
 
 import { describe, expect, it } from "vitest";
-import { classify } from "./classify";
+import { compileSync } from "@twistforge/engine/node";
+import { anchorsOf, classify } from "./classify";
 import type { TestScan } from "./testSet";
 
 /** Every kept scan, by file name. */
@@ -26,7 +27,7 @@ describe("the classifier on kept scans", () => {
   it.skipIf(scans.length === 0)("reads at least nine in ten with no correction", () => {
     const report = scans.map(([file, scan]) => {
       const sizes = [...new Set(scan.truth)].map((t) => scan.truth.filter((x) => x === t).length);
-      return { file, wrong: misread(classify(scan.samples, sizes).labels, scan.truth) };
+      return { file, wrong: misread(classify(scan.samples, sizes, anchorsOf(compileSync(scan.puzzle))).labels, scan.truth) };
     });
     for (const { file, wrong } of report) console.log(`${file}: ${wrong} stickers misread`);
     const right = report.filter((r) => r.wrong === 0).length;

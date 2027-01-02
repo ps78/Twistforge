@@ -71,6 +71,8 @@ pub enum JobRequest {
     Solve(SolveRequest),
     /// Read a puzzle's state off its colours, one label per sticker (a scan, M6).
     ReadLook(ReadLookRequest),
+    /// Put faces seen one by one, in any order and any way round, together as a puzzle (M6).
+    AssembleFaces(AssembleFacesRequest),
 }
 
 /// Which puzzle, by family and size. Tagged by `family`: `{"family": "cube", "size": 3}`.
@@ -394,6 +396,32 @@ pub struct ReadLookRequest {
     pub labels: Vec<Option<u16>>,
 }
 
+/// Put a puzzle's faces together from what each looks like (docs/m6-plan.md, "Automatic
+/// capture"): a camera that watches a puzzle being turned sees faces, but not which is which.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssembleFacesRequest {
+    /// The puzzle. Its faces must all be alike, and jamming puzzles are refused.
+    pub puzzle: PuzzleSpec,
+    /// Each face seen, in any order: its labels (as [`ReadLookRequest::labels`]'s) in the order
+    /// of the stickers of the compiled puzzle's face 0, as if it were that face, held any way
+    /// round.
+    pub faces: Vec<Vec<u16>>,
+    /// The label expected on each face of the solved puzzle, when the caller has a guess (from
+    /// the usual colours). Ways that keep it are preferred; others are given only when there are
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<Vec<u16>>,
+    /// The most ways to return, 1 to 100.
+    #[serde(default = "default_assemble_limit")]
+    pub limit: usize,
+}
+
+/// How many ways an [`AssembleFacesRequest`] asks for when it does not say.
+fn default_assemble_limit() -> usize {
+    8
+}
+
 /// A solver, by name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -494,6 +522,8 @@ pub enum JobResult {
     Solve(SolveResult),
     /// The answer to [`JobRequest::ReadLook`].
     ReadLook(ReadLookResult),
+    /// The answer to [`JobRequest::AssembleFaces`].
+    AssembleFaces(AssembleFacesResult),
 }
 
 /// The two state counts, as decimal strings: they far exceed what JSON numbers hold.
@@ -587,6 +617,20 @@ pub struct ReadLookResult {
     pub face_labels: Vec<u16>,
     /// What is wrong, when the labels are no state: each with the stickers to point at.
     pub problems: Vec<ProblemWire>,
+}
+
+/// The ways faces fit together ([`AssembleFacesRequest`]).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssembleFacesResult {
+    /// Each way that is a state of the puzzle: per sticker of the compiled puzzle, which of the
+    /// request's stickers lies there, counted through its faces one after another. Empty when
+    /// the faces fit in no way, as when one is misread.
+    pub ways: Vec<Vec<usize>>,
+    /// Whether these are all there are.
+    pub complete: bool,
+    /// Whether they keep the scheme the request gave.
+    pub in_scheme: bool,
 }
 
 /// One thing wrong with a scan ([`crate::read::Problem`]).
@@ -1102,6 +1146,7 @@ pub fn run_job(
         JobRequest::Scramble(request) => run_scramble(request),
         JobRequest::Solve(request) => run_solve(request, on_progress),
         JobRequest::ReadLook(request) => run_read(request, on_progress),
+        JobRequest::AssembleFaces(request) => run_assemble(request),
     }
 }
 
@@ -1215,6 +1260,27 @@ fn run_read(
         turns: named.iter().map(|m| MoveWire::new(&puzzle, m)).collect(),
         face_labels,
         problems: Vec::new(),
+    }))
+}
+
+/// Runs an `assembleFaces` job.
+fn run_assemble(request: &AssembleFacesRequest) -> Result<JobResult, JobError> {
+    if !(1..=100).contains(&request.limit) {
+        return Err(JobError::Invalid("limit must be 1 to 100".into()));
+    }
+    let puzzle = compile_spec(&request.puzzle)?;
+    let found = reader_for(&request.puzzle, &puzzle)?
+        .assemble(
+            &puzzle,
+            &request.faces,
+            request.scheme.as_deref(),
+            request.limit,
+        )
+        .map_err(|read::ReadRefused(m)| JobError::Invalid(m))?;
+    Ok(JobResult::AssembleFaces(AssembleFacesResult {
+        ways: found.ways,
+        complete: found.complete,
+        in_scheme: found.in_scheme,
     }))
 }
 
@@ -1764,6 +1830,50 @@ mod tests {
             result["problems"],
             json!([{"kind": "unreadable", "stickers": [4]}])
         );
+    }
+
+    #[test]
+    fn puts_faces_together() {
+        let (puzzle, labels) = scanned_labels("R U F' L2 D B'");
+        // Every face as it is carried onto face 0 by some rotation, last face first.
+        let of_first: Vec<usize> = (0..labels.len())
+            .filter(|&s| puzzle.stickers[s].face == 0)
+            .collect();
+        let faces: Vec<Vec<u16>> = (0..6)
+            .rev()
+            .map(|f| {
+                let r = puzzle
+                    .rotations
+                    .iter()
+                    .find(|r| puzzle.stickers[r.images()[of_first[0]] as usize].face == f)
+                    .unwrap();
+                let at = |&s: &usize| labels[r.images()[s] as usize];
+                of_first.iter().map(at).collect()
+            })
+            .collect();
+        let request = json!({
+            "kind": "assembleFaces", "puzzle": {"family": "cube", "size": 3}, "faces": faces,
+            "scheme": (0..6).map(|f| 40 - f).collect::<Vec<u16>>()
+        });
+        let result = done(request.clone());
+        assert_eq!(result["kind"], "assembleFaces");
+        assert_eq!(
+            (&result["complete"], &result["inScheme"]),
+            (&json!(true), &json!(true))
+        );
+        let ways: Vec<Vec<usize>> = serde_json::from_value(result["ways"].clone()).unwrap();
+        let seen = faces.concat();
+        assert!(ways.iter().any(|way| {
+            puzzle
+                .rotations
+                .iter()
+                .any(|r| (0..54).all(|s| seen[way[r.images()[s] as usize]] == labels[s]))
+        }));
+
+        let mut short = request;
+        short["faces"].as_array_mut().unwrap().pop();
+        let event = serde_json::to_value(run_job_json(&short.to_string(), keep_going)).unwrap();
+        assert_eq!(event["type"], "failed");
     }
 
     #[test]

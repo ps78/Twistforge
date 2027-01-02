@@ -11,6 +11,8 @@
 // Nothing here knows the puzzle's colours: labels are cluster numbers, and the engine matches them
 // to the puzzle's colours by the pieces (`readLook`).
 
+import type { CompiledPuzzle } from "@twistforge/engine";
+
 /** A colour as sampled: red, green and blue, 0 to 255. */
 export type Rgb = [number, number, number];
 /** A colour in CIELAB: lightness 0 to 100, then a and b. */
@@ -26,6 +28,8 @@ export interface Classified {
   ranked: number[][];
   /** Per sticker, how sure: the gap between its label's distance and the next label's (0 = a toss-up). */
   confidence: number[];
+  /** Per sticker, how far its colour is from its label's: large for what is no sticker at all (a finger, a glint). */
+  misfit: number[];
 }
 
 /** sRGB 0–255 to linear 0–1. */
@@ -161,16 +165,22 @@ export function balancedAssign(cost: number[][], sizes: number[]): number[] {
   return out;
 }
 
-/** Classifies sampled sticker colours into `sizes.length` colours, colour `k` on `sizes[k]` stickers. */
-export function classify(samples: Rgb[], sizes: number[], seed = 1): Classified {
+/**
+ * Classifies sampled sticker colours into `sizes.length` colours, colour `k` on `sizes[k]` stickers.
+ *
+ * `anchors`, when known, are one sticker of each colour (an odd cube's fixed centres,
+ * `anchorsOf`): the groups start from them and each keeps its own, which tells red from orange
+ * where their stickers alone would run together.
+ */
+export function classify(samples: Rgb[], sizes: number[], anchors: readonly number[] | null = null, seed = 1): Classified {
   const k = sizes.length;
   const perColour = Math.round(samples.length / k);
   const balanced = whiteBalance(samples, perColour);
   const labs = balanced.map(labOfLinear);
   // A few starts from different seeds; the one whose stickers sit closest to their colours wins.
   let best: { labels: number[]; centres: Lab[]; total: number } | null = null;
-  for (let start = 0; start < RESTARTS; start++) {
-    const run = cluster(labs, sizes, seed + start * 7919);
+  for (let start = 0; start < (anchors ? 1 : RESTARTS); start++) {
+    const run = cluster(labs, sizes, seed + start * 7919, anchors);
     if (!best || run.total < best.total) best = run;
   }
   const { labels, centres } = best!;
@@ -184,27 +194,43 @@ export function classify(samples: Rgb[], sizes: number[], seed = 1): Classified 
     const other = Math.min(...row.filter((_, c) => c !== labels[i]));
     return Math.max(0, other - own);
   });
+  const misfit = cost.map((row, i) => row[labels[i]!]!);
   const colours = [...Array(k).keys()].map((c) => {
     const members = balanced.filter((_, i) => labels[i] === c);
     const mean = [0, 1, 2].map((d) => members.reduce((s, m) => s + m[d]!, 0) / Math.max(1, members.length)) as [number, number, number];
     return hexOfLinear(mean);
   });
-  return { labels, colours, ranked: rankedFromLabel, confidence };
+  return { labels, colours, ranked: rankedFromLabel, confidence, misfit };
 }
 
 /** How many k-means starts a classification tries. */
 const RESTARTS = 4;
 
 /**
- * One k-means run under the counts, from k-means++ seeds: the labels, the centres, and the total
- * distance of the stickers from their centres.
+ * One sticker of each colour, where the puzzle has them for certain: the stickers of pieces no turn
+ * moves from their face against the others (an odd cube's or a Megaminx's centres), or null.
  */
-function cluster(labs: Lab[], sizes: number[], seed: number): { labels: number[]; centres: Lab[]; total: number } {
+export function anchorsOf(puzzle: CompiledPuzzle): number[] | null {
+  for (const orbit of puzzle.orbits) {
+    const stickers = orbit.pieces.flatMap((p) => puzzle.pieces[p]!.stickers);
+    if (stickers.length === puzzle.faces.length && orbit.pieces.length === stickers.length && new Set(stickers.map((s) => puzzle.stickers[s]!.face)).size === stickers.length) return stickers;
+  }
+  return null;
+}
+
+/** What it costs to part an anchor from its group: more than any assignment could save. */
+const PINNED = 1e6;
+
+/**
+ * One k-means run under the counts, from the anchors or else k-means++ seeds: the labels, the
+ * centres, and the total distance of the stickers from their centres.
+ */
+function cluster(labs: Lab[], sizes: number[], seed: number, anchors: readonly number[] | null): { labels: number[]; centres: Lab[]; total: number } {
   const k = sizes.length;
   const next = random(seed);
 
   // k-means++ seeds.
-  const centres: Lab[] = [labs[Math.floor(next() * labs.length)]!];
+  const centres: Lab[] = anchors ? anchors.map((a) => labs[a]!) : [labs[Math.floor(next() * labs.length)]!];
   while (centres.length < k) {
     const d = labs.map((p) => Math.min(...centres.map((c) => distance(p, c))) ** 2);
     const total = d.reduce((s, v) => s + v, 0);
@@ -221,6 +247,7 @@ function cluster(labs: Lab[], sizes: number[], seed: number): { labels: number[]
   let labels: number[] = [];
   for (let round = 0; round < 8; round++) {
     const cost = labs.map((p) => centres.map((c) => distance(p, c)));
+    anchors?.forEach((a, c) => (cost[a] = cost[a]!.map((d, other) => (other === c ? d : PINNED))));
     const free = new Array<number>(k).fill(0);
     for (const row of cost) free[row.indexOf(Math.min(...row))]!++;
     const byFree = [...centres.keys()].sort((p, q) => free[q]! - free[p]!);

@@ -195,6 +195,21 @@ export interface ReadLookRequest {
   labels: (number | null)[];
 }
 
+/**
+ * Put a puzzle's faces together from what each looks like: `faces` in any order, each with its
+ * labels in the order of the stickers of the compiled puzzle's face 0, as if it were that face,
+ * held any way round. `scheme` is the label expected on each face of the solved puzzle, when there
+ * is a guess: ways that keep it are preferred.
+ */
+export interface AssembleFacesRequest {
+  kind: "assembleFaces";
+  puzzle: PuzzleSpec;
+  faces: number[][];
+  scheme?: number[];
+  /** The most ways to return, 1 to 100 (8 when left out). */
+  limit?: number;
+}
+
 /** A unit of long-running engine work. */
 export type JobRequest =
   | EnumerateRequest
@@ -203,7 +218,8 @@ export type JobRequest =
   | AlgorithmRequest
   | ScrambleRequest
   | SolveRequest
-  | ReadLookRequest;
+  | ReadLookRequest
+  | AssembleFacesRequest;
 
 /** A turn as the engine applies it: `amount` steps clockwise seen from the axis tip, of layers `layers[0]..=layers[1]` counted from the tip. */
 export interface Turn {
@@ -451,6 +467,17 @@ export interface ReadLookResult {
   problems: ScanProblem[];
 }
 
+/** The ways faces fit together as a state of the puzzle: none when one is misread. */
+export interface AssembleFacesResult {
+  kind: "assembleFaces";
+  /** Each way: per sticker of the puzzle, which of the request's stickers lies there, counted through its faces. */
+  ways: number[][];
+  /** Whether these are all there are. */
+  complete: boolean;
+  /** Whether they keep the scheme that was asked for. */
+  inScheme: boolean;
+}
+
 /** What a finished job produced. */
 export type JobResult =
   | EnumerateResult
@@ -459,7 +486,8 @@ export type JobResult =
   | AlgorithmResult
   | ScrambleResult
   | SolveResult
-  | ReadLookResult;
+  | ReadLookResult
+  | AssembleFacesResult;
 
 /** A progress report while a job runs. */
 export interface JobProgress {

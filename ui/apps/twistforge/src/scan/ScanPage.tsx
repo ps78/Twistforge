@@ -2,8 +2,9 @@
 // and send it to Play to be solved there (docs/m6-plan.md).
 //
 // The net is the page's heart: the puzzle's faces unfolded flat, every sticker a cell. It is
-// filled by hand (pick a colour, paint) or by the camera (guided capture, then classification of
-// the colours read), and corrected by hand either way. "Check" sends one label per sticker to the
+// filled by hand (pick a colour, paint) or by the camera (a cube's faces found by themselves as it
+// is turned, or guided capture face by face, then classification of the colours read), and corrected
+// by hand either way. "Check" sends one label per sticker to the
 // engine (`readLook`), which answers with a setup (moves that make the state from solved, which
 // Play holds as its scramble) and the label each face shows, or says what is wrong and which
 // stickers to look at. After a camera scan the page first tries the cheap fixes itself: swapping
@@ -13,8 +14,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CompiledPuzzle, NamedMove, PuzzleSpec, ReadLookResult, ScanProblem } from "@twistforge/engine";
 import { engine } from "../engine/session";
 import { solver } from "../engine/solver";
+import { AutoCapture, type AutoScan } from "./AutoCapture";
 import { CameraCapture, type Captured } from "./CameraCapture";
-import { classify, type Classified, type Rgb } from "./classify";
+import { anchorsOf, classify, type Classified, type Rgb } from "./classify";
+import { gridSize } from "./collect";
 import { layoutNet } from "./net";
 import { NetView } from "./NetView";
 import { SCANNABLE, scanKey, sizeLabel } from "./puzzles";
@@ -105,8 +108,11 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
   const [tool, setTool] = useState<Tool>({ kind: "paint", label: 0 });
   const [check, setCheck] = useState<Check>({ state: "idle" });
   const [error, setError] = useState<string | null>(null);
-  const [capturing, setCapturing] = useState(false);
+  /** The camera, when it is open: finding the faces itself, or taking them one by one. */
+  const [capturing, setCapturing] = useState<"auto" | "manual" | null>(null);
   const [scan, setScan] = useState<Scan | null>(null);
+  /** After automatic capture, every way the sides fit together, and which one is shown. */
+  const [ways, setWays] = useState<{ all: AutoScan[]; shown: number } | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
 
   // A new puzzle: compile it and start from its solved look, painted by hand.
@@ -115,7 +121,8 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
     setPuzzle(null);
     setCheck({ state: "idle" });
     setScan(null);
-    setCapturing(false);
+    setWays(null);
+    setCapturing(null);
     engine.compile({ kind: "compile", puzzle: spec }).then(
       (p) => {
         if (!current) return;
@@ -132,6 +139,8 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
   }, [spec]);
 
   const net = useMemo(() => (puzzle ? layoutNet(puzzle) : null), [puzzle]);
+  /** The cube's size, where the camera can find the faces by itself. */
+  const grid = useMemo(() => (puzzle ? gridSize(puzzle) : null), [puzzle]);
   // By hand, the app's colours, one label per face colour; after a camera scan, the colours the
   // camera saw, one label per colour group it found.
   const palette: Swatch[] = useMemo(() => {
@@ -163,8 +172,8 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
     [tool, scan, palette],
   );
 
-  /** Sends the labels to the engine and keeps what it says. */
-  const onCheck = useCallback(() => {
+  /** Sends labels to the engine and keeps what it says. */
+  const runCheck = (labels: (number | null)[]) => {
     const job = solver.run({ kind: "readLook", puzzle: spec, labels });
     setCheck({ state: "checking", cancel: job.cancel });
     void job.done.then((event) => {
@@ -172,7 +181,7 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
       else if (event.type === "failed") setCheck({ state: "failed", message: event.message });
       else setCheck({ state: "idle" });
     });
-  }, [spec, labels]);
+  };
 
   /**
    * After a camera scan: classifies the colours, checks, and while the engine says no, tries
@@ -182,9 +191,10 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
   const onCaptured = useCallback(
     async (captured: Captured) => {
       if (!puzzle) return;
-      setCapturing(false);
+      setCapturing(null);
+      setWays(null);
       const sizes = puzzle.faces.map((_, f) => puzzle.stickers.filter((s) => s.face === f).length);
-      const classified = classify(captured.samples, sizes);
+      const classified = classify(captured.samples, sizes, anchorsOf(puzzle));
       setScan({ samples: captured.samples, photos: captured.photos, classified });
       setTool({ kind: "next" });
       setSaved(null);
@@ -223,6 +233,18 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
     },
     [puzzle, spec],
   );
+
+  /** Shows one of the ways automatic capture found, and has the engine read it. */
+  const showWay = (all: AutoScan[], shown: number) => {
+    const way = all[shown]!;
+    setCapturing(null);
+    setWays({ all, shown });
+    setScan(way);
+    setTool({ kind: "next" });
+    setSaved(null);
+    setLabels(way.classified.labels);
+    runCheck(way.classified.labels);
+  };
 
   const result = check.state === "done" ? check.result : null;
   const ringed = useMemo(() => new Set(result?.problems.flatMap((p) => p.stickers) ?? []), [result]);
@@ -269,7 +291,26 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
     // Without the page's own layout: the capture covers the window, and nothing behind it may scroll.
     return (
       <main hidden={!active}>
-        {active && <CameraCapture puzzle={puzzle} net={net} onDone={(c) => void onCaptured(c)} onCancel={() => setCapturing(false)} />}
+        {active &&
+          (capturing === "auto" && grid ? (
+            <AutoCapture
+              spec={spec}
+              puzzle={puzzle}
+              net={net}
+              n={grid}
+              onDone={(all) => showWay(all, 0)}
+              onManual={() => setCapturing("manual")}
+              onCancel={() => setCapturing(null)}
+            />
+          ) : (
+            <CameraCapture
+              puzzle={puzzle}
+              net={net}
+              onDone={(c) => void onCaptured(c)}
+              onCancel={() => setCapturing(null)}
+              onAutomatic={grid ? () => setCapturing("auto") : undefined}
+            />
+          ))}
       </main>
     );
   }
@@ -313,7 +354,7 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
         </div>
 
         <div className="row">
-          <button className="primary" onClick={() => setCapturing(true)} disabled={!puzzle}>
+          <button className="primary" onClick={() => setCapturing(grid ? "auto" : "manual")} disabled={!puzzle}>
             Use the camera
           </button>
         </div>
@@ -362,6 +403,7 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
             onClick={() => {
               if (!puzzle) return;
               setScan(null);
+              setWays(null);
               setLabels(puzzle.stickers.map((s) => s.face));
               setTool({ kind: "paint", label: 0 });
               setCheck({ state: "idle" });
@@ -382,7 +424,7 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
         </div>
 
         <div className="row">
-          <button className="primary" onClick={onCheck} disabled={!puzzle || check.state === "checking"}>
+          <button className="primary" onClick={() => runCheck(labels)} disabled={!puzzle || check.state === "checking"}>
             Check
           </button>
           <button onClick={onSendToPlay} disabled={!result?.valid} title="Open it on the Play page, to solve it there">
@@ -404,6 +446,14 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
             <p className="verdict ok">
               This is a real {puzzle?.name}. {result.turns.length === 0 ? "It is solved." : "Send it to Play to solve it."}
               {check.state === "done" && check.fixed ? ` (${check.fixed} doubtful ${check.fixed === 1 ? "pair was" : "pairs were"} swapped to get there.)` : ""}
+            </p>
+          )}
+          {ways && ways.all.length > 1 && (
+            <p className="hint">
+              These sides fit together in {ways.all.length} ways, and the camera cannot tell which: compare this one with your puzzle.{" "}
+              <button className="link" onClick={() => showWay(ways.all, (ways.shown + 1) % ways.all.length)}>
+                Show the next ({ways.shown + 1} of {ways.all.length})
+              </button>
             </p>
           )}
           {result && !result.valid && puzzle && (

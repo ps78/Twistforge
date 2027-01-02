@@ -18,7 +18,7 @@ use twistforge_core::megaminx::megaminx;
 use twistforge_core::notation::apply;
 use twistforge_core::octahedron::{face_octahedron, vertex_octahedron};
 use twistforge_core::pyraminx::pyraminx;
-use twistforge_core::read::{Problem, Reader, setup};
+use twistforge_core::read::{Assembled, Problem, Reader, setup};
 use twistforge_core::rng::Rng;
 use twistforge_core::scramble::scramble;
 use twistforge_core::skewb::skewb;
@@ -379,4 +379,174 @@ fn opposite_face(s: &Setup, f: usize) -> u16 {
 fn jamming_puzzles_are_refused() {
     let p = compile(&twistforge_core::cuboid::cuboid(2, 3, 4).unwrap()).unwrap();
     assert!(Reader::new(&p, &Appearance::plain(&p)).is_err());
+}
+
+/// A look taken apart as a camera sees it: each face's labels in the order of face 0's stickers,
+/// the faces in a random order and each held a random way round.
+fn taken_apart(s: &Setup, labels: &[Option<u16>], seed: u64) -> Vec<Vec<u16>> {
+    let first: Vec<usize> = (0..labels.len())
+        .filter(|&t| s.puzzle.stickers[t].face == 0)
+        .collect();
+    let mut rng = Rng::new(seed);
+    let mut faces: Vec<Vec<u16>> = (0..s.puzzle.faces.len())
+        .map(|f| {
+            let onto: Vec<_> = s
+                .puzzle
+                .rotations
+                .iter()
+                .filter(|r| s.puzzle.stickers[r.images()[first[0]] as usize].face == f)
+                .collect();
+            let r = onto[rng.below(onto.len())];
+            first
+                .iter()
+                .map(|&t| labels[r.images()[t] as usize].unwrap())
+                .collect()
+        })
+        .collect();
+    for i in (1..faces.len()).rev() {
+        faces.swap(i, rng.below(i + 1));
+    }
+    faces
+}
+
+/// The label of each face of the solved puzzle under [`renamed`] with the same seed.
+fn scheme_of(s: &Setup, seed: u64) -> Vec<u16> {
+    let solved = renamed(&s.appearance.colours, seed);
+    (0..s.puzzle.faces.len())
+        .map(|f| {
+            let t = (0..solved.len())
+                .find(|&t| s.puzzle.stickers[t].face == f)
+                .unwrap();
+            solved[t].unwrap()
+        })
+        .collect()
+}
+
+/// The look of each way found, as one label per sticker.
+fn looks_of(found: &Assembled, faces: &[Vec<u16>]) -> Vec<Vec<u16>> {
+    let seen = faces.concat();
+    found
+        .ways
+        .iter()
+        .map(|way| way.iter().map(|&i| seen[i]).collect())
+        .collect()
+}
+
+/// Whether two looks are one puzzle turned whole.
+fn same_puzzle(s: &Setup, a: &[u16], b: &[Option<u16>]) -> bool {
+    s.puzzle
+        .rotations
+        .iter()
+        .any(|r| (0..a.len()).all(|t| Some(a[r.images()[t] as usize]) == b[t]))
+}
+
+#[test]
+fn puts_scrambled_faces_together_nearly_always_in_one_way() {
+    for size in 2..=7 {
+        let s = prepare(cube(size).unwrap());
+        let mut ways = Vec::new();
+        let mut slowest = std::time::Duration::ZERO;
+        for seed in 0..40 {
+            let labels = renamed(&scrambled_look(&s, seed, 60), seed + 1);
+            let faces = taken_apart(&s, &labels, seed + 2);
+            let start = Instant::now();
+            let found = s
+                .reader
+                .assemble(&s.puzzle, &faces, Some(&scheme_of(&s, seed + 1)), 8)
+                .unwrap();
+            assert!(found.complete, "{size} seed {seed}");
+            assert!(
+                looks_of(&found, &faces)
+                    .iter()
+                    .any(|l| same_puzzle(&s, l, &labels)),
+                "{size} seed {seed}: {} ways, none the puzzle",
+                found.ways.len()
+            );
+            slowest = slowest.max(start.elapsed());
+            assert!(found.in_scheme, "{size} seed {seed}");
+            ways.push(found.ways.len());
+        }
+        println!("cube {size}: ways {ways:?}, slowest {slowest:?}");
+    }
+}
+
+#[test]
+fn a_misread_sticker_fits_nowhere() {
+    let s = prepare(cube(3).unwrap());
+    for seed in 0..20 {
+        let labels = renamed(&scrambled_look(&s, seed, 40), seed);
+        let mut faces = taken_apart(&s, &labels, seed);
+        // Two stickers of different colours on different faces trade places.
+        let (a, b) = (0..9)
+            .flat_map(|a| (0..9).map(move |b| (a, b)))
+            .find(|&(a, b)| faces[0][a] != faces[1][b])
+            .unwrap();
+        let (x, y) = (faces[0][a], faces[1][b]);
+        faces[0][a] = y;
+        faces[1][b] = x;
+        let found = s
+            .reader
+            .assemble(&s.puzzle, &faces, Some(&scheme_of(&s, seed)), 8)
+            .unwrap();
+        assert!(found.ways.is_empty(), "seed {seed}");
+    }
+}
+
+#[test]
+fn a_solved_cube_fits_in_every_order_of_its_faces() {
+    let s = prepare(cube(3).unwrap());
+    let labels = renamed(&s.appearance.colours, 3);
+    let found = s
+        .reader
+        .assemble(&s.puzzle, &taken_apart(&s, &labels, 4), None, 100)
+        .unwrap();
+    assert!(!found.in_scheme);
+    // Six colours on six faces, up to the 24 ways to hold a cube.
+    assert_eq!(found.ways.len(), 720 / 24);
+    // Knowing its colours leaves one.
+    let found = s
+        .reader
+        .assemble(
+            &s.puzzle,
+            &taken_apart(&s, &labels, 4),
+            Some(&scheme_of(&s, 3)),
+            100,
+        )
+        .unwrap();
+    assert!(found.in_scheme);
+    assert_eq!(found.ways.len(), 1);
+}
+
+/// How often the faces alone leave a choice late in a solve: printed, with the one thing that
+/// must hold, that the puzzle itself is always among the ways.
+#[test]
+fn nearly_solved_cubes_are_among_the_ways_found() {
+    let s = prepare(cube(3).unwrap());
+    for alg in [
+        "R",
+        "R U",
+        "R U R' U'",
+        "R U R' U R U2 R'",
+        "R U R' U' R' F R2 U' R' U' R U R' F'",
+        "F R U R' U' F'",
+        "M2 U M2 U2 M2 U M2",
+        "R2 L2 U2 D2 F2 B2",
+    ] {
+        let mut state = State::solved(&s.puzzle);
+        let moves = twistforge_core::notation::parse(&s.puzzle, alg).unwrap();
+        apply(&s.puzzle, &mut state, &moves);
+        let labels = renamed(&state.look(&s.puzzle, &s.appearance).colours, 5);
+        let faces = taken_apart(&s, &labels, 6);
+        let start = Instant::now();
+        let found = s
+            .reader
+            .assemble(&s.puzzle, &faces, Some(&scheme_of(&s, 5)), 100)
+            .unwrap();
+        println!("{alg}: {} ways, {:?}", found.ways.len(), start.elapsed());
+        assert!(
+            looks_of(&found, &faces)
+                .iter()
+                .any(|l| same_puzzle(&s, l, &labels))
+        );
+    }
 }

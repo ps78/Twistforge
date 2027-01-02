@@ -69,6 +69,8 @@ export function describeResult(result: JobResult): string {
       return result.valid
         ? `a real state, setup ${result.turns.length} moves`
         : `not a state: ${result.problems.map((p) => p.kind).join(", ")}`;
+    case "assembleFaces":
+      return `${result.ways.length} ${result.ways.length === 1 ? "way" : "ways"} to put the faces together`;
   }
 }
 

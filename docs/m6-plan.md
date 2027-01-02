@@ -217,8 +217,8 @@ the same; what differs is how the colours separate, which only measurement on re
 
 ## Not in M6
 
-- Detection without the overlay (finding the face in the frame), and live tracking of a puzzle as
-  it is turned (design.md, step 4 "later").
+- Live tracking of a puzzle as it is turned (design.md, step 4 "later"). *Detection without the
+  overlay was here too; built on 2027-01-02 on the owner's wish ("Automatic capture", below).*
 - Jamming puzzles (above), picture cubes and shape mods (design.md: out of scope for scanning
   until the guided version is solid).
 - Visible centre spins (supercubes): a centre's spin cannot be read from a plain colour.
@@ -296,3 +296,60 @@ time without scrolling.
   360×540, 393×660, 412×780, 740×330, 600×700 and 1366×650: every control and the whole outline
   inside the window at every face, nothing scrolling. Not yet on a real phone.
 - **Still open**: the recognition, which waits for kept scans.
+
+## Automatic capture (2027-01-02)
+
+On the owner's wish, after the rebuilt capture: the camera finds the faces by itself while the user
+turns the puzzle. For the cubes, 2 to 10; the other puzzles keep the capture side by side, which the
+cubes can change to as well.
+
+**How it works**
+
+1. **Find** (`detect.ts`, in a worker, one picture at a time, 480 pixels on the long side, 640 from
+   5×5×5). Pixels where the colour hardly changes are joined into patches; a patch as compact as a
+   slanted square is a possible sticker. A slanted square's spread says what one step across and one
+   down look like from it, so a grid is followed from sticker to sticker without knowing the
+   angle. A window of N×N with most of its stickers is a face; the perspective map fitted to it
+   places the stickers missed. Views beyond about 45° are refused: there two faces look alike and
+   their grids run into each other.
+2. **Collect** (`collect.ts`). Three pictures in a row must agree before a face counts. Two
+   views are one face when, turned the best of four ways, hardly a sticker differs; only stickers
+   whose own patch was seen in both are compared, so that a finger is not taken for a colour. A
+   face's colours are the medians of its best nine views.
+3. **Put together** (`assembleFaces`, `Reader::assemble`). Nobody tells which face is which or which
+   way up it was held. The engine lays the seen faces on the puzzle by its whole-puzzle rotations,
+   drops placements whose pieces cannot exist, and reads what is left. **A face misread fits
+   nowhere**, so the camera keeps looking, and the scan ends when what it has is a real state.
+
+**What the tests showed**
+
+- *The faces alone do not always say.* With any colour scheme allowed, a scrambled 3×3×3 now and then
+  fits together in two ways, and a solved one in 30. The usual scheme is tried first, which leaves
+  one way for 39 of 40 scrambled 3×3×3s, 36 of 40 2×2×2s and all of 4 to 7. Where there are more, the
+  page says so and steps through them. Nearly solved or symmetric states can have more (one turn from
+  solved: 2).
+- *A finger can complete a cube.* On a 2×2×2 a skin-coloured "sticker" once fitted as a legal, wrong
+  state. A sticker far from every colour group (over 30 in Lab; good scans stay within about 15) is
+  now allowed once at most, since the counts then say what it is.
+- *An odd cube's centres are six different colours*, so the classifier starts from them, in both
+  captures.
+
+**Measured**, on drawn pictures (`testScene.ts`: perspective, clutter, fingers, a glint, uneven and
+coloured light, noise, blur) and not on a real camera:
+
+- a face is found in 10 to 20 ms (development container), in 12 of 12 views each of a 3×3×3 and a
+  5×5×5 with narrow gaps, a white body, a quarter of the picture's height, dim light, strong noise;
+  not when the cube is so near that a corner is outside the picture;
+- 19 films of 82 pictures, each side shown for about a second (2×2×2, 3×3×3 and 5×5×5, two thirds
+  with hands on the cube that change their grip, four kinds of light): all ended in the state
+  drawn, 18 within the first time round. An earlier run with hands that never move left some
+  unfinished: a sticker always covered is never read;
+- a grid in the background (tiles, keys) is refused where it runs on beyond the cube's size. One that
+  blends into the wall can still be taken for a side now and then; it then counts as a seventh, and
+  is left out because the other six fit;
+- in Chromium, with a film as its camera: a 3×3×3 and a 4×4×4 scanned in about 10 s, one
+  time round, without a click. In the 4×4×4's film a 4×4 grid of tiles hangs on the wall and was counted
+  as a side for a while: the count then runs ahead and the page says that the sides do not fit yet.
+
+**Open**: real cameras and real hands; the other puzzles' faces (the grid is square by construction);
+which of several ways, from seeing how the puzzle is turned from one face to the next.

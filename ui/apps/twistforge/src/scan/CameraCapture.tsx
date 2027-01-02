@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CompiledPuzzle } from "@twistforge/engine";
+import { CameraNote, smallJpeg, useCamera } from "./camera";
 import { direction, overlayFor, sampleFace, type Overlay } from "./capture";
 import type { Rgb } from "./classify";
 import type { Net } from "./net";
@@ -24,92 +25,28 @@ export interface Captured {
   photos: (Blob | null)[];
 }
 
-/** The camera's state. */
-type Camera =
-  | { state: "starting" }
-  | { state: "on"; stream: MediaStream; width: number; height: number }
-  | { state: "failed"; message: string };
-
-/** What a refusal or a missing camera means, in words. */
-function cameraError(e: unknown): string {
-  if (!navigator.mediaDevices?.getUserMedia) return "The camera needs a secure page: open the app over https (or on localhost).";
-  const name = e instanceof DOMException ? e.name : "";
-  if (name === "NotAllowedError") return "Camera access was refused. Allow it for this site in the browser, then try again.";
-  if (name === "NotFoundError" || name === "OverconstrainedError") return "No camera was found.";
-  if (name === "NotReadableError") return "The camera is in use by another app.";
-  return `The camera could not start: ${String(e)}`;
-}
-
-/** A frame scaled down to at most `long` pixels on its long side, as a JPEG. */
-function smallJpeg(source: HTMLCanvasElement, long: number): Promise<Blob | null> {
-  const scale = Math.min(1, long / Math.max(source.width, source.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(source.width * scale);
-  canvas.height = Math.round(source.height * scale);
-  canvas.getContext("2d")!.drawImage(source, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
-}
-
-/** Guided capture of every face of `puzzle`; `onDone` gets the colours, `onCancel` gives up. */
+/**
+ * Guided capture of every face of `puzzle`; `onDone` gets the colours, `onCancel` gives up, and
+ * `onAutomatic`, where the puzzle allows it, changes to capture that finds the faces itself.
+ */
 export function CameraCapture({
   puzzle,
   net,
   onDone,
   onCancel,
+  onAutomatic,
 }: {
   puzzle: CompiledPuzzle;
   net: Net;
   onDone: (captured: Captured) => void;
   onCancel: () => void;
+  onAutomatic?: () => void;
 }) {
-  const video = useRef<HTMLVideoElement>(null);
-  const [camera, setCamera] = useState<Camera>({ state: "starting" });
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-  const [deviceId, setDeviceId] = useState<string | null>(null);
-  const [torch, setTorch] = useState<boolean | null>(null);
+  const { video, camera, controls } = useCamera();
   const [step, setStep] = useState(0);
   const [samples, setSamples] = useState<(Rgb | null)[]>(() => puzzle.stickers.map(() => null));
   const photos = useRef<(Blob | null)[]>(puzzle.faces.map(() => null));
   const faceOfSticker = useMemo(() => puzzle.stickers.map((s) => s.face), [puzzle]);
-
-  // Starts the camera (again, when another one is picked) and stops it when done.
-  useEffect(() => {
-    let stream: MediaStream | null = null;
-    let current = true;
-    setCamera({ state: "starting" });
-    const constraints: MediaStreamConstraints = {
-      audio: false,
-      video: deviceId
-        ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-        : { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
-    };
-    (async () => {
-      try {
-        if (!navigator.mediaDevices?.getUserMedia) throw new Error("insecure");
-        stream = await navigator.mediaDevices.getUserMedia(constraints);
-        if (!current) return stream.getTracks().forEach((t) => t.stop());
-        const v = video.current!;
-        v.srcObject = stream;
-        // The picture's size can change after it starts (a phone turned, a stream's first real
-        // frame): the overlay follows it.
-        v.onresize = () =>
-          setCamera((c) => (c.state === "on" && (c.width !== v.videoWidth || c.height !== v.videoHeight) ? { ...c, width: v.videoWidth, height: v.videoHeight } : c));
-        await v.play();
-        const track = stream.getVideoTracks()[0];
-        const caps = (track?.getCapabilities?.() ?? {}) as MediaTrackCapabilities & { torch?: boolean };
-        setTorch(caps.torch ? false : null);
-        setCamera({ state: "on", stream, width: v.videoWidth, height: v.videoHeight });
-        const all = await navigator.mediaDevices.enumerateDevices();
-        if (current) setDevices(all.filter((d) => d.kind === "videoinput"));
-      } catch (e) {
-        if (current) setCamera({ state: "failed", message: cameraError(e) });
-      }
-    })();
-    return () => {
-      current = false;
-      stream?.getTracks().forEach((t) => t.stop());
-    };
-  }, [deviceId]);
 
   const face = net.order[step]!;
   const overlay: Overlay | null = useMemo(
@@ -161,11 +98,7 @@ export function CameraCapture({
             ))}
           </svg>
         )}
-        {camera.state !== "on" && (
-          <p className={camera.state === "failed" ? "error camera-note" : "hint camera-note"}>
-            {camera.state === "failed" ? camera.message : "Starting the camera…"}
-          </p>
-        )}
+        <CameraNote camera={camera} />
       </div>
 
       <div className="capture-controls">
@@ -173,26 +106,7 @@ export function CameraCapture({
           <h2>
             Face {step + 1} of {net.order.length}
           </h2>
-          {torch !== null && camera.state === "on" && (
-            <button
-              onClick={() => {
-                const track = camera.stream.getVideoTracks()[0];
-                void track?.applyConstraints({ advanced: [{ torch: !torch } as MediaTrackConstraintSet] }).then(() => setTorch(!torch));
-              }}
-            >
-              {torch ? "Light off" : "Light on"}
-            </button>
-          )}
-          {devices.length > 1 && (
-            <select aria-label="Camera" value={deviceId ?? ""} onChange={(e) => setDeviceId(e.target.value || null)}>
-              <option value="">Default camera</option>
-              {devices.map((d, i) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || `Camera ${i + 1}`}
-                </option>
-              ))}
-            </select>
-          )}
+          {controls}
         </div>
         <p className="capture-prompt" aria-live="polite">
           {step === 0
@@ -216,6 +130,7 @@ export function CameraCapture({
           <button onClick={() => setStep((s) => Math.max(0, s - 1))} disabled={step === 0}>
             Back
           </button>
+          {onAutomatic && <button onClick={onAutomatic}>Automatic</button>}
           <button onClick={onCancel}>Cancel</button>
         </div>
       </div>

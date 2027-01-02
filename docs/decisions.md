@@ -1827,3 +1827,20 @@ m6-plan.md, "Built so far".
   app's header is hidden until the capture is done or cancelled.
 - **The outline stays wholly visible**: the picture is fitted, not cropped to fill the screen, at the
   cost of black bars, since a cropped picture could cut the outline off on a screen of another shape.
+
+## 2027-01-02 — M6: a cube's faces are found while it is turned, and the engine puts them together
+
+On the owner's wish for a scan where the user only turns the puzzle. m6-plan.md, "Automatic capture".
+It was listed as not in M6.
+
+- **Written from scratch, no vision library**: patches and grids are a few hundred lines that run in
+  10 to 20 ms, where OpenCV's WASM build is several megabytes to download. A trained model would need
+  pictures we do not have.
+- **The engine judges which face is which** (`assembleFaces`), not the browser: it is the compiled
+  puzzle's rotations and the group that say so, for any puzzle with alike faces. The user does not
+  have to turn the puzzle in any order, and a misread face is caught because it fits nowhere.
+- **The usual colour scheme is preferred, not required**: without it a few scrambled cubes fit
+  together in two ways. A cube with another scheme still reads, when no usual one fits. When several
+  ways remain, the user is shown them rather than given one in silence.
+- **Cubes only, by the shape of the faces** (square grids), and the side-by-side capture stays: for the
+  other puzzles, and for when the automatic one fails.
