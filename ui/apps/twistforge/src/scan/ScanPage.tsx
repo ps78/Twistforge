@@ -266,8 +266,9 @@ export function ScanPage({ active, onSend }: { active: boolean; onSend: (scan: S
   const fills = labels.map((l) => colourOf(l));
 
   if (capturing && puzzle && net) {
+    // Without the page's own layout: the capture covers the window, and nothing behind it may scroll.
     return (
-      <main className="scan" hidden={!active}>
+      <main hidden={!active}>
         {active && <CameraCapture puzzle={puzzle} net={net} onDone={(c) => void onCaptured(c)} onCancel={() => setCapturing(false)} />}
       </main>
     );

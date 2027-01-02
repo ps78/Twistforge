@@ -5,6 +5,10 @@
 // colours read (and, for the test set, a small copy of the picture the owner chooses to keep)
 // are passed on. The preview is not mirrored: the overlay is laid on the picture as the camera
 // sees it, which is the face as seen from outside.
+//
+// The capture covers the whole window and never scrolls: the controls take the room they need
+// and the picture what is left, so the picture and the button that takes it are always in view
+// together, on a phone held either way as on a laptop.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CompiledPuzzle } from "@twistforge/engine";
@@ -131,6 +135,14 @@ export function CameraCapture({
     else onDone({ samples: next.map((c) => c ?? [128, 128, 128]), photos: photos.current });
   }, [overlay, camera, samples, face, step, net, onDone]);
 
+  // The shutter has the focus once the camera runs, so at a laptop space or Enter takes a face
+  // while the hands hold the puzzle.
+  const shutter = useRef<HTMLButtonElement>(null);
+  const on = camera.state === "on";
+  useEffect(() => {
+    if (on) shutter.current?.focus({ preventScroll: true });
+  }, [on]);
+
   const parent = net.parent[face]!;
   const fills = samples.map((c) => (c ? `rgb(${c[0]}, ${c[1]}, ${c[2]})` : null));
   const marks = new Map<number, "next" | "from">([[face, "next"]]);
@@ -138,35 +150,56 @@ export function CameraCapture({
   const toward = parent >= 0 ? direction(net.centres[parent]!, net.centres[face]!) : null;
 
   return (
-    <>
-      <div className="camera-stage">
-        <div className="camera-frame" style={camera.state === "on" ? { aspectRatio: `${camera.width} / ${camera.height}` } : undefined}>
-          <video ref={video} playsInline muted aria-label="Camera" />
-          {overlay && camera.state === "on" && (
-            <svg className="camera-overlay" viewBox={`0 0 ${camera.width} ${camera.height}`} aria-hidden="true">
-              <polygon className="overlay-face" points={overlay.outline.map((p) => p.join(",")).join(" ")} />
-              {overlay.outlines.map((o, k) => (
-                <polygon key={k} className="overlay-sticker" points={o.map((p) => p.join(",")).join(" ")} />
-              ))}
-            </svg>
+    <div className="capture">
+      <div className="capture-picture">
+        <video ref={video} playsInline muted aria-label="Camera" />
+        {overlay && camera.state === "on" && (
+          <svg className="camera-overlay" viewBox={`0 0 ${camera.width} ${camera.height}`} aria-hidden="true">
+            <polygon className="overlay-face" points={overlay.outline.map((p) => p.join(",")).join(" ")} />
+            {overlay.outlines.map((o, k) => (
+              <polygon key={k} className="overlay-sticker" points={o.map((p) => p.join(",")).join(" ")} />
+            ))}
+          </svg>
+        )}
+        {camera.state !== "on" && (
+          <p className={camera.state === "failed" ? "error camera-note" : "hint camera-note"}>
+            {camera.state === "failed" ? camera.message : "Starting the camera…"}
+          </p>
+        )}
+      </div>
+
+      <div className="capture-controls">
+        <div className="capture-top">
+          <h2>
+            Face {step + 1} of {net.order.length}
+          </h2>
+          {torch !== null && camera.state === "on" && (
+            <button
+              onClick={() => {
+                const track = camera.stream.getVideoTracks()[0];
+                void track?.applyConstraints({ advanced: [{ torch: !torch } as MediaTrackConstraintSet] }).then(() => setTorch(!torch));
+              }}
+            >
+              {torch ? "Light off" : "Light on"}
+            </button>
           )}
-          {camera.state !== "on" && (
-            <p className={camera.state === "failed" ? "error camera-note" : "hint camera-note"}>
-              {camera.state === "failed" ? camera.message : "Starting the camera…"}
-            </p>
+          {devices.length > 1 && (
+            <select aria-label="Camera" value={deviceId ?? ""} onChange={(e) => setDeviceId(e.target.value || null)}>
+              <option value="">Default camera</option>
+              {devices.map((d, i) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  {d.label || `Camera ${i + 1}`}
+                </option>
+              ))}
+            </select>
           )}
         </div>
-      </div>
-      <aside className="panel">
-        <h2>
-          Scan · face {step + 1} of {net.order.length}
-        </h2>
-        <p>
+        <p className="capture-prompt" aria-live="polite">
           {step === 0
-            ? "Hold any face of the puzzle to the camera so that it fills the outline, its stickers in the squares. Keep in mind which side is on top: the next faces are found from this one."
+            ? "Fill the outline with any face. Remember which side is on top."
             : toward
-              ? `Hold the puzzle as when you took the face marked “from”, then turn it so that the face ${toward} it comes to the front, and fill the outline with it.`
-              : "Hold the next face to the camera so that it fills the outline."}
+              ? `From the dashed face, turn the puzzle so that the face ${toward} it comes to the front.`
+              : "Fill the outline with the next face."}
         </p>
         <NetView
           puzzle={puzzle}
@@ -176,40 +209,16 @@ export function CameraCapture({
           label="Faces taken so far, the next one marked"
           className="mini"
         />
-        <div className="row">
-          <button className="primary" onClick={() => void capture()} disabled={camera.state !== "on"}>
-            Take this face
-          </button>
+        <button ref={shutter} className="primary shutter" onClick={() => void capture()} disabled={!on}>
+          Take this face
+        </button>
+        <div className="capture-nav">
           <button onClick={() => setStep((s) => Math.max(0, s - 1))} disabled={step === 0}>
             Back
           </button>
           <button onClick={onCancel}>Cancel</button>
         </div>
-        {devices.length > 1 && (
-          <label className="row">
-            Camera
-            <select value={deviceId ?? ""} onChange={(e) => setDeviceId(e.target.value || null)}>
-              <option value="">Default</option>
-              {devices.map((d, i) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || `Camera ${i + 1}`}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {torch !== null && camera.state === "on" && (
-          <button
-            onClick={() => {
-              const track = camera.stream.getVideoTracks()[0];
-              void track?.applyConstraints({ advanced: [{ torch: !torch } as MediaTrackConstraintSet] }).then(() => setTorch(!torch));
-            }}
-          >
-            {torch ? "Light off" : "Light on"}
-          </button>
-        )}
-        <p className="hint">The pictures are read here, on this device, and are not sent anywhere.</p>
-      </aside>
-    </>
+      </div>
+    </div>
   );
 }

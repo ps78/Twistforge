@@ -1818,3 +1818,12 @@ m6-plan.md, "Built so far".
   for each Dockerfile on its own, which would have built the images with another Rust than the one
   CI tests with.
 - **No code changed**: rustfmt and clippy, with warnings denied, pass as they are.
+
+## 2027-01-02 — M6: the camera capture covers the whole window and never scrolls
+
+- **The picture and the button that takes it are always in view together.** Why (the owner's first
+  try): the capture used the Scan page's layout, a tall picture with a panel under it, so the button
+  was below the fold. The controls now take the room they need and the picture what is left, and the
+  app's header is hidden until the capture is done or cancelled.
+- **The outline stays wholly visible**: the picture is fitted, not cropped to fill the screen, at the
+  cost of black bars, since a cropped picture could cut the outline off on a screen of another shape.

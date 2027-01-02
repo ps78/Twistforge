@@ -253,7 +253,8 @@ Steps 1 to 6, on the owner's "start with the implementation" the same day.
   `playsinline`/`muted`, a picker for several cameras, the torch where there is one, a refusal
   or an insecure page said in words; the overlay is the face from the net; the faces in the net's
   layout order, each prompted as "the face *above* / *to the right of* … the one marked *from*";
-  Take this face, Back, Cancel. `pnpm dev:https` serves the dev server over https on the LAN.
+  Take this face, Back, Cancel. *Since 2027-01-02 it covers the whole window and never scrolls*
+  (below, "The first try on a device"). `pnpm dev:https` serves the dev server over https on the LAN.
 - **Classification** (`classify.ts`): as planned, with the balanced assignment exact (successive
   shortest paths over the clusters, checked against brute force) and four k-means starts. After
   a camera scan the page checks at once and swaps doubtful pairs (each the other's second choice,
@@ -281,3 +282,17 @@ separate every 3×3×3 and a 5×5×5.
   the Pixel 8, the iPhone 17 and the webcam are the next step, and the first entries in the test
   set.
 
+## The first try on a device (2027-01-02)
+
+The owner scanned with the laptop's webcam: the recognition was not good enough (no scans kept yet,
+so the cause is not known), and the picture and **Take this face** could not be seen at the same
+time without scrolling.
+
+- **Capture rebuilt as a screen of its own**: it covers the window and never scrolls. The
+  controls take the room they need and the picture the rest: below the picture on an upright
+  screen, beside it on a wide one. The button has the focus, so space or Enter takes a face while
+  the hands hold the puzzle.
+- **Checked** in Chromium with a simulated camera, a cube's six faces and a Megaminx's twelve, at
+  360×540, 393×660, 412×780, 740×330, 600×700 and 1366×650: every control and the whole outline
+  inside the window at every face, nothing scrolling. Not yet on a real phone.
+- **Still open**: the recognition, which waits for kept scans.
