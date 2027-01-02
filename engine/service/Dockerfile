@@ -4,7 +4,7 @@
 # Multi-arch by construction (no arch-specific steps): `docker buildx build --platform
 # linux/amd64,linux/arm64` gives the Pi image too.
 
-FROM rust:1.100-slim-trixie AS build
+FROM rust:1.101-slim-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo

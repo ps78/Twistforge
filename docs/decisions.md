@@ -1810,3 +1810,11 @@ m6-plan.md, "Built so far".
 - **The dependencies allow it**: permissive, but for one MPL-2.0 build tool (lightningcss) and CC-BY
   browser data (caniuse-lite), both used unmodified and only to build.
 - **CI's token is read-only**, since a public repository also runs CI on outside pull requests.
+
+## 2027-01-02 — Rust 1.101.0
+
+- **The pinned toolchain moves from 1.100.0 to 1.101.0** everywhere at once: `rust-toolchain.toml`,
+  both jobs in CI and both Dockerfiles. Why (owner's choice): Dependabot offered the new base image
+  for each Dockerfile on its own, which would have built the images with another Rust than the one
+  CI tests with.
+- **No code changed**: rustfmt and clippy, with warnings denied, pass as they are.
